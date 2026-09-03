@@ -1,0 +1,5 @@
+node_modules
+.env
+runs/
+src/verticals/*/data/.memory-store.json
+src/verticals/*/data/.memory-seeded.json
