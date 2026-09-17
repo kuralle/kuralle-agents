@@ -414,6 +414,79 @@ describe('H5 in-flow digression (outOfBandControl)', () => {
     expect(getCollectData(runState.state, ask.id).name).toBe('Riley');
   });
 
+  it('flag-ON: an ANSWERABLE aside beats the router\'s transfer verdict', async () => {
+    // Pins the ordering fixed in 7fc124f. With the router returning `transfer` and the
+    // input being an ordinary question the agent can answer, the answerable-aside branch
+    // must win: answer inline, keep the flow, keep everything collected. Ordered the
+    // other way round, "who's the cheapest plumber?" mid-intake handed the caller to a
+    // human and discarded the partially-filled work order.
+    //
+    // The sibling `answer-then-resume` test does NOT cover this: its agent declares no
+    // routes, so `hasHostControlTargets` is false, `select` is never called, and the
+    // `route` branch is unreachable. Reverting the ordering left it green.
+    const controlModel = mockV3GenerateObjectModel(async () => ({
+      object: {
+        action: 'transfer',
+        flowName: null,
+        agentId: 'billing-agent',
+        reason: 'sounds like a vendor question',
+        confidence: 0.91,
+      },
+    }));
+
+    const { ask, flow } = makeCollectFlow();
+    let answerTurns = 0;
+    const driver = {
+      ...noAdvanceDriver(),
+      async runAgentTurn(
+        resolved: { freeConversation?: boolean },
+        ctx: import('../../src/types/run-context.js').RunContext,
+      ) {
+        if (resolved.freeConversation) {
+          answerTurns += 1;
+          const text = 'Ace Plumbing is the cheapest on our list.';
+          emitAnswerLifecycle(ctx, text);
+          return { text, toolResults: [] };
+        }
+        return { text: '', toolResults: [] };
+      },
+    };
+
+    const agent = defineAgent({
+      id: 'property-manager',
+      model: stubModel,
+      flows: [flow],
+      routes: [{ agent: 'billing-agent', when: 'billing invoice payment' }],
+      experimental: { outOfBandControl: true },
+    });
+
+    const { session, runStore, runState } = await setupDurableHarness('h5-aside-wins', 'h5-aside-wins-run');
+    runState.messages = [{ role: 'user', content: "who's the cheapest plumber?" }];
+    runState.activeFlow = flow.name;
+    runState.activeNode = ask.id;
+    setPendingUserInput(session, "who's the cheapest plumber?");
+
+    const ctx = await createRunContext({
+      session,
+      runState,
+      runStore,
+      steps: [],
+      toolExecutor: { execute: async () => ({}) },
+      model: stubModel,
+      controlModel,
+      emit: () => {},
+      outOfBandControl: true,
+      turnInput: { origin: 'conversation_turn', flowRelation: { kind: 'in_flow_turn', flowId: flow.name } },
+    });
+
+    const result = await runFlow(flow, runState, driver, ctx, agent);
+
+    expect(result).toEqual({ kind: 'awaitingUser' });
+    expect(answerTurns).toBe(1);
+    expect(runState.activeFlow).toBe(flow.name);
+    expect(runState.activeNode).toBe(ask.id);
+  });
+
   it('flag-ON on-topic: valid field still advances collect without digression', async () => {
     const { ask, flow } = makeCollectFlow();
     let answerTurns = 0;
