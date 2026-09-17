@@ -534,6 +534,7 @@ export class Runtime {
         toolExecutor,
         model,
         controlModel: opened.agent.controlModel ?? model,
+        turnInput: opened.turnInput,
         abortSignal: abortController.signal,
         emit,
         refinementPolicies: policies.refinementPolicies,

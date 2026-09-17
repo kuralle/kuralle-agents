@@ -1,3 +1,4 @@
+import type { InputEnvelope } from './input.js';
 import type { Policy } from '../runtime/policies/toolPolicy.js';
 import type { LanguageModel, ModelMessage, TelemetryOptions } from 'ai';
 import type { Session } from './session.js';
@@ -93,6 +94,13 @@ export interface RunContext {
    * context. Reset to false on every `createRunContext` (i.e. every turn).
    */
   turnInputConsumed?: boolean;
+  /**
+   * Provenance of the input that opened this turn (blueprint §4.1). Set by
+   * `openRun`, which is the only code that knows how the input was accepted.
+   * Read by the flow engine to decide whether an input is even eligible to be
+   * reclassified as a digression — never inferred from queue placement.
+   */
+  turnInput?: InputEnvelope;
   /** Citations from the latest gather-phase retrieval on this turn. */
   lastRetrievalCitations?: SourceRef[];
   /**

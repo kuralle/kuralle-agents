@@ -12,6 +12,7 @@ import {
   type RunState,
 } from './durable/types.js';
 import { setPendingUserInput } from './channels/inputBuffer.js';
+import type { InputEnvelope } from '../types/input.js';
 import { SessionRunStore } from './durable/SessionRunStore.js';
 import {
   assertResumableEffectKeys,
@@ -90,6 +91,12 @@ export interface OpenRunResult {
   runState: RunState;
   runStore: RunStore;
   agent: AgentConfig;
+  /**
+   * How this turn's input relates to the run's flow (blueprint §4.1). Stated here
+   * because this is the only code that knows: it is the same decision as pending-vs-
+   * `messages` placement below. Undefined when the call carried no input.
+   */
+  turnInput?: InputEnvelope;
 }
 
 export function mintRunId(uuid: () => string = randomUUID): string {
@@ -191,6 +198,7 @@ export async function openRun(
     runState = await loadSanitizedRunState(runStore, runId);
   }
 
+  const mintedThisCall = !runState;
   if (!runState) {
     const now = Date.now();
     const initialMessages = options.seedMessages ?? [];
@@ -307,6 +315,31 @@ export async function openRun(
     }
   }
 
+  // Provenance is decided here, next to the placement it mirrors. A freshly minted
+  // `kind: 'flow'` run carries its own opener; a conversation run has no active flow
+  // yet when the router's turn arrives, so its opener is `none` and the flow it goes
+  // on to enter cannot treat it as an aside either. Only a turn arriving at an
+  // already-active flow is eligible to be reclassified as a digression.
+  //
+  // Not yet distinguished: `flow_resume` / `answers` for a turn landing on a suspended
+  // input node. Those are reported as `in_flow_turn`, which is exactly today's
+  // behaviour — an input that answers the node advances extraction, and the digression
+  // gate already refuses on progress. Narrowing them is blueprint Slice 1.
+  const turnInput: InputEnvelope | undefined = !hasInput
+    ? undefined
+    : options.signalDelivery
+      ? { origin: 'signal', flowRelation: { kind: 'none' } }
+      : options.wake
+        ? { origin: 'scheduled_wake', flowRelation: { kind: 'none' } }
+        : runState.activeFlow === undefined
+          ? { origin: 'conversation_turn', flowRelation: { kind: 'none' } }
+          : mintedThisCall
+            ? { origin: 'flow_start', flowRelation: { kind: 'starts', flowId: runState.activeFlow } }
+            : {
+                origin: 'conversation_turn',
+                flowRelation: { kind: 'in_flow_turn', flowId: runState.activeFlow },
+              };
+
   if (hasInput && effectiveInput !== undefined) {
     if (options.idempotencyKey) {
       const processed = runState.processedInboundKeys ?? [];
@@ -370,7 +403,7 @@ export async function openRun(
 
   if (!isConversation) {
     const latestSession = (await options.sessionStore.get(session.id)) ?? session;
-    return { session: latestSession, runState, runStore, agent };
+    return { session: latestSession, runState, runStore, agent, turnInput };
   }
 
   const latestSession = await mutateSessionWithRetry(
@@ -382,7 +415,7 @@ export async function openRun(
     },
   );
 
-  return { session: latestSession, runState, runStore, agent };
+  return { session: latestSession, runState, runStore, agent, turnInput };
 }
 
 function resolveAddressedRunId(options: OpenRunOptions, session: Session): string | undefined {

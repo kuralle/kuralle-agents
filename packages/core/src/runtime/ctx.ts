@@ -7,6 +7,7 @@ import type {
   AutoRetrieveProvider,
   RunContext,
 } from '../types/run-context.js';
+import type { InputEnvelope } from '../types/input.js';
 import type { StreamPart } from '../types/stream.js';
 import type { RefinementCapability } from '../capabilities/RefinementCapability.js';
 import type { ValidationCapability } from '../capabilities/ValidationCapability.js';
@@ -107,6 +108,7 @@ export interface CtxDeps {
   skillCatalog?: LiveSkillCatalog;
   flowGateJudge?: FlowGateJudgeProvider | LanguageModel;
   telemetry?: TelemetryOptions;
+  turnInput?: InputEnvelope;
 }
 
 function publicInterrupt(request: InterruptRequest): HitlInterrupt {
@@ -595,6 +597,7 @@ function makeCtx(deps: CtxDeps): RunContext {
     bargeIn: deps.bargeIn,
     abortSignal: deps.abortSignal,
     turnInputConsumed: false,
+    turnInput: deps.turnInput,
     flowGateJudge: deps.flowGateJudge,
     telemetry: deps.telemetry,
     // Rebase durable effect callsites to 0. Called at flow entry so a flow's

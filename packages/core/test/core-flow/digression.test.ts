@@ -32,6 +32,18 @@ function makeCollectFlow(id = 'name') {
   return { ask, done, flow };
 }
 
+/** Headless (`kind: 'flow'`) transport: openRun writes the pending queue RUN-scoped,
+ *  so the driver must drain the same scope or the collect loop never sees it consumed. */
+function noAdvanceRunScopedDriver() {
+  return {
+    ...noAdvanceDriver(),
+    async awaitUser(ctx: import('../../src/types/run-context.js').RunContext) {
+      const { consumePendingUserInput } = await import('../../src/runtime/channels/inputBuffer.js');
+      return { type: 'message' as const, input: consumePendingUserInput(ctx.session, ctx.runState) };
+    },
+  };
+}
+
 function noAdvanceDriver() {
   return {
     async runExtraction() {
@@ -144,6 +156,7 @@ describe('H5 in-flow digression (outOfBandControl)', () => {
       controlModel,
       emit: () => {},
       outOfBandControl: true,
+      turnInput: { origin: 'conversation_turn', flowRelation: { kind: 'in_flow_turn', flowId: flow.name } },
     });
 
     const result = await runFlow(flow, runState, noAdvanceDriver(), ctx, agent);
@@ -151,6 +164,109 @@ describe('H5 in-flow digression (outOfBandControl)', () => {
     expect(result).toEqual({ kind: 'handoff', to: 'billing-agent', reason: 'billing' });
     expect(runState.activeNode).toBe(ask.id);
     expect(getCollectData(runState.state, ask.id).name).toBeUndefined();
+  });
+
+  it('flag-ON route: the message that opened the flow is not a digression from it', async () => {
+    // The run's first input-node reads this turn's input out of `messages` with nothing
+    // pending — that message is the flow's own trigger, not an aside from it. Digressing
+    // on it asks the router "who serves this?" with the active flow excluded, so the only
+    // possible answer is another agent, and the flow dies on the turn it was entered.
+    const controlModel = mockV3GenerateObjectModel(async () => ({
+      object: {
+        action: 'transfer',
+        flowName: null,
+        agentId: 'billing-agent',
+        reason: 'no ordering flow is available',
+        confidence: 0.95,
+      },
+    }));
+
+    const { ask, flow } = makeCollectFlow();
+    const agent = defineAgent({
+      id: 'router',
+      model: stubModel,
+      flows: [flow],
+      routes: [{ agent: 'billing-agent', when: 'billing invoice payment' }],
+      experimental: { outOfBandControl: true },
+    });
+
+    const { session, runStore, runState } = await setupDurableHarness('h5-opener', 'h5-opener-run');
+    // No setPendingUserInput: this is the enter_flow turn, whose input is already in
+    // `messages` and has not been spent by a prior node.
+    runState.messages = [{ role: 'user', content: "hi, I'd like to order something" }];
+
+    const ctx = await createRunContext({
+      session,
+      runState,
+      runStore,
+      steps: [],
+      toolExecutor: { execute: async () => ({}) },
+      model: mockV3ReplyModel(),
+      controlModel,
+      emit: () => {},
+      outOfBandControl: true,
+      turnInput: { origin: 'conversation_turn', flowRelation: { kind: 'starts', flowId: flow.name } },
+    });
+
+    const result = await runFlow(flow, runState, noAdvanceDriver(), ctx, agent);
+
+    // The collect node stays and waits for the caller's answer — no handoff, and the
+    // flow is still the active one.
+    expect(result).toEqual({ kind: 'awaitingUser' });
+    expect(runState.activeNode).toBe(ask.id);
+    expect(getFlowPark(runState)).toBeUndefined();
+  });
+
+  it("flag-ON route: a kind:'flow' run's opening input is not a digression from its own flow", async () => {
+    // The exposed counterexample to `consumedPendingInput`. `openRun` mints a
+    // `kind: 'flow'` run with `activeFlow` ALREADY set, so its opening message is written
+    // with setPendingUserInput and arrives as pending — indistinguishable, to a boolean,
+    // from a genuine mid-collect aside. Provenance has to be data.
+    const controlModel = mockV3GenerateObjectModel(async () => ({
+      object: {
+        action: 'transfer',
+        flowName: null,
+        agentId: 'billing-agent',
+        reason: 'no ordering flow is available',
+        confidence: 0.95,
+      },
+    }));
+
+    const { ask, flow } = makeCollectFlow();
+    const agent = defineAgent({
+      id: 'router',
+      model: stubModel,
+      flows: [flow],
+      routes: [{ agent: 'billing-agent', when: 'billing invoice payment' }],
+      experimental: { outOfBandControl: true },
+    });
+
+    const { session, runStore, runState } = await setupDurableHarness('h5-headless', 'h5-headless-run');
+    runState.kind = 'flow';
+    runState.activeFlow = flow.name;
+    runState.messages = [];
+    // openRun's headless path: activeFlow set at mint, so the opener lands in pending.
+    setPendingUserInput(session, "hi, I'd like to order something", runState);
+
+    const ctx = await createRunContext({
+      session,
+      runState,
+      runStore,
+      steps: [],
+      toolExecutor: { execute: async () => ({}) },
+      model: mockV3ReplyModel(),
+      controlModel,
+      emit: () => {},
+      outOfBandControl: true,
+      turnInput: { origin: 'flow_start', flowRelation: { kind: 'starts', flowId: flow.name } },
+    });
+
+    const result = await runFlow(flow, runState, noAdvanceRunScopedDriver(), ctx, agent);
+
+    expect(result).toEqual({ kind: 'awaitingUser' });
+    expect(runState.activeNode).toBe(ask.id);
+    expect(runState.activeFlow).toBe(flow.name);
+    expect(getFlowPark(runState)).toBeUndefined();
   });
 
   it('flag-ON enterFlow: switches flow and parks collect position', async () => {
@@ -197,6 +313,7 @@ describe('H5 in-flow digression (outOfBandControl)', () => {
       controlModel,
       emit: () => {},
       outOfBandControl: true,
+      turnInput: { origin: 'conversation_turn', flowRelation: { kind: 'in_flow_turn', flowId: flow.name } },
     });
 
     const result = await runFlow(flow, runState, noAdvanceDriver(), ctx, agent);
@@ -250,6 +367,7 @@ describe('H5 in-flow digression (outOfBandControl)', () => {
       model: stubModel,
       emit: (p) => parts.push(p),
       outOfBandControl: true,
+      turnInput: { origin: 'conversation_turn', flowRelation: { kind: 'in_flow_turn', flowId: flow.name } },
     });
 
     const result = await runFlow(flow, runState, driver, ctx, agent);
@@ -342,6 +460,7 @@ describe('H5 in-flow digression (outOfBandControl)', () => {
       model: stubModel,
       emit: () => {},
       outOfBandControl: true,
+      turnInput: { origin: 'conversation_turn', flowRelation: { kind: 'in_flow_turn', flowId: flow.name } },
     });
 
     const result = await runFlow(flow, runState, driver, ctx, agent);
@@ -393,6 +512,7 @@ describe('H5 in-flow digression (outOfBandControl)', () => {
       model: stubModel,
       emit: (p) => parts.push(p),
       outOfBandControl: true,
+      turnInput: { origin: 'conversation_turn', flowRelation: { kind: 'in_flow_turn', flowId: flow.name } },
     });
 
     const result = await runFlow(flow, runState, driver, ctx, agent);
@@ -462,6 +582,7 @@ describe('H5 in-flow digression (outOfBandControl)', () => {
       model: stubModel,
       emit: () => {},
       outOfBandControl: true,
+      turnInput: { origin: 'conversation_turn', flowRelation: { kind: 'in_flow_turn', flowId: flow.name } },
     });
 
     await runFlow(flow, runState, driver, ctx, agent);
@@ -515,6 +636,7 @@ describe('H5 in-flow digression (outOfBandControl)', () => {
       model: stubModel,
       emit: () => {},
       outOfBandControl: true,
+      turnInput: { origin: 'conversation_turn', flowRelation: { kind: 'in_flow_turn', flowId: flow.name } },
     });
 
     const result = await runFlow(flow, runState, driver, ctx, agent);

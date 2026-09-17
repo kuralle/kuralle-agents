@@ -7,6 +7,7 @@ import type { RunState } from '../runtime/durable/types.js';
 import { runCollectDigression } from './collectDigression.js';
 import { persistTurnUsageFromTurn } from '../runtime/turnTokenUsage.js';
 import { hasPendingUserInput } from '../runtime/channels/inputBuffer.js';
+import { mayCheckDigression } from '../types/input.js';
 import { userInputToText, type UserInputContent } from '../runtime/userInput.js';
 import { resolveCollectExtractionNode } from './nodeBuilders.js';
 import {
@@ -51,9 +52,6 @@ export async function collectUntilComplete(
   options?: { agent?: AgentConfig; activeFlowName?: string },
 ): Promise<NormalizedTransition> {
   const state = currentFlowState(run);
-  const bindingFlow = options?.agent?.flows?.some(
-    (flow) => flow.name === options.activeFlowName && flow.binding,
-  );
   // A satisfied collect defers completion for ONE pass when there is pending input,
   // so a correction ("no, Tuesday") is re-extracted and overwrites before completing
   // (G14). Bounded to a single pass so the loop cannot spin if a driver's awaitUser
@@ -177,12 +175,16 @@ export async function collectUntilComplete(
     const advanced =
       missingAfter.length < missingAtTurnStart.length || await schemaSatisfied(node, state);
 
+    // A digression is an aside FROM a flow, so it can never be the message that entered
+    // it: routing that one asks the router who serves it with the active flow excluded,
+    // leaving another agent (or an escalation) as the only possible answer, and the flow
+    // dies on the turn it opened. Eligibility is read from the input's recorded
+    // provenance — see `mayCheckDigression` for why a boolean cannot carry it.
     if (
-      !advanced &&
-      (!bindingFlow || consumedPendingInput) &&
-      ctx.outOfBandControl &&
       options?.agent &&
-      options.activeFlowName
+      options.activeFlowName &&
+      ctx.outOfBandControl &&
+      mayCheckDigression(ctx.turnInput, options.activeFlowName, advanced)
     ) {
       const digression = await runCollectDigression({
         agent: options.agent,
