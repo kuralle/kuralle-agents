@@ -363,6 +363,149 @@ concurrency adds queueing on top of the fixed overhead.
 
 ---
 
+## 2.7 Reference implementations: what four working demos teach
+
+[`dabit3/jev-experiments`](https://github.com/dabit3/jev-experiments) — four latency-focused
+demos, each with tests, mocks and a benchmark. Two are our slices already built by
+someone else. Read for design, not for code to copy.
+
+| Demo | What it is | Maps to |
+| --- | --- | --- |
+| `turbo-rerank` | BM25 shortlist → Jev rerank over 50 candidates, with an IR benchmark | **J1** |
+| `agent-assist` | Live support copilot: 9 judgements per customer message | **J6**, routing |
+| `commit-sentry` | Pre-commit gate; per-finding block/warn policy | **J6**, `NodeVerify` |
+| `inbox-blitz` | Email triage vs a keyword-rule baseline, with an adversarial trap corpus | **J0**, **J4** |
+
+### The design move: one question per item, not one question per task
+
+`turbo-rerank` does **not** ask "rank these 50 passages". It builds **one Score question per
+candidate** — 50 questions — in a single request, each scoped `"Judge only this passage on its
+own; ignore the other candidates."` Plus one Noul: *does any candidate answer the query at all?*
+
+That is the fan-out result from §2.6C turned into an architecture. 50 questions cost what 1
+costs, so the expensive comparative judgement decomposes into 50 independent cheap ones, and
+code does the sorting. Their default is `BATCHES=1` — all 50 in one request — with batching an
+opt-in env knob.
+
+Details worth stealing:
+
+- **Candidates keyed `c01`…`c50`**, zero-padded so keys are prefix-free, referenced from
+  instructions as a backticked path (`` `candidates.c07` ``). `c1` vs `c10` would be ambiguous.
+- **Two readings of one Score answer.** The probability-weighted `score` is the sort key (fine
+  grained); `argmax(probabilities)` is the discrete level for display. We only ever used argmax.
+- **Sort tiebreak falls back to the baseline:** `b.relevance - a.relevance || a.bm25Rank - b.bm25Rank`,
+  so the judge only reorders where it has an opinion.
+- **The "no answer exists" Noul is separate from the ranking.** It distinguishes *best of a bad
+  lot* from *actually answered* — which is exactly what a retriever that always returns top-k
+  cannot say, and what a grounding gate needs.
+
+### Policy is per-question, and my single floor was too coarse
+
+§2.6A proposed one 0.75 confidence floor. `commit-sentry` shows why that is wrong:
+
+```ts
+const RULES = {
+  leaks_secret_or_token:  { report: 0.5, block: 0.7  },
+  destructive_data_change:{ report: 0.5, block: 0.7  },
+  logs_sensitive_data:    { report: 0.5, block: 0.8  },
+  disables_or_skips_tests:{ report: 0.5, block: null },  // warns, never blocks
+  leftover_debug_or_temp: { report: 0.5, block: null },
+};
+```
+
+**Two tiers per finding — `report` and `block` — and `block: null` for findings that may only
+ever warn.** The same probability means different actions for different questions, because the
+cost of a false positive differs per question. A `--strict` mode lowers every bar at once.
+
+Its header states the rule we already hold: *"Policy lives in code: thresholds over Jev's
+probabilities decide block vs warn. Jev supplies the semantics; nothing here calls the network."*
+The policy module is a pure function over judgements, unit-tested without the API. That is how
+the typed-supervisor lane's `deny` predicate must be shaped.
+
+`commit-sentry` also pairs named findings with a general **risk Score (0–4)** that can block on
+its own when no named finding fires — belt and braces against the question set being incomplete.
+
+### Confidence gating has a third rung
+
+§2.6A read confidence as act / fall-back. `agent-assist` has three:
+
+```ts
+gateMacro(answer) → { kind: 'auto',    macroId, confidence, top }  // ≥ threshold: fill it in
+                  | { kind: 'options', confidence, top }           // below: offer the top 3
+                  | { kind: 'none',    confidence, top }           // model picked `none`
+```
+
+Below the floor it does not fall back to a worse mechanism — it **uses the distribution** to
+offer the top three ranked alternatives to a human. `none` is an authored option meaning "no
+macro fits", distinct from "unsure". For our confirm gate that maps to: act / re-ask naming the
+two most likely readings / abstain.
+
+### State discipline, confirmed independently
+
+- `CONVERSATION_WINDOW = 6` — the conversation is windowed to the last six messages before it
+  becomes state. Kuralle's `DEFAULT_CLASSIFIER_CONTEXT_MESSAGES` is **also 6**. Convergent, and
+  it is the operational answer to §2.6C: latency scales with state, not with question count.
+- `const { name: _name, ...customer } = req.customer` — the customer's **name is stripped** from
+  the state. The judge does not need it to score churn. Cheap PII minimisation, and the sort of
+  thing a regulated buyer asks about.
+- Nine questions in one call — `best_macro`, `intent`, `churn_risk`, `frustration`,
+  `needs_escalation`, `requests_refund`, `contains_regulatory_request`, `should_apologize_first`,
+  `resolution_likely_this_session`. Speculative fan-out in production, one round trip.
+
+### The line between judgement and policy, stated in their code
+
+```ts
+/** Refund policy lives in code, not in the model: Pro/Business, or any plan after 12 months. */
+export function refundEligibleByPolicy(customer) { … }
+```
+
+Jev answers *"does the customer want money back?"*. Code answers *"are they entitled to it?"*.
+That is `CLAUDE.md`'s **"SOP lives in flows, not prompts"** and **"enforce at the tool boundary"**
+with the seam drawn in the right place, and it is the template for every Jev callsite in §4:
+the model supplies semantics, the flow supplies the rule.
+
+### Extraction-as-selection, working
+
+§6.3 argued for candidate-selection over generation. `commit-sentry` ships it: Jev returns an
+**`offendingLineIndex`** into the hunk's added lines, and code quotes the real line. The model
+cannot fabricate a line it can only index. Same shape as `verbatimFields`, but structural.
+
+### The trap corpus — the most directly useful artefact here
+
+`inbox-blitz` carries hand-written emails built to defeat keyword triage, each with a `trap`
+field naming **which rule it breaks**:
+
+| Trap | Why a lexicon fails |
+| --- | --- |
+| "not urgent at all… just kidding. Prod is down" | sarcastic negation |
+| "Question about my invoice (I'm **NOT** cancelling!)" | says "cancel" 3× while denying it |
+| Newsletter announcing *"automated refund workflows"* | keyword poisoning; nobody is asking |
+| "whenever you have a moment… no rush" + hospital data loss | polite understatement hiding P0 |
+| CEO "quick favor" with no link, no "password", no "verify" | attack with zero phishing keywords |
+| "Password reset link goes to a blank page" | legitimate bug report full of phishing keywords |
+
+This is the template for **J0** and the labelled set **J4** needs. Our `confirmParse` lexicon has
+exactly this vulnerability and §2.6A proved it twice — `no problem` (contains "no", means yes)
+and `yeah no` (contains "yeah", means no) are the same class. A `trap` field stating *why the
+case is hard* is strictly better than the free-text note I used.
+
+They also ship a **disagreement view**: where the rule baseline and the judge disagree, shown
+side by side. An eval harness that only reports a score hides the interesting rows. J0 should
+report disagreements against the current mechanism, not just accuracy.
+
+### Operational details
+
+- Retry: `maxRetries: 4`, backoff 400 ms → 8 s, on `408/429/500/502/503/504/529`.
+- Every demo has a `MOCK=1` path with recorded answers, so the suite runs with no key and no
+  network. **J0 needs this on day one** — it is what makes Jev-backed scorers safe in CI.
+- Latency reported as p50/p95/max, never a mean alone.
+- `turbo-rerank`'s benchmark is the right shape for J1's gate: Top-1 and Top-5 hit rate plus MRR
+  for **both** baseline and reranked, a `paraphrase` flag separating lexical from semantic wins,
+  and `inTop50` — the recall ceiling. That last one bounds what reranking can possibly fix and
+  stops a rerank being blamed for a retrieval miss.
+
+---
+
 ## 3. The mental model for our stack
 
 > Jev is not a smaller LLM. It is a **frontier-quality `switch` statement** with
@@ -469,12 +612,17 @@ all Nouls against the same state). That is a new lane class:
 ```ts
 interface TypedSupervisorPolicy {
   kind: 'typed_supervisor';
-  questions: Record<string, EvaluationQuestion>;  // fan-out, one round trip
-  deny: (answers) => boolean;                      // thresholds are OUR code
+  questions: Record<string, EvaluationQuestion>;   // fan-out, one round trip
+  // Per-question, two-tier — NOT one global floor (§2.7). `block: null` means this
+  // question may only ever warn. The cost of a false positive differs per question.
+  rules: Record<string, { report: number; block: number | null }>;
   timeoutMs: number;
   onTimeout: 'deny' | 'allow' | 'escalate';
 }
 ```
+
+The predicate over `rules` must be a **pure function of the answers** that touches no network,
+so a lane's policy is unit-testable without a key — `commit-sentry`'s module is the model.
 
 with compiled properties `buffersWholeTurn: false`,
 `modelCallsOnCriticalPath: 0` (it is not a language-model call),
@@ -625,11 +773,11 @@ Slice order, mapped onto the blueprint's migration plan:
 
 | Slice | Content | Risk | Gate |
 | --- | --- | --- | --- |
-| **J0** | `@kuralle-agents/evaluate` + eval scorers (§6.2). First scorer: error-category classification over traces — the task Flath measured at 19/24 | none — off production path | none |
-| **J1** | `packages/rag` Score rerank over top-k + passage classification | low — off the conversational critical path, directly measurable against existing retrieval fixtures | right-passage-first rate beats current ranking on our own corpus; `top_k` reduction quantified |
+| **J0** | `@kuralle-agents/evaluate` + eval scorers (§6.2). First scorer: error-category classification over traces — the task Flath measured at 19/24. **Ships a `MOCK` path with recorded answers from day one** (§2.7), so the suite runs keyless and offline in CI | none — off production path | a trap corpus in the `inbox-blitz` shape (each case names *why* it is hard) and a disagreement view against the current mechanism, not an accuracy number alone |
+| **J1** | `packages/rag`: one **Score per candidate** over top-k in a single request, plus a separate `answer_exists` Noul; weighted score sorts, existing rank breaks ties (§2.7) | low — off the conversational critical path, directly measurable against existing retrieval fixtures | Top-1 / Top-5 hit rate **and** MRR for baseline and reranked, a paraphrase flag separating lexical from semantic wins, and the `inTop50` recall ceiling so a retrieval miss is not blamed on the rerank; `top_k` reduction quantified |
 | **J2** | `FlowGateJudgeProvider` + `NodeVerify` Noul bindings | low — existing SPIs | Gate E corpus shows no regression |
 | **J3** | `choiceMatch` fallback + `DecideNode.choices` native Choice | medium | J0 corpus ≥ current on choice fixtures |
-| **J4** | `confirmParse` **Choice** (not Noul — §2.6A) above the lexicon, confidence floor 0.75 | medium — multilingual, live commerce path | expand §2.6A to a real labelled si/ta/en set incl. romanised forms; per-script thresholds |
+| **J4** | `confirmParse` **Choice** (not Noul — §2.6A) above the lexicon, with the three-rung gate from §2.7: act / re-ask naming the two likeliest readings / abstain | medium — multilingual, live commerce path | a trap corpus for si/ta/en incl. romanised forms and the sarcasm/negation classes that beat a lexicon; per-script thresholds |
 | **J5** | `classifyHostTarget` Choice + a dedicated `leaves_topic` Noul as the transfer gate (§2.6B) | high — every host turn | **after** Slice 1 (`InputEnvelope`) lands; zero false transfers on the full §4.3 regression table |
 | **J6** | Typed supervisor policy lane (§6.1) | high | Gate D voice conformance |
 | **J7** | Tier-0.5 candidate selection (§6.3) | high | per-field, pipeline-level eval |
@@ -692,6 +840,7 @@ Secondary / press:
 - [DataCamp — System One models & Jev](https://www.datacamp.com/blog/system-one-models-jev)
 - [Pasquale Pillitteri — chatless AI beats Claude 193×](https://pasqualepillitteri.it/en/news/16460/typesafe-jev-chatless-ai-beats-claude)
 - [The Register — model for machines that plays Doom](https://www.theregister.com/ai-and-ml/2026/09/16/typesafe-ai-debuts-model-for-machines-that-plays-doom/5296711)
+- [`dabit3/jev-experiments`](https://github.com/dabit3/jev-experiments) — four working demos with tests, mocks and benchmarks; the closest thing to a reference implementation (§2.7)
 - [awesome-jev](https://github.com/AnotiaWang/awesome-jev) — ecosystem survey, 48h post-launch
 
 **Provenance note.** §2.6 is measured: live calls to `jev-latest` on 2026-09-18
