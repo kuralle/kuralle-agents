@@ -506,6 +506,113 @@ report disagreements against the current mechanism, not just accuracy.
 
 ---
 
+## 2.8 Probe: Jev as the host router, on Kuralle's own flows
+
+Run 2026-09-18. Criteria derived **mechanically** from the real flow and route
+definitions in `packages/cli/examples/property-manager/agent.ts` — each flow's
+`description` verbatim, each route's `when` verbatim — exactly as `compileAgent`
+would emit them. State is the conversation windowed to 6 messages, matching
+`DEFAULT_CLASSIFIER_CONTEXT_MESSAGES`.
+
+The mapping is total and needs no authoring:
+
+```
+criteria = { keep: <what the agent answers itself>,
+             flow__<name>:  flow.description,     // for each available flow
+             agent__<id>:   route.when }          // for each transfer target
+
+answer → 'keep'          ⇒ HostGuardVerdict { action: 'keep' }
+         'flow__X'       ⇒                  { action: 'enterFlow', flowName: X }
+         'agent__Y'      ⇒                  { action: 'transfer', targetAgentId: Y }
+```
+
+That is the whole of `classifyHostTarget`'s verdict space. Nothing in the current
+`guardSchema` is unrepresentable — except `reason`, which Jev cannot generate (§7).
+
+### Result: 12/12, median 1,239 ms
+
+| Input | Chose | Conf |
+| --- | --- | --- |
+| "B-12 has a broken window latch, raise a work order" | `raise_work_order` | 0.99 |
+| "the boiler in A-101 is dead, no hot water" | `raise_work_order` | 0.94 |
+| "send someone out to WO-1042" | `dispatch_vendor_for_work_order` | 1.00 |
+| "can you get a plumber out for work order 1042 today" | `dispatch_vendor_for_work_order` | 0.99 |
+| "what's the approval cap on unit A-101?" | `keep` | 0.87 |
+| "who's the cheapest plumber?" *(the 4bdf355f repro)* | `keep` | 1.00 |
+| "list the open work orders for B-12" | `keep` | 1.00 |
+| "what does the lease say about pets in C-3?" | `keep` | 0.80 |
+| "why is the September owner statement short by 400?" | `billing-agent` | 0.96 |
+| "a prospect wants to view 14B on Saturday" | `leasing-agent` | 0.98 |
+| re-entry: "now raise one for C-3 as well" | `raise_work_order` | 1.00 |
+| "hi" | `keep` | 1.00 |
+
+Two rows carry most of the signal. **"list the open work orders for B-12"** names
+the flow's subject matter and is still `keep` at 1.00 — the flow description's
+"Not for questions about existing work orders" clause is doing real work, which is
+a keyword trap a lexical router fails. And **"the boiler in A-101 is dead, no hot
+water"** enters `raise_work_order` at 0.94 without containing "work order",
+"raise", "log" or "maintenance".
+
+### The state you supply is obeyed, including when it is wrong
+
+The re-entry row failed on the first attempt. I had put `already_completed_flows:
+["raise_work_order"]` in state, and Jev returned `keep` at **0.97** — confidently
+refusing to re-enter a completed flow.
+
+That was my error, not the model's. `openRun` clears `__completedFlows` on every
+fresh logical turn (`openRun.ts` ~310), so a later turn never sees the constraint;
+the exclusion only suppresses re-entry *within* one turn, which is the loop guard
+it exists to be. Removing the key flipped the answer to `raise_work_order` at 1.00.
+
+The lesson generalises past this probe: **Jev honours the state it is given with
+high confidence either way, so a state-construction bug produces a confidently
+wrong answer, not a low-confidence one.** Confidence gates model uncertainty; it
+does not gate our own bugs. Whatever builds the router's state needs its own tests.
+
+### A/B: the `excludeFlowNames` decision (card `0bc98fb2`)
+
+The open design question was whether to drop `excludeFlowNames: [activeFlowName]`
+or keep it and add an explicit stay option. Seven mid-flow inputs, both variants:
+
+| Mid-collect input | **A** — active flow excluded (today) | **B** — active flow present |
+| --- | --- | --- |
+| "C-3, the kitchen tap drips constantly" | `keep` 0.99 | **`raise_work_order` 1.00** |
+| "B-12 — actually the window latch is broken" | `keep` 0.99 | **`raise_work_order` 0.99** |
+| "who's the cheapest plumber?" | `keep` 0.97 | `keep` 0.92 |
+| "what's the approval cap on C-3?" | `keep` 0.97 | `keep` 0.96 |
+| "why is my September owner statement short?" | `billing-agent` 0.98 | `billing-agent` 0.98 |
+| "forget it, a prospect wants to view 14B" | `leasing-agent` 0.99 | `leasing-agent` 0.99 |
+| "hmm" | `keep` 1.00 | `raise_work_order` 0.87 |
+
+**Both are safe: zero wrong, and neither produced a false transfer.** The risk the
+card feared for design 1 — the classifier preferring the active flow and
+suppressing genuine digressions — did not appear: both asides went to `keep` in
+variant B at 0.92 and 0.96.
+
+**But A is lossy, and that is the finding.** With the running flow removed from the
+table, *"C-3, the kitchen tap drips"* — a direct answer to the question the collect
+node just asked — comes back `keep` at 0.99. A and B agree the flow must not be
+left; they disagree on what should happen next, and A cannot say. `keep` routes
+that answer to free conversation instead of to slot extraction. Excluding the
+active flow does not make the router wrong, it makes it **unable to distinguish
+"this answers the running flow" from "answer this yourself"** — two different
+downstream actions collapsed into one token.
+
+Variant B separates all three outcomes at ≥0.87 and reads "hmm" as *stay in the
+flow that is waiting on you* rather than *answer it freely*, which is also the
+better default.
+
+**Decision: design 2** — keep the exclusion's intent, express it as a first-class
+option. Not because design 1 is unsafe, but because deleting an option to prevent
+an answer throws away the answer you actually want. The `selection.flow.name ===
+activeFlowName` guard below the call site then becomes the transition that
+continues the flow, rather than a filter that discards a verdict.
+
+This finding is **model-independent**: it is about what the option table can
+express, so it applies equally to today's `generateObject` dispatcher.
+
+---
+
 ## 3. The mental model for our stack
 
 > Jev is not a smaller LLM. It is a **frontier-quality `switch` statement** with
