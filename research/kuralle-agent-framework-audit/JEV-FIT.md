@@ -613,6 +613,80 @@ express, so it applies equally to today's `generateObject` dispatcher.
 
 ---
 
+## 2.9 Measured: Jev + LLM vs LLM only, end to end
+
+Five-turn cafe conversation (`packages/core/examples/flows/jev-router-multiturn.ts`),
+three paired runs each way, generation on `gpt-4.1-mini` in both. Identical
+decisions and identical transcripts from both routers, so this is cost, not quality.
+
+### The router call, like for like
+
+| Router | n | median | min | max | median confidence |
+| --- | --- | --- | --- | --- | --- |
+| **Jev** | 6 | **1,130 ms** | 378 | 1,626 | 0.86 |
+| **LLM** (`gpt-4.1-mini`, enum `generateObject`) | 6 | **1,308 ms** | 1,124 | 1,885 | 0.95 |
+
+| | Jev | LLM |
+| --- | --- | --- |
+| turn 1 — enter the binding flow | 1,137 ms | 1,612 ms |
+| turn 5 — transfer to billing | 703 ms | 1,148 ms |
+
+**1.16× on the median router call. Not 20–200×.**
+
+That is the honest number *from here*, and the reason is §2.6C: this network position
+adds roughly 900 ms of fixed overhead to every Jev request, flat across question
+count, so it is round-trip time and not model compute. Against a small enum
+`generateObject` on a fast model — already a cheap call at 1.1–1.9 s — a ~1 s floor
+eats nearly all of the advantage. CJ reports 200–300 ms from the US; at that floor
+the same comparison would be roughly 4–6×. **The multiplier is a function of where
+you deploy, and ours is the worst case.**
+
+Note the confidence column, though: the LLM reports 0.95 about itself, Jev 0.86.
+The LLM's number is self-assessment of the kind §2.2 says is systematically
+overconfident; Jev's comes from the distribution. Same decisions, differently
+trustworthy numbers — which is the actual argument, not speed.
+
+### End to end, the router is not the bottleneck
+
+| Turn | Jev + LLM | LLM only | Δ | router |
+| --- | --- | --- | --- | --- |
+| 1 enter flow (binding) | 2,750 ms | 2,680 ms | +70 | 1,137 ms |
+| 2 aside mid-collect | 5,808 ms | 6,249 ms | −441 | not consulted |
+| 3 slot fill | 3,102 ms | 2,782 ms | +320 | not consulted |
+| 4 slot fill + place | 3,171 ms | 2,604 ms | +567 | not consulted |
+| 5 transfer to billing | 4,578 ms | 7,577 ms | −2,999 | 703 ms |
+| **total** | **19.6 s** | **21.8 s** | **−2.2 s** | |
+
+Three things this says:
+
+1. **The router runs on 2 of 5 turns.** Turns 2–4 never consult it — a collect node
+   extracts and re-asks without asking anyone who should serve the turn. Deltas on
+   those rows are generation noise (baseline turn 5 alone ranged 5.5–9.4 s over three
+   runs), and at n=3 the 2.2 s total gap is not a result worth defending.
+2. **Where it does run, it is 15–41% of the turn** — 1,137 of 2,750 ms on the binding
+   entry, 703 of 4,578 ms on the transfer.
+3. **Binding entry pays it serially.** `runFreeConversation` awaits the guard *before*
+   the model for a binding flow, by design — "routing decides here; the model does not
+   get the chance to route around it". Everywhere else the guard is raced against the
+   model turn, so its cost is partly hidden.
+
+### What this does and does not support
+
+It does **not** support a latency argument for adopting Jev as the router on this
+deployment. At a ~1 s floor the router call is a wash, and the end-to-end difference
+is inside the noise of the generation model.
+
+It does support the other three arguments, none of which are speed: the decision is
+**typed** (the verdict space is closed by construction), **calibrated** (a probability
+from a distribution rather than a self-report), and **independent of the generation
+model** (swapping the voice cannot move the routing). Those hold at any latency.
+
+And it sharpens where a latency argument *would* live: §6.1's per-sentence voice gate
+needs the 200–300 ms floor, not this one. **Measure from the deploying region before
+any of that is written into a policy budget.**
+
+---
+
 ## 3. The mental model for our stack
 
 > Jev is not a smaller LLM. It is a **frontier-quality `switch` statement** with

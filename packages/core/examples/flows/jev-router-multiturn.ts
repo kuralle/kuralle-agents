@@ -30,6 +30,7 @@ import { createRuntime } from '../../src/runtime/Runtime.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { newSessionId } from '../../src/runtime/openRun.js';
 import { availableHostFlows, collectTransferTargets } from '../../src/runtime/hostControlTools.js';
+import { classifyHostTarget } from '../../src/runtime/select.js';
 import type { ClassifyHostOptions, HostGuardVerdict } from '../../src/runtime/select.js';
 import { loadExampleEnv, requireLiveModel } from '../_shared/v2Runner.js';
 
@@ -206,7 +207,24 @@ const runtime = createRuntime({
   defaultAgentId: 'concierge',
   sessionStore: store,
   defaultModel: model,
-  ...(BASELINE ? {} : { hostClassify: jevClassify }),
+  // The baseline router is timed the same way, so the two are comparable like for like.
+  hostClassify: BASELINE
+    ? async (o: ClassifyHostOptions) => {
+        const t0 = performance.now();
+        const v = await classifyHostTarget(o);
+        routerCalls.push({
+          ms: performance.now() - t0,
+          verdict: v,
+          choice:
+            v.action === 'enterFlow'
+              ? `flow__${v.flowName}`
+              : v.action === 'transfer'
+                ? `agent__${v.targetAgentId}`
+                : 'keep',
+        });
+        return v;
+      }
+    : jevClassify,
 });
 
 const sessionId = newSessionId();
@@ -251,7 +269,7 @@ for (const [i, step] of SCRIPT.entries()) {
   const session = await store.get(sessionId);
   console.log(`── turn ${i + 1} ─ user: ${step.input}`);
   console.log(`   expect : ${step.expect}`);
-  if (!BASELINE) console.log(`   router : ${routed || '(not consulted)'}`);
+  console.log(`   router : ${routed || '(not consulted)'}`);
   console.log(`   agent  : ${session?.activeAgentId ?? '?'}   ${ms.toFixed(0)}ms`);
   const spoken = said.length ? said : [(result.text ?? '').trim()].filter(Boolean);
   spoken.forEach((s, k) =>
@@ -262,7 +280,7 @@ for (const [i, step] of SCRIPT.entries()) {
   console.log('');
 }
 
-if (!BASELINE && routerCalls.length) {
+if (routerCalls.length) {
   const lat = routerCalls.map((c) => c.ms).sort((a, b) => a - b);
   const p50 = lat[Math.floor(lat.length / 2)] ?? 0;
   console.log(`router calls: ${routerCalls.length}   p50 ${p50.toFixed(0)}ms   max ${lat[lat.length - 1]!.toFixed(0)}ms`);
