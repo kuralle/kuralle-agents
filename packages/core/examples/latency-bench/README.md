@@ -2,8 +2,8 @@
 
 For multi-turn latency, run `bun packages/core/examples/latency-bench/conversation.ts`
 from the repo root. It counts model calls, host checks and session reads and writes
-across a five-turn café conversation. See the [results and caveats](../../../../research/kuralle-agent-framework-audit/TURN-LATENCY.md)
-for the timing controls and the negation counterexample.
+across a five-turn café conversation. See the [results and caveats](../../../../research/kuralle-agent-framework-audit/paths/CHANGES.md)
+for the timing controls and the before-and-after traces.
 
 Deterministic, offline benchmark for runtime latency and tool scheduling.
 No API key, no network — every scenario drives `MockLanguageModelV3` with fixed

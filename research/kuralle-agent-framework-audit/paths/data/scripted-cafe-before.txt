@@ -1,0 +1,128 @@
+Negation probe, expected no day for "not friday". Resolved {
+  day: "friday",
+}
+{
+  delay: 10,
+  storeDelay: 0,
+  pairs: 10,
+}
+baseline p50/p95 in ms
+1 classify → silent {
+  host: 1,
+  reads: 24,
+  writes: 15,
+  first: "27.35/33.80",
+  ms: "27.73/34.06",
+}
+2 silent → classify → todays_special → answer {
+  host: 0,
+  reads: 25,
+  writes: 15,
+  first: "53.84/59.35",
+  ms: "54.80/60.31",
+}
+3 submit_collect_order_data → silent {
+  host: 0,
+  reads: 22,
+  writes: 13,
+  first: "28.88/33.52",
+  ms: "29.34/33.90",
+}
+4 submit_collect_order_data → summary {
+  host: 0,
+  reads: 25,
+  writes: 15,
+  first: "28.28/32.23",
+  ms: "29.23/33.45",
+}
+5 classify → transfer_to_agent → last_invoice → answer {
+  host: 1,
+  reads: 31,
+  writes: 22,
+  first: "54.09/58.72",
+  ms: "55.41/59.68",
+}
+{
+  totalCalls: 14,
+  operations: 207,
+} total ms 196.76/208.09
+template p50/p95 in ms
+1 classify → silent {
+  host: 1,
+  reads: 24,
+  writes: 15,
+  first: "27.39/29.73",
+  ms: "27.76/30.14",
+}
+2 silent → classify → todays_special → answer {
+  host: 0,
+  reads: 25,
+  writes: 15,
+  first: "53.53/60.73",
+  ms: "54.57/61.51",
+}
+3 submit_collect_order_data → silent {
+  host: 0,
+  reads: 22,
+  writes: 13,
+  first: "29.97/32.10",
+  ms: "30.32/32.55",
+}
+4 submit_collect_order_data {
+  host: 0,
+  reads: 24,
+  writes: 14,
+  first: "15.28/16.92",
+  ms: "15.90/23.06",
+}
+5 classify → transfer_to_agent → last_invoice → answer {
+  host: 1,
+  reads: 31,
+  writes: 22,
+  first: "55.23/62.03",
+  ms: "56.14/63.10",
+}
+{
+  totalCalls: 13,
+  operations: 205,
+} total ms 187.66/198.00
+resolver+template p50/p95 in ms
+1 classify → silent {
+  host: 1,
+  reads: 24,
+  writes: 15,
+  first: "26.91/28.28",
+  ms: "27.36/28.65",
+}
+2 silent → classify → todays_special → answer {
+  host: 0,
+  reads: 25,
+  writes: 15,
+  first: "52.45/57.42",
+  ms: "53.40/58.66",
+}
+3 submit_collect_order_data → silent {
+  host: 0,
+  reads: 22,
+  writes: 13,
+  first: "29.44/31.68",
+  ms: "29.99/32.26",
+}
+4 local {
+  host: 0,
+  reads: 19,
+  writes: 9,
+  first: "1.06/2.49",
+  ms: "1.46/3.14",
+}
+5 classify → transfer_to_agent → last_invoice → answer {
+  host: 1,
+  reads: 31,
+  writes: 22,
+  first: "55.01/59.11",
+  ms: "56.03/59.95",
+}
+{
+  totalCalls: 12,
+  operations: 195,
+} total ms 168.28/176.60

@@ -1,0 +1,126 @@
+Negation probe, expected no day for "not friday". Resolved {}
+{
+  delay: 10,
+  storeDelay: 0,
+  pairs: 10,
+}
+baseline p50/p95 in ms
+1 classify → silent {
+  host: 1,
+  reads: 5,
+  writes: 9,
+  first: "28.37/30.87",
+  ms: "28.61/31.26",
+}
+2 silent → todays_special → answer {
+  host: 0,
+  reads: 6,
+  writes: 11,
+  first: "40.30/42.75",
+  ms: "41.08/43.81",
+}
+3 submit_collect_order_data {
+  host: 0,
+  reads: 6,
+  writes: 10,
+  first: "15.87/18.56",
+  ms: "16.10/18.77",
+}
+4 submit_collect_order_data → summary {
+  host: 0,
+  reads: 6,
+  writes: 12,
+  first: "27.75/39.53",
+  ms: "28.96/40.99",
+}
+5 classify → last_invoice → answer {
+  host: 1,
+  reads: 6,
+  writes: 12,
+  first: "42.37/49.40",
+  ms: "43.22/50.27",
+}
+{
+  totalCalls: 11,
+  operations: 83,
+} total ms 159.04/177.82
+template p50/p95 in ms
+1 classify → silent {
+  host: 1,
+  reads: 5,
+  writes: 9,
+  first: "28.16/41.94",
+  ms: "28.58/42.61",
+}
+2 silent → todays_special → answer {
+  host: 0,
+  reads: 6,
+  writes: 11,
+  first: "41.52/51.52",
+  ms: "42.83/52.49",
+}
+3 submit_collect_order_data {
+  host: 0,
+  reads: 6,
+  writes: 10,
+  first: "16.12/16.86",
+  ms: "16.31/17.41",
+}
+4 submit_collect_order_data {
+  host: 0,
+  reads: 6,
+  writes: 11,
+  first: "15.82/17.35",
+  ms: "16.09/17.87",
+}
+5 classify → last_invoice → answer {
+  host: 1,
+  reads: 6,
+  writes: 12,
+  first: "41.21/44.14",
+  ms: "41.96/45.20",
+}
+{
+  totalCalls: 10,
+  operations: 82,
+} total ms 146.17/167.85
+resolver+template p50/p95 in ms
+1 classify → silent {
+  host: 1,
+  reads: 5,
+  writes: 9,
+  first: "26.45/28.17",
+  ms: "26.75/28.45",
+}
+2 silent → todays_special → answer {
+  host: 0,
+  reads: 6,
+  writes: 11,
+  first: "43.42/72.56",
+  ms: "44.45/73.26",
+}
+3 submit_collect_order_data {
+  host: 0,
+  reads: 6,
+  writes: 10,
+  first: "14.05/18.39",
+  ms: "14.28/18.58",
+}
+4 local {
+  host: 0,
+  reads: 6,
+  writes: 6,
+  first: "0.58/0.72",
+  ms: "0.84/1.06",
+}
+5 classify → last_invoice → answer {
+  host: 1,
+  reads: 6,
+  writes: 12,
+  first: "41.29/63.65",
+  ms: "42.12/64.63",
+}
+{
+  totalCalls: 9,
+  operations: 77,
+} total ms 128.81/173.57

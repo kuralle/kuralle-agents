@@ -1,5 +1,7 @@
 # Where a café conversation spends its time
 
+**Historical baseline.** [See the runtime changes and paired measurements](./paths/CHANGES.md). To reproduce the original behavior and example flags, use commit `e10be21`.
+
 December 17, 2026 · Kuralle core at `8005ee5` · Bun 1.3.10 · AI SDK 7.0.74
 
 **Two of the five turns account for eight of the fourteen model calls in a scripted replay.** Start with the mid-order question and the billing handoff. Eliminating both calls on the simplest turn cut median time for the full script by 14.2% with a simulated 25 ms delay per request. The evidence supports a large improvement on selected turns. A 10× improvement across the conversation would require removing or overlapping 90% of the time users wait.

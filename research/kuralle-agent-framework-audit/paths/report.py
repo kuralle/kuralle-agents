@@ -64,11 +64,29 @@ for variant, label in labels.items():
     print(label, "session totals in ms", totals, "median", stats.median(totals))
 sets["cafe"] = turns
 
+paired = data / 'paired.jsonl.gz'
+if paired.exists():
+    with gzip.open(paired, 'rt') as stream:
+        for line in stream:
+            row = json.loads(line)
+            assert not row['issues'] and not row['errors'], row
+            group = sets.setdefault('paired-' + row['mode'], defaultdict(list))
+            group[row['name'] + ' · ' + row['revision']].append(row)
+    for mode in ('paired-delayed', 'paired-paced'):
+        assert len(sets[mode]) == 10
+        for name, rows in sets[mode].items():
+            assert [r['sample'] for r in rows] == list(range(20))
+            case, revision = name.split(' · ')
+            assert revision in ('before', 'after')
+            assert case + ' · before' in sets[mode] and case + ' · after' in sets[mode]
+
 # Store samples only once in the standalone viewer. Escape '<' for inline script safety.
 payload = json.dumps(sets, separators=(',',':')).replace('<',r'\u003c')
 template = (base / "viewer.html").read_text()
 marker = "/*SAMPLES*/ {}"
 assert template.count(marker) == 1
+if not paired.exists():
+    template = '\n'.join(line for line in template.splitlines() if '<option value="paired-' not in line)
 html = template.replace(marker, payload)
 output = base.parents[2] / "runs" / "agent-paths" / "traces.html"
 output.parent.mkdir(exist_ok=True, parents=True)

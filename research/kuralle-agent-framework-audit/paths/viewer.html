@@ -258,11 +258,13 @@
 <main>
   <header>
     <div>
-      <small>Kuralle / 8005ee5 / December 17, 2026</small>
+      <small>Kuralle / December 17, 2026</small>
       <h1>Turn traces</h1>
     </div>
     <label
       >Run set &nbsp;<select id="mode">
+        <option value="paired-delayed">Before and after · Delayed storage</option>
+        <option value="paired-paced">Before and after · Paced responses</option>
         <option value="live">Live · GPT-4.1 mini</option>
         <option value="cafe">Live · Café conversation</option>
         <option value="zero">Scripted · No added delay</option>
@@ -279,8 +281,8 @@
           id="sort"
           aria-label="Sort by"
         >
-          <option value="ms">Slowest first</option>
           <option value="name">Case name</option>
+          <option value="ms">Slowest first</option>
           <option value="calls">Most requests</option>
           <option value="ops">Most store calls</option>
         </select>
@@ -342,8 +344,10 @@
       max = Math.max(...entries.map((x) => x.ms));
     const rows = entries
       .filter((x) => x.name.includes(el('filter').value.toLowerCase()))
-      .sort((a, b) => (key === 'name' ? a.name.localeCompare(b.name) : b[key] - a[key]));
+      .sort((a, b) => (key === 'name' ? a.name.replace(' · before', ' · 1').localeCompare(b.name.replace(' · before', ' · 1')) : b[key] - a[key]));
     const label = {
+      'paired-delayed': '20 pairs · e10be21 → 549be89. Added 2 ms per session read or save. SQLite stays local.',
+      'paired-paced': '20 pairs · e10be21 → 549be89. Added 10 ms per request, 1 ms per chunk and 5 ms per lookup.',
       cafe: 'Three five-turn sessions per variant. Filter by turn number to compare replies. Store counts and event timestamps unavailable.',
       live: '3 samples per case. Network and provider time vary.',
       zero: '20 samples per case. Local tools and scripted provider.',

@@ -1,5 +1,7 @@
 # Choosing a Kuralle conversation path
 
+**Historical baseline.** [See the runtime changes and paired measurements](./CHANGES.md). To reproduce the original behavior and example flags, use commit `e10be21`.
+
 December 17, 2026 · core `8005ee5` · Bun 1.3.10 · AI SDK 7.0.74
 
 **The biggest opportunity is deciding when a model needs to act.** On a known menu lookup, a direct flow checked the tool result and returned an authored reply in 9.86 ms. Asking a model to choose the tool and compose the answer took 1,999 ms. The direct flow assumes the caller already knows the task and the response format. It does not solve free-form intent recognition. I found no evidence of a 10× improvement across a whole conversation.
