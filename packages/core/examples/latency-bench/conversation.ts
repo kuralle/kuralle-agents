@@ -163,15 +163,13 @@ async function replay(variant: Variant, probe = false) {
       return done;
     },
   });
-  // Report a counterexample alongside the happy path. The enum resolver
-  // sees tokens and prefixes, so never treat this speed test as proof of intent.
   if (probe && intake.resolvers) {
     const { resolved } = resolveDeterministicSlots(intake, {
       userText: 'not friday',
       state: {},
       missing: ['day'],
     });
-    console.log('Negation probe, expected no day for "not friday". Resolved', resolved);
+    assert.equal(resolved.day, undefined, 'A negated day must remain unresolved');
   }
   const concierge = defineAgent({
     id: 'concierge',

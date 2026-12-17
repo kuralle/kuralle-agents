@@ -19,8 +19,8 @@
  *
  * The order flow is `binding` on purpose. A non-binding flow is offered to the model
  * as an `enter_flow` tool. A binding flow forces a host check before the main model.
- * A mid-flow aside can separately use the built-in classifier. Count those calls
- * through the runtime events as well as timing the injected host router.
+ * The injected router also handles ambiguous mid-flow choices. Runtime events
+ * report model calls separately from time spent in the router.
  */
 import { z } from 'zod';
 import { defineAgent } from '../../src/authoring/defineAgent.js';

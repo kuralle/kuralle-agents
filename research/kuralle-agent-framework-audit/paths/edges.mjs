@@ -9,6 +9,7 @@ for (const name of [
   const start = performance.now();
   try {
     const row = await runCase(name, { model: 0, tool: 0, chunk: 0, store: 0 });
+    if (row.issues.length || row.errors.length) process.exitCode = 1;
     console.log(
       JSON.stringify({
         name,
@@ -19,6 +20,7 @@ for (const name of [
       }),
     );
   } catch (e) {
+    process.exitCode = 1;
     console.log(JSON.stringify({ name, ms: performance.now() - start, error: e.message }));
   }
 }
