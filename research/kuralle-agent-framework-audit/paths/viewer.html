@@ -1,0 +1,508 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Kuralle · Turn traces</title>
+<style>
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    background: #fafaf8;
+    color: #172f32;
+    font: 14px/1.5 system-ui;
+    font-variant-numeric: tabular-nums;
+  }
+  main {
+    max-width: 1440px;
+    margin: auto;
+    padding: 32px 4%;
+  }
+  header,
+  .head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  h1,
+  h2,
+  p {
+    margin: 0 0 0.4em;
+  }
+  h1 {
+    font-size: 32px;
+    letter-spacing: -1px;
+  }
+  h2 {
+    font-size: 22px;
+    overflow-wrap: anywhere;
+  }
+  h3 {
+    margin: 18px 0 10px;
+    font-size: 14px;
+  }
+  small,
+  #hint,
+  summary {
+    color: #516568;
+  }
+  small {
+    letter-spacing: 0.08em;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+  select,
+  input,
+  button {
+    font: inherit;
+    color: inherit;
+    border: 1px solid #c6d4d3;
+    background: white;
+    border-radius: 6px;
+    padding: 7px 9px;
+    max-width: 100%;
+  }
+  button,
+  select,
+  summary {
+    cursor: pointer;
+  }
+  button {
+    border: none;
+    background: transparent;
+    padding: 0;
+    text-align: left;
+  }
+  section {
+    display: grid;
+    grid-template-columns: minmax(410px, 44%) minmax(0, 1fr);
+    gap: 24px;
+    margin-top: 24px;
+    align-items: start;
+  }
+  article,
+  aside {
+    background: white;
+    border: 1px solid #d6dfdf;
+    border-radius: 12px;
+    overflow: hidden;
+    min-width: 0;
+  }
+  article {
+    padding: 22px;
+  }
+  .scroll {
+    max-height: 69vh;
+    overflow: auto;
+  }
+  .controls {
+    padding: 14px;
+    display: flex;
+    gap: 8px;
+  }
+  .controls input {
+    min-width: 0;
+    flex: 1;
+  }
+  table {
+    width: 100%;
+    text-align: right;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  td,
+  th {
+    padding: 9px 10px;
+    border-bottom: 1px solid #e7efee;
+  }
+  th {
+    font-size: 11px;
+    color: #53696a;
+    background: #f5f8f7;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+  td:first-child,
+  th:first-child {
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  tr[data-name] {
+    cursor: pointer;
+  }
+  tr[data-name]:hover {
+    background: #eef5f2;
+  }
+  tr.active {
+    background: #dff2eb;
+    color: #005849;
+    font-weight: 650;
+  }
+  .bar {
+    display: block;
+    height: 3px;
+    background: #258071;
+    margin-top: 3px;
+  }
+  #stats {
+    display: flex;
+    gap: 12px;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    border-top: 1px solid #dce6e5;
+    margin: 18px 0;
+    padding-top: 15px;
+  }
+  b {
+    display: block;
+    font-size: 20px;
+  }
+  .lane {
+    display: grid;
+    grid-template-columns: 110px 1fr;
+    gap: 8px;
+    margin: 10px 0;
+    color: #405456;
+    font-size: 12px;
+  }
+  .track {
+    background: #eff4f3;
+    position: relative;
+    min-height: 18px;
+    border-radius: 3px;
+  }
+  .track i {
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    min-width: 2px;
+    border-radius: 2px;
+    background: #257b71;
+  }
+  .track em {
+    position: absolute;
+    top: -3px;
+    bottom: -3px;
+    width: 2px;
+    background: #d86427;
+    z-index: 1;
+  }
+  .legend {
+    font-size: 12px;
+    color: #944210;
+    margin-top: 8px;
+  }
+  #issue {
+    color: #a33e0d;
+    font-weight: 600;
+  }
+  details {
+    margin: 12px 0 0;
+    border-top: 1px solid #dce6e5;
+    padding-top: 12px;
+  }
+  summary {
+    font-weight: 600;
+  }
+  pre {
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 12px;
+    max-height: 35vh;
+    overflow: auto;
+  }
+  #events {
+    max-height: 34vh;
+    overflow: auto;
+  }
+  #events td {
+    text-align: left;
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+    padding: 5px;
+  }
+  #events td:first-child {
+    text-align: right;
+    color: #526769;
+    width: 84px;
+  }
+  @media (max-width: 900px) {
+    section {
+      grid-template-columns: 1fr;
+    }
+    .scroll {
+      max-height: 31vh;
+    }
+    main {
+      padding: 16px;
+    }
+    article {
+      padding: 15px;
+    }
+    td,
+    th {
+      padding: 7px 5px;
+    }
+    table {
+      font-size: 12px;
+    }
+    .lane {
+      grid-template-columns: 85px 1fr;
+    }
+  }
+</style>
+<main>
+  <header>
+    <div>
+      <small>Kuralle / 8005ee5 / December 17, 2026</small>
+      <h1>Turn traces</h1>
+    </div>
+    <label
+      >Run set &nbsp;<select id="mode">
+        <option value="live">Live · GPT-4.1 mini</option>
+        <option value="cafe">Live · Café conversation</option>
+        <option value="zero">Scripted · No added delay</option>
+        <option value="paced">Scripted · Paced responses</option>
+        <option value="delayed">Scripted · Delayed storage</option>
+      </select></label
+    >
+  </header>
+  <p id="hint"></p>
+  <section>
+    <aside>
+      <div class="controls">
+        <input id="filter" type="search" placeholder="Find a case" aria-label="Filter cases" /><select
+          id="sort"
+          aria-label="Sort by"
+        >
+          <option value="ms">Slowest first</option>
+          <option value="name">Case name</option>
+          <option value="calls">Most requests</option>
+          <option value="ops">Most store calls</option>
+        </select>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Case</th>
+              <th>First ms</th>
+              <th>Total ms</th>
+              <th>Model</th>
+              <th>Store</th>
+            </tr>
+          </thead>
+          <tbody id="list"></tbody>
+        </table>
+      </div>
+    </aside>
+    <article>
+      <div class="head">
+        <h2 id="title"></h2>
+        <select id="sample" aria-label="Select sample"></select>
+      </div>
+      <div id="issue"></div>
+      <div id="stats"></div>
+      <div id="dialogue"></div>
+      <div id="lanes"></div>
+      <div class="legend">Orange marks first visible text. The other bars show elapsed intervals.</div>
+      <h3>Event sequence · elapsed ms</h3>
+      <div id="events"></div>
+      <details>
+        <summary>Full sample and request timings</summary>
+        <pre id="raw"></pre>
+      </details>
+    </article>
+  </section>
+</main>
+<script>
+  const data = /*SAMPLES*/ {};
+  const el = (id) => document.getElementById(id);
+  const fmt = (v) => (v == null ? '—' : v.toLocaleString('en-US', { maximumFractionDigits: 2 }));
+  const median = (vs) => {
+    const a = vs.filter((x) => x != null).sort((a, b) => a - b);
+    return a.length ? (a[Math.floor(a.length / 2)] + a[Math.floor((a.length - 1) / 2)]) / 2 : null;
+  };
+  let current = 'mixed-binding-transfer';
+  const set = () => data[el('mode').value];
+  function refresh() {
+    const entries = Object.entries(set()).map(([name, s]) => ({
+      name,
+      ms: median(s.map((x) => x.ms)),
+      first: median(s.map((x) => x.first)),
+      calls: median(s.map((x) => x.calls)),
+      ops: median(s.map((x) => (x.reads == null ? null : x.reads + x.writes))),
+      warn: s.some((x) => x.issues.length),
+    }));
+    const key = el('sort').value,
+      max = Math.max(...entries.map((x) => x.ms));
+    const rows = entries
+      .filter((x) => x.name.includes(el('filter').value.toLowerCase()))
+      .sort((a, b) => (key === 'name' ? a.name.localeCompare(b.name) : b[key] - a[key]));
+    const label = {
+      cafe: 'Three five-turn sessions per variant. Filter by turn number to compare replies. Store counts and event timestamps unavailable.',
+      live: '3 samples per case. Network and provider time vary.',
+      zero: '20 samples per case. Local tools and scripted provider.',
+      paced: '20 samples per case. Model delay 10 ms, stream intervals 1 ms, lookup delay 5 ms.',
+      delayed: '20 samples per case. Session reads and saves sleep 2 ms. SQLite stays local.',
+    };
+    el('hint').textContent =
+      label[el('mode').value] +
+      ' Table values are medians. Model counts requests through close. Store counts session reads and saves.';
+    const list = el('list');
+    list.replaceChildren();
+    for (const r of rows) {
+      const tr = list.insertRow();
+      tr.dataset.name = r.name;
+      const button = document.createElement('button');
+      button.textContent = (r.warn ? '⚠ ' : '') + r.name;
+      tr.insertCell().append(button);
+      for (const field of ['first', 'ms', 'calls', 'ops']) tr.insertCell().textContent = fmt(r[field]);
+      const bar = document.createElement('span');
+      bar.className = 'bar';
+      bar.style.width = (100 * r.ms) / max + '%';
+      tr.cells[2].append(bar);
+      tr.onclick = () => select(r.name);
+    }
+    if (!rows.length) {
+      list.insertRow().insertCell().textContent = 'No matches';
+      el('title').closest('article').hidden = true;
+      return;
+    }
+    el('title').closest('article').hidden = false;
+    select(rows.some((r) => r.name === current) ? current : rows[0].name);
+  }
+  function select(name) {
+    current = name;
+    document
+      .querySelectorAll('[data-name]')
+      .forEach((tr) => tr.classList.toggle('active', tr.dataset.name === name));
+    const samples = set()[name],
+      mid = median(samples.map((s) => s.ms));
+    el('sample').replaceChildren(
+      ...samples.map((x, i) => new Option('Run ' + (i + 1) + ' · ' + fmt(x.ms) + ' ms', i)),
+    );
+    el('sample').value = samples.findIndex(
+      (s) => Math.abs(s.ms - mid) === Math.min(...samples.map((x) => Math.abs(x.ms - mid))),
+    );
+    render();
+  }
+  function render() {
+    const x = set()[current][Number(el('sample').value)];
+    el('title').textContent = current;
+    el('issue').textContent = x.issues.join(' · ');
+    el('stats').replaceChildren();
+    for (const [k, v] of [
+      ['First ms', x.first],
+      ['Total ms', x.ms],
+      ['Requests', x.calls],
+      ['Reads', x.reads],
+      ['Saves', x.writes],
+    ]) {
+      const wrap = document.createElement('div'),
+        t = document.createElement('small'),
+        b = document.createElement('b');
+      t.textContent = k;
+      b.textContent = fmt(v);
+      wrap.append(t, b);
+      el('stats').append(wrap);
+    }
+    const lanes = el('lanes');
+    lanes.replaceChildren();
+    const dialogue = el('dialogue');
+    dialogue.replaceChildren();
+    const cafe = !!x.replies;
+    document.querySelector('.legend').hidden = cafe;
+    document.querySelector('h3').textContent = cafe ? 'Event sequence' : 'Event sequence · elapsed ms';
+    el('raw').textContent = JSON.stringify(x, null, 2);
+    if (cafe) {
+      for (const [who, line] of [['User', x.input], ...x.replies.map((reply) => ['Agent', reply])]) {
+        const tag = document.createElement('small'),
+          p = document.createElement('p');
+        tag.textContent = who;
+        p.textContent = line;
+        dialogue.append(tag, p);
+      }
+      const sequence = document.createElement('ol');
+      for (const event of x.events) {
+        const item = document.createElement('li');
+        item.textContent = event;
+        sequence.append(item);
+      }
+      el('events').replaceChildren(sequence);
+      el('events').scrollTop = 0;
+      return;
+    }
+    function lane(label, intervals, color) {
+      const row = document.createElement('div');
+      row.className = 'lane';
+      row.textContent = label;
+      const track = document.createElement('div');
+      track.className = 'track';
+      for (const [a, b, what] of intervals) {
+        if (a > x.ms || b == null) continue;
+        const bar = document.createElement('i');
+        bar.style.left = (100 * a) / x.ms + '%';
+        bar.style.width = (100 * (Math.min(b, x.ms) - a)) / x.ms + '%';
+        bar.style.background = color;
+        bar.title = what + ' · ' + fmt(a) + '–' + fmt(b) + ' ms';
+        track.append(bar);
+      }
+      if (x.first != null) {
+        const line = document.createElement('em');
+        line.style.left = (100 * x.first) / x.ms + '%';
+        track.append(line);
+      }
+      row.append(track);
+      lanes.append(row);
+    }
+    const models = [],
+      tools = [];
+    let a;
+    for (const [t, k, d] of x.timeline) {
+      if (k === 'model-call-start') a = [t, null, d || 'model'];
+      if (k === 'model-call-end' && a) {
+        a[1] = t;
+        models.push(a);
+        a = null;
+      }
+      if (k === 'tool-call') tools.push([t, null, d]);
+      if (k === 'tool-result') {
+        const tool = tools.find((v) => v[2] === d && v[1] == null);
+        if (tool) tool[1] = t;
+      }
+    }
+    lane('Model events', models, '#228475');
+    lane('Tool events', tools, '#6a69ac');
+    if (x.spans.length)
+      lane(
+        'Fixture work',
+        x.spans.map(([a, n, b]) => [a, b, n]),
+        '#8a579c',
+      );
+    lane(
+      'Session store',
+      x.store.map(([a, n, b]) => [a, b, n]),
+      '#3a7197',
+    );
+    const events = document.createElement('table');
+    for (const [time, key, detail] of x.timeline) {
+      const row = events.insertRow();
+      for (const item of [fmt(time), key, detail ?? '']) row.insertCell().textContent = item;
+    }
+    el('events').replaceChildren(events);
+    el('events').scrollTop = 0;
+  }
+  el('mode').onchange = () => {
+    el('filter').value = '';
+    refresh();
+  };
+  el('sort').onchange = refresh;
+  el('filter').oninput = refresh;
+  el('sample').onchange = render;
+  refresh();
+</script>

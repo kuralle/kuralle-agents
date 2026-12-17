@@ -1,0 +1,5 @@
+{"name":"prompt-object","ms":20.231917000000067,"error":"Reply node instructions must be a string or sync function in TextDriver"}
+{"name":"prompt-async","ms":1.168374999999969,"error":"Reply node instructions function must return a string synchronously"}
+{"name":"wake-empty","ms":13.394207999999935,"error":"Invalid prompt: messages must not be empty"}
+{"name":"dynamic-headless","ms":6.896541999999954,"error":"Unknown flow \"menu\""}
+{"name":"inline-headless","ms":7.251,"issues":["unexpected answer","unused steps 1"],"errors":["client-error","model-error"],"timeline":[[1.993,"flow-enter","menu"],[2.353,"node-enter","generate"],[2.423,"model-call-start"],[3.113,"error"],[3.204,"model-call-end","error"],[3.636,"text-start"],[6.742,"text-delta"],[6.748,"text-end"],[6.778,"flow-end","menu"],[7.247,"done"]]}

@@ -648,7 +648,7 @@ trustworthy numbers — which is the actual argument, not speed.
 
 ### End to end, the router is not the bottleneck
 
-| Turn | Jev + LLM | LLM only | Δ | router |
+| Turn | Jev + LLM | LLM only | Δ | timed host router |
 | --- | --- | --- | --- | --- |
 | 1 enter flow (binding) | 2,750 ms | 2,680 ms | +70 | 1,137 ms |
 | 2 aside mid-collect | 5,808 ms | 6,249 ms | −441 | not consulted |
@@ -659,16 +659,16 @@ trustworthy numbers — which is the actual argument, not speed.
 
 Three things this says:
 
-1. **The router runs on 2 of 5 turns.** Turns 2–4 never consult it — a collect node
-   extracts and re-asks without asking anyone who should serve the turn. Deltas on
-   those rows are generation noise (baseline turn 5 alone ranged 5.5–9.4 s over three
-   runs), and at n=3 the 2.2 s total gap is not a result worth defending.
+1. **The injected host router runs on 2 of 5 turns.** The timer misses built-in
+   routing during collection. A [subsequent offline replay](./TURN-LATENCY.md)
+   found a separate classifier call on turn 2 in both configurations. The original
+   timings cannot isolate its cost. With three runs per configuration and baseline
+   turn 5 ranging from 5.5 to 9.4 s, the 2.2 s total gap is inconclusive.
 2. **Where it does run, it is 15–41% of the turn** — 1,137 of 2,750 ms on the binding
    entry, 703 of 4,578 ms on the transfer.
-3. **Binding entry pays it serially.** `runFreeConversation` awaits the guard *before*
-   the model for a binding flow, by design — "routing decides here; the model does not
-   get the chance to route around it". Everywhere else the guard is raced against the
-   model turn, so its cost is partly hidden.
+3. **Binding entry pays it serially.** In `runFreeConversation`, the presence of a
+   binding flow triggers a check before the answering model. A turn with no valid
+   control and no answer can also trigger a fallback check after the model.
 
 ### What this does and does not support
 

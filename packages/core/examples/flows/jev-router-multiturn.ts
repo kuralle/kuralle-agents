@@ -16,17 +16,21 @@
  *   KURALLE_EXAMPLE_PROVIDER=openai bun packages/core/examples/flows/jev-router-multiturn.ts --baseline
  *
  * Needs TYPESAFE_API_KEY (unless --baseline) and one LLM provider key.
+ * Optional latency experiments (see research/kuralle-agent-framework-audit/paths):
+ *   --extract-only    explicitly request partial submissions instead of asking the user
+ *   --single-submit   also limit silent extraction to one step, leaving speaking turns alone
  *
  * The order flow is `binding` on purpose. A non-binding flow is offered to the model
- * as an `enter_flow` tool and the model routes itself, so the host classifier is never
- * consulted; `binding` is what makes routing a framework decision instead of a model
- * one, and it is the only shape where swapping the router changes anything.
+ * as an `enter_flow` tool. A binding flow forces a host check before the main model.
+ * A mid-flow aside can separately use the built-in classifier. Count those calls
+ * through the runtime events as well as timing the injected host router.
  */
 import { z } from 'zod';
 import { defineAgent } from '../../src/authoring/defineAgent.js';
 import { collect, defineFlow, reply } from '../../src/authoring/nodes.js';
 import { defineTool } from '../../src/tools/effect/defineTool.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
+import { TextDriver } from '../../src/runtime/channels/TextDriver.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { newSessionId } from '../../src/runtime/openRun.js';
 import { availableHostFlows, collectTransferTargets } from '../../src/runtime/hostControlTools.js';
@@ -37,6 +41,8 @@ import { loadExampleEnv, requireLiveModel } from '../_shared/v2Runner.js';
 loadExampleEnv(import.meta.url);
 const BASELINE = process.argv.includes('--baseline');
 const EVENTS = process.argv.includes('--events');
+const SINGLE_SUBMIT = process.argv.includes('--single-submit');
+const EXTRACT_ONLY = SINGLE_SUBMIT || process.argv.includes('--extract-only');
 const { model, label } = requireLiveModel();
 
 if (!BASELINE && !process.env.TYPESAFE_API_KEY) {
@@ -159,7 +165,9 @@ const collectOrder = collect({
   required: ['item', 'day'],
   maxTurns: 6,
   instructions: (missing: string[]) =>
-    `Take the cafe order. Missing: ${missing.join(', ') || 'none'}. Ask for the item and the day; if the caller corrects a value, use the new one.`,
+    EXTRACT_ONLY
+      ? `You extract fields silently. Missing: ${missing.join(', ') || 'none'}. Call submit_collect_order_data ONCE if the latest turn provides ANY field, even when other fields are still unknown. Use null for missing fields. Never invent values or ask questions.`
+      : `Take the cafe order. Missing: ${missing.join(', ') || 'none'}. Ask for the item and the day; if the caller corrects a value, use the new one.`,
   onComplete: () => done,
 });
 
@@ -202,7 +210,16 @@ const SCRIPT: { input: string; expect: string }[] = [
 ];
 
 const store = new MemoryStore();
+// A one-step budget removes the follow-up after partial submission, including
+// the chance to repair a bad submission. Use only for this comparison.
+class SingleSubmitDriver extends TextDriver {
+  private readonly extractor = new TextDriver({ maxSteps: 1 });
+  override runExtraction(...args: Parameters<TextDriver['runExtraction']>) {
+    return this.extractor.runExtraction(...args);
+  }
+}
 const runtime = createRuntime({
+  ...(SINGLE_SUBMIT ? { driver: new SingleSubmitDriver() } : {}),
   agents: [concierge, billing],
   defaultAgentId: 'concierge',
   sessionStore: store,
@@ -241,11 +258,19 @@ for (const [i, step] of SCRIPT.entries()) {
   // the collect re-ask. `result.text` holds only the last, so the spoken turn is
   // reassembled from the deltas instead.
   const said: string[] = [];
+  let firstTextMs: number | undefined;
+  let modelCalls = 0;
+  let controlCalls = 0;
   let buf = '';
   const drained = (async () => {
     for await (const part of handle.events) {
+      if (part.type === 'model-call-start') {
+        modelCalls++;
+        if (part.payload.controlPath) controlCalls++;
+      }
       if (part.type === 'text-delta') {
-        buf += String((part.payload as { delta?: string }).delta ?? '');
+        if (part.payload.delta) firstTextMs ??= performance.now() - t0;
+        buf += part.payload.delta;
         continue;
       }
       if (part.type === 'text-end') {
@@ -269,7 +294,10 @@ for (const [i, step] of SCRIPT.entries()) {
   const session = await store.get(sessionId);
   console.log(`── turn ${i + 1} ─ user: ${step.input}`);
   console.log(`   expect : ${step.expect}`);
-  console.log(`   router : ${routed || '(not consulted)'}`);
+  // The baseline classifier emits runtime model events. The direct Jev fetch does not.
+  console.log(`   host   : ${routed || '(no timed host call)'}`);
+  const firstText = firstTextMs === undefined ? 'none' : `${firstTextMs.toFixed(0)}ms`;
+  console.log(`   runtime: model calls ${modelCalls} (control subset ${controlCalls}), first text ${firstText}`);
   console.log(`   agent  : ${session?.activeAgentId ?? '?'}   ${ms.toFixed(0)}ms`);
   const spoken = said.length ? said : [(result.text ?? '').trim()].filter(Boolean);
   spoken.forEach((s, k) =>
@@ -282,6 +310,7 @@ for (const [i, step] of SCRIPT.entries()) {
 
 if (routerCalls.length) {
   const lat = routerCalls.map((c) => c.ms).sort((a, b) => a - b);
-  const p50 = lat[Math.floor(lat.length / 2)] ?? 0;
-  console.log(`router calls: ${routerCalls.length}   p50 ${p50.toFixed(0)}ms   max ${lat[lat.length - 1]!.toFixed(0)}ms`);
+  const mid = (lat.length - 1) / 2;
+  const p50 = (lat[Math.floor(mid)]! + lat[Math.ceil(mid)]!) / 2;
+  console.log(`timed host calls: ${routerCalls.length}   p50 ${p50.toFixed(0)}ms   max ${lat[lat.length - 1]!.toFixed(0)}ms`);
 }
