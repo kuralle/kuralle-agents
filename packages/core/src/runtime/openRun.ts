@@ -97,6 +97,8 @@ export interface OpenRunResult {
    * `messages` placement below. Undefined when the call carried no input.
    */
   turnInput?: InputEnvelope;
+  newRun?: boolean;
+  duplicate?: boolean;
 }
 
 export function mintRunId(uuid: () => string = randomUUID): string {
@@ -218,30 +220,14 @@ export async function openRun(
     if (kind === 'flow' && options.flowName) {
       runState.activeFlow = options.flowName;
     }
-    if (runStore.initRun) {
-      await runStore.initRun(runState);
-    } else {
-      await runStore.putRunState(runState);
-    }
-    if (kind === 'conversation' && initialMessages.length > 0) {
-      await mutateSessionWithRetry(options.sessionStore, session.id, (latest) => {
-        latest.messages = [...initialMessages];
-      });
-    }
-  } else if (runState.kind === undefined) {
-    runState.kind = 'conversation';
-    runState.updatedAt = Date.now();
-    await runStore.putRunState(runState);
   }
+  runState.kind ??= 'conversation';
+  const agent = agentsById.get(runState.activeAgentId);
+  if (!agent) throw new Error(`Unknown activeAgentId "${runState.activeAgentId}"`);
 
-  takeRunLease(
-    runState,
-    options.leaseHolder ?? randomUUID(),
-    options.leaseTtlMs ?? DEFAULT_RUN_LEASE_TTL_MS,
-    Date.now(),
-  );
-  runState.updatedAt = Date.now();
-  await runStore.putRunState(runState);
+  if (options.idempotencyKey && runState.processedInboundKeys?.includes(options.idempotencyKey)) {
+    return { session, runState, runStore, agent, duplicate: true };
+  }
 
   const isConversation = runKind(runState) === 'conversation';
 
@@ -252,23 +238,16 @@ export async function openRun(
   // Do not flip a v1 in-flow journal to v2 here: `effectRunId()` would start emitting
   // `flow@digest` keys and every already-journaled step would re-execute. Adopt v2 on
   // flow exit, or when the journal is empty.
-  const journaled = await runStore.getSteps(runId);
-  assertResumableEffectKeys(runState, journaled);
-  if (shouldAdoptCurrentEffectKeyVersion(runState, journaled)) {
-    runState.effectKeyVersion = EFFECT_KEY_VERSION;
-    runState.updatedAt = Date.now();
-    await runStore.putRunState(runState);
+  if (runState.effectKeyVersion !== EFFECT_KEY_VERSION) {
+    const journaled = await runStore.getSteps(runId);
+    assertResumableEffectKeys(runState, journaled);
+    if (shouldAdoptCurrentEffectKeyVersion(runState, journaled)) {
+      runState.effectKeyVersion = EFFECT_KEY_VERSION;
+    }
   }
 
   if (options.historyDelta?.length) {
     runState.messages = [...runState.messages, ...options.historyDelta];
-    runState.updatedAt = Date.now();
-    await runStore.putRunState(runState);
-    if (isConversation) {
-      await mutateSessionWithRetry(options.sessionStore, session.id, (latest) => {
-        latest.messages = [...latest.messages, ...options.historyDelta!];
-      });
-    }
   }
 
   if (options.callerInstructions?.trim()) {
@@ -276,16 +255,12 @@ export async function openRun(
       lifetime: 'run',
       tag: 'caller-instructions',
     });
-    runState.updatedAt = Date.now();
-    await runStore.putRunState(runState);
   }
 
   if (options.selection?.formData) {
     // Caller data merges into the shared bag, so the framework namespace is stripped first —
     // a request must not be able to overwrite internal run state (see internalRunState.ts).
     runState.state = { ...runState.state, ...stripInternalKeys(options.selection.formData) };
-    runState.updatedAt = Date.now();
-    await runStore.putRunState(runState);
   }
 
   const rawInput = options.selection?.id ?? options.input;
@@ -298,21 +273,12 @@ export async function openRun(
       ? effectiveInput.length > 0
       : Array.isArray(effectiveInput) && effectiveInput.length > 0;
 
-  if (isConversation) {
-    const isResume = Boolean(options.signalDelivery);
-    const isFlowContinuation = Boolean(runState.activeFlow);
-    const isFreshLogicalRun =
-      (hasInput || Boolean(options.wake)) && !isResume && !isFlowContinuation;
-    if (isFreshLogicalRun) {
-      runState.runEpoch = (runState.runEpoch ?? 0) + 1;
-      await runStore.pruneStepsBeforeEpoch?.(runId, runState.runEpoch);
-      resetTurnCount(runState);
-      if (Array.isArray(runState.state.__completedFlows)) {
-        runState.state.__completedFlows = [];
-      }
-      runState.updatedAt = Date.now();
-      await runStore.putRunState(runState);
-    }
+  const advanceEpoch = isConversation && (hasInput || !!options.wake) &&
+    !options.signalDelivery && !runState.activeFlow;
+  if (advanceEpoch) {
+    runState.runEpoch = (runState.runEpoch ?? 0) + 1;
+    resetTurnCount(runState);
+    delete runState.state.__completedFlows;
   }
 
   // Provenance is decided here, next to the placement it mirrors. A freshly minted
@@ -340,41 +306,18 @@ export async function openRun(
                 flowRelation: { kind: 'in_flow_turn', flowId: runState.activeFlow },
               };
 
+  let pending: UserInputContent | undefined;
   if (hasInput && effectiveInput !== undefined) {
     if (options.idempotencyKey) {
       const processed = runState.processedInboundKeys ?? [];
-      if (processed.includes(options.idempotencyKey)) {
-        const agent = agentsById.get(runState.activeAgentId);
-        if (!agent) {
-          throw new Error(`Unknown activeAgentId "${runState.activeAgentId}"`);
-        }
-        const latestSession = (await options.sessionStore.get(options.sessionId)) ?? session;
-        return { session: latestSession, runState, runStore, agent };
-      }
       runState.processedInboundKeys = [...processed, options.idempotencyKey];
     }
-
-    runState.updatedAt = Date.now();
-    if (runState.activeFlow) {
-      if (isConversation) {
-        await runStore.putRunState(runState);
-        await mutateSessionWithRetry(options.sessionStore, session.id, (latest) => {
-          setPendingUserInput(latest, effectiveInput);
-        });
-      } else {
-        setPendingUserInput(session, effectiveInput, runState);
-        await runStore.putRunState(runState);
-      }
+    if (!runState.activeFlow) {
+      runState.messages = [...runState.messages, { role: 'user', content: effectiveInput }];
+    } else if (isConversation) {
+      pending = effectiveInput;
     } else {
-      const userMessage: ModelMessage = { role: 'user', content: effectiveInput };
-      runState.messages = [...runState.messages, userMessage];
-      runState.updatedAt = Date.now();
-      await runStore.putRunState(runState);
-      if (isConversation) {
-        await mutateSessionWithRetry(options.sessionStore, session.id, (latest) => {
-          latest.messages = [...latest.messages, userMessage];
-        });
-      }
+      setPendingUserInput(session, effectiveInput, runState);
     }
   }
 
@@ -392,30 +335,34 @@ export async function openRun(
         'if a task is in progress, follow up on it gently.',
       { lifetime: 'turn', tag: 'wake' },
     );
-    runState.updatedAt = Date.now();
-    await runStore.putRunState(runState);
   }
 
-  const agent = agentsById.get(runState.activeAgentId);
-  if (!agent) {
-    throw new Error(`Unknown activeAgentId "${runState.activeAgentId}"`);
+  const now = Date.now();
+  takeRunLease(runState, options.leaseHolder ?? randomUUID(), options.leaseTtlMs ?? DEFAULT_RUN_LEASE_TTL_MS, now);
+  runState.updatedAt = now;
+  const mirror = (latest: Session) => {
+    if (!isConversation) return;
+    latest.currentAgent = latest.activeAgentId = agent.id;
+    latest.messages = [...runState.messages];
+    if (pending !== undefined) setPendingUserInput(latest, pending);
+  };
+
+  // Publish the epoch before pruning. A crash may leave old steps, but never
+  // an old epoch that has lost the evidence of its side effects.
+  let openedSession = session;
+  if (runStore instanceof SessionRunStore && !options.runStore) {
+    openedSession = await runStore.openTurn(runState, mirror, advanceEpoch);
+  } else {
+    if (mintedThisCall && runStore.initRun) await runStore.initRun(runState);
+    else await runStore.putRunState(runState);
+    if (advanceEpoch && !mintedThisCall) {
+      await runStore.pruneStepsBeforeEpoch?.(runId, runState.runEpoch!);
+    }
+    if (isConversation) {
+      openedSession = await mutateSessionWithRetry(options.sessionStore, session.id, mirror);
+    }
   }
-
-  if (!isConversation) {
-    const latestSession = (await options.sessionStore.get(session.id)) ?? session;
-    return { session: latestSession, runState, runStore, agent, turnInput };
-  }
-
-  const latestSession = await mutateSessionWithRetry(
-    options.sessionStore,
-    session.id,
-    (latest) => {
-      latest.currentAgent = runState.activeAgentId;
-      latest.activeAgentId = runState.activeAgentId;
-    },
-  );
-
-  return { session: latestSession, runState, runStore, agent, turnInput };
+  return { session: openedSession, runState, runStore, agent, turnInput, newRun: mintedThisCall };
 }
 
 function resolveAddressedRunId(options: OpenRunOptions, session: Session): string | undefined {

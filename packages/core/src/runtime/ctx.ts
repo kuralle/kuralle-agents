@@ -143,7 +143,7 @@ function auditContext(deps: CtxDeps) {
   };
 }
 
-function makeCtx(deps: CtxDeps): RunContext {
+export function contextFromSnapshot(deps: CtxDeps): RunContext {
   let effectOrdinal = 0;
   const steps = deps.steps;
   const clock: EffectClock = deps.clock ?? {
@@ -892,5 +892,5 @@ function makeCtx(deps: CtxDeps): RunContext {
 
 export async function createRunContext(deps: CtxDeps): Promise<RunContext> {
   const steps = deps.steps.length > 0 ? deps.steps : await deps.runStore.getSteps(deps.runState.runId);
-  return makeCtx({ ...deps, steps });
+  return contextFromSnapshot({ ...deps, steps });
 }

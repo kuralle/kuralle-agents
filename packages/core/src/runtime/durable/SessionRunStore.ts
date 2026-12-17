@@ -1,5 +1,5 @@
 import type { Session } from '../../types/session.js';
-import { commitSessionMutation } from '../../session/utils.js';
+import { commitSessionMutation, mutateSessionWithRetry } from '../../session/utils.js';
 import type { SessionStore } from '../../session/SessionStore.js';
 import type { RunState, StepRecord, PersistedRun, SessionDurableRuns, RunFilter, RunRef } from './types.js';
 import { DURABLE_RUNS_KEY, readSessionDurableRuns, runMatchesFilter, toRunRef } from './types.js';
@@ -166,13 +166,27 @@ export class SessionRunStore implements RunStore {
     return cloneSession(persisted.runState);
   }
 
+  /** Publish the run, transcript and pending input in the same session CAS. */
+  openTurn(state: RunState, mirror: (session: Session) => void, prune: boolean): Promise<Session> {
+    return mutateSessionWithRetry(this.sessionStore, this.sessionId, (session) => {
+      mirror(session);
+      const runs = readRuns(session);
+      const steps = runs[state.runId]?.steps ?? [];
+      runs[state.runId] = {
+        runState: cloneSession(state),
+        steps: prune ? retainedSteps(steps, state.runEpoch!) : steps,
+      };
+      writeRuns(session, runs);
+    });
+  }
+
   async putRunState(state: RunState): Promise<void> {
     await this.mutateSession((session) => {
       const runs = readRuns(session);
       const existing = runs[state.runId];
       runs[state.runId] = {
         runState: cloneSession({ ...state, updatedAt: Date.now() }),
-        steps: existing?.steps.map((step) => cloneSession(step)) ?? [],
+        steps: existing?.steps ?? [],
       };
       writeRuns(session, runs);
     });
@@ -197,10 +211,7 @@ export class SessionRunStore implements RunStore {
         return;
       }
 
-      const kept = persisted.steps.filter(
-        (step) => step.epoch === undefined || step.epoch >= keepEpoch,
-      );
-      persisted.steps = kept.map((step, index) => ({ ...cloneSession(step), index }));
+      persisted.steps = retainedSteps(persisted.steps, keepEpoch);
       persisted.runState.updatedAt = Date.now();
       runs[runId] = persisted;
       writeRuns(session, runs);
@@ -261,4 +272,11 @@ export class SessionRunStore implements RunStore {
     }
     return session;
   }
+}
+
+
+function retainedSteps(steps: StepRecord[], epoch: number): StepRecord[] {
+  return steps
+    .filter(step => step.epoch === undefined || step.epoch >= epoch)
+    .map((step, index) => ({ ...step, index }));
 }

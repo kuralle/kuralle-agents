@@ -18,7 +18,7 @@ import type { ConversationOutcome, ConversationOutcomeMarkedBy } from '../outcom
 import type { DeploymentTraceContext } from '../types/trace.js';
 import { MemoryStore } from '../session/stores/MemoryStore.js';
 import { TextDriver } from './channels/TextDriver.js';
-import { createRunContext } from './ctx.js';
+import { contextFromSnapshot } from './ctx.js';
 import type { FlowGateJudgeProvider } from '../flow/evaluateGates.js';
 import { createEventBus, createTurnHandle } from '../events/TurnHandle.js';
 import { scrubSecrets } from '../events/scrubSecrets.js';
@@ -465,9 +465,8 @@ export class Runtime {
           });
         },
       });
-      const steps = await loadRecordedSteps(opened.runStore, opened.runState.runId);
-      const freshRunState =
-        (await loadSanitizedRunState(opened.runStore, opened.runState.runId)) ?? opened.runState;
+      const freshRunState = opened.runState;
+      const steps = opened.newRun ? [] : await loadRecordedSteps(opened.runStore, freshRunState.runId);
       // Persist a freshly-resolved SkillResolver snapshot immediately (not deferred to some
       // later save in the turn) so "once per session" holds even for a turn that never hits
       // another `putRunState` call. A cache-hit (nothing changed) skips the write.
@@ -519,7 +518,7 @@ export class Runtime {
 
       const skillActivations: SkillActivation[] = [];
 
-      runCtx = await createRunContext({
+      runCtx = contextFromSnapshot({
         policy: composePolicies(
           skillRestrictionPolicy(() => skillActivations),
           opened.agent.policy ?? this.config.policy ?? needsApprovalPolicy,
@@ -1038,6 +1037,10 @@ export class Runtime {
             ? await this.runMutex.acquire(opened.runState.runId)
             : undefined;
         try {
+          if (opened.duplicate) {
+            bus.emit({ channel: 'client', type: 'done', payload: { sessionId } });
+            return { text: '', toolResults: [], runId: opened.runState.runId };
+          }
           return await execute(opened);
         } finally {
           releaseMintedRun?.();
