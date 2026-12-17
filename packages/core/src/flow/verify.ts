@@ -32,7 +32,7 @@ function readNodeVerify(node: FlowNode): NodeVerify | undefined {
 
 export async function runNodeVerify(
   node: FlowNode,
-  input: VerifyInput,
+  input: Omit<VerifyInput, 'steps'> & { steps: () => Promise<StepRecord[]> },
 ): Promise<void> {
   const verify = readNodeVerify(node);
   if (!verify) {
@@ -49,7 +49,7 @@ export async function runNodeVerify(
   }
 
   if (verify.check) {
-    const ok = await verify.check(input);
+    const ok = await verify.check({ ...input, steps: await input.steps() });
     if (!ok) {
       throw new VerifyBlockedError(node.id, `Verify check failed on "${node.id}"`);
     }

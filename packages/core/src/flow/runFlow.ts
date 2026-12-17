@@ -36,7 +36,6 @@ import { evaluateReplyControl } from './controlEvaluator.js';
 import { runNodeVerify, VerifyBlockedError } from './verify.js';
 import { evaluateFlowGates } from './evaluateGates.js';
 import type { FlowEndPayload } from '../types/stream.js';
-import { loadRecordedSteps } from '../runtime/durable/replay.js';
 import { persistTurnUsageFromTurn } from '../runtime/turnTokenUsage.js';
 import { isApprovalDenial, isControlFlowSignal, isRecoverableToolError } from '../runtime/controlFlowSignal.js';
 import { emitInteractiveOnNodeEnter } from './emitInteractive.js';
@@ -533,10 +532,9 @@ async function dispatchGenerateReplySegment(
       : { kind: 'stay' };
     if (i === replies.length - 1) break;
 
-    const steps = await loadRecordedSteps(ctx.runStore, run.runId);
     await runNodeVerify(current, {
       state: currentFlowState(run),
-      steps,
+      steps: () => ctx.runStore.getSteps(run.runId),
       data: transition.kind === 'goto' ? transition.data : undefined,
     });
     if (transition.kind !== 'goto' || transitionTargetId(transition) !== segment.nodeIds[i + 1]) break;
@@ -703,11 +701,10 @@ export async function runFlow(
       );
     }
 
-    const steps = await loadRecordedSteps(ctx.runStore, run.runId);
     try {
       await runNodeVerify(node, {
         state: currentFlowState(run),
-        steps,
+        steps: () => ctx.runStore.getSteps(run.runId),
         data: transition.kind === 'goto' ? transition.data : undefined,
       });
     } catch (error) {
