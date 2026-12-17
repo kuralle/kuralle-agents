@@ -43,10 +43,10 @@ export class SqlSessionStore implements SessionStore {
     this.sql.exec('DELETE FROM sessions WHERE id = ?', id);
   }
 
-  async list(): Promise<Session[]> {
-    return this.sql
-      .exec('SELECT data FROM sessions')
-      .toArray()
-      .map((r) => reviveSession(r.data));
+  async list(userId?: string): Promise<Session[]> {
+    const rows = userId === undefined
+      ? this.sql.exec('SELECT data FROM sessions')
+      : this.sql.exec("SELECT data FROM sessions WHERE json_extract(data, '$.userId') = ?", userId);
+    return rows.toArray().map(row => reviveSession(row.data));
   }
 }
