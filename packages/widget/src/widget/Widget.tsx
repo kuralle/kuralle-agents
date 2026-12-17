@@ -1,7 +1,6 @@
 import { h, type JSX } from 'preact';
 import { useState, useEffect, useRef } from 'preact/hooks';
 import { WidgetClient, type Message, type AgentConfig } from '../client/WidgetClient';
-import './styles.css';
 
 export interface WidgetProps {
   agentUrl: string; // Base HTTP URL for API calls

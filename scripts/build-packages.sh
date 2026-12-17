@@ -10,13 +10,13 @@ cd "$(dirname "$0")/.."
 tier() {
   echo "── tier: $* ──"
   local args=()
-  for p in "$@"; do args+=(--filter "@kuralle-agents/$p"); done
+  for p in "$@"; do args+=(--filter "./packages/$p"); done
   bun run "${args[@]}" build
 }
 
-tier http-client analytics-sdk eval widget create-kuralle-agents                          # T0 leaves
+tier http-client analytics-sdk eval create-kuralle-agents                          # T0 leaves
 tier core                                                                                  # T1 hub
-tier fs commerce trace-ui pi-driver rag client tui                                          # T2 (need core)
+tier widget fs commerce trace-ui pi-driver rag client tui                                          # T2 (need core)
 tier deployment plugins                                                                    # T3 (need core/fs)
 tier mcp                                                                                   # T4 (needs core/plugins)
 tier build                                                                                 # T4 (needs core/deployment)
@@ -27,12 +27,6 @@ tier cli                                                                        
 # (LiveKit voice/telephony extracted to kuralle/kuralle-livekit; provider-native
 #  voice — realtime-audio, voice-protocol, ws-bench — removed entirely.)
 # (no T6 tier: `studio` was dropped in the rebrand and `e2e-tests` has no build step)
-# Every package with a `build` script must appear in a tier above. The tier list is
-# hand-maintained and has silently omitted packages twice: `rag` was left in T0 after it
-# gained a core import (a cold tree then failed to build), and `mcp`/`plugins` were never
-# listed at all, so their dist was missing on any machine that had not built them by hand.
-# Derive the expected set from the packages themselves rather than from a second list, or
-# this check cannot notice what the list omits.
 # Every package with a `build` script must appear in a tier above. The tier list is
 # hand-maintained and has silently omitted packages twice: `rag` sat in T0 after it gained a
 # core import, so a cold tree failed to build; `mcp` and `plugins` were never listed at all,

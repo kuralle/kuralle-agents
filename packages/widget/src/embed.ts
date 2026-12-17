@@ -6,7 +6,7 @@
  */
 
 import register from 'preact-custom-element';
-import { Widget, type WidgetProps } from './widget/Widget';
+import { Widget, type WidgetProps } from './index.js';
 import './widget/styles.css';
 import { debug } from './debug.js';
 
@@ -60,7 +60,4 @@ function initWidgets() {
   // We just need to ensure the elements are in the DOM
 }
 
-// Export for programmatic use
-export { Widget, type WidgetProps };
-export type { AgentConfig, Message } from './client/WidgetClient';
-export { WidgetClient } from './client/WidgetClient';
+export * from './index.js';
