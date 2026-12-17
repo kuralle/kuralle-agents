@@ -1,12 +1,11 @@
+import { renderTurnSystem } from './turnSystem.js';
 import type { LanguageModel, ModelMessage } from 'ai';
 import type { ResolvedNode, TurnResult } from '../../types/channel.js';
 import type { RunContext } from '../../types/run-context.js';
 import type { ReplyNode } from '../../types/flow.js';
 import type { AnyTool } from '../../types/effectTool.js';
-import { buildNodePrompt, composeSystem } from '../../flow/nodeBuilders.js';
 import { systemNoteBlocks } from '../systemNotes.js';
 import { resolveNodeTools } from './resolveNodeTools.js';
-import { currentFlowState } from '../../flow/flowState.js';
 import { AiSdkModelTurnLoop } from './AiSdkModelTurnLoop.js';
 import { resetSkillActivationsOnTurnStart } from '../../skills/skillActivation.js';
 import {
@@ -32,15 +31,7 @@ export async function runSilentExtraction(
   // a clean activation slate rather than inheriting a sibling node's restriction.
   resetSkillActivationsOnTurnStart(ctx);
   const replyNode = node.node as ReplyNode;
-  const state = currentFlowState(ctx.runState);
-  const nodeSystem = node.prompt || buildNodePrompt(replyNode, state);
-  const stableSystem = composeSystem(
-    ctx.baseInstructions,
-    nodeSystem,
-    state,
-    ctx.skillPrompt,
-    ctx.workingMemoryPrompt,
-  );
+  const stableSystem = await renderTurnSystem(replyNode, ctx, node.prompt);
   const loopState = createModelTurnLoopState();
   let inspectedResults = 0;
 

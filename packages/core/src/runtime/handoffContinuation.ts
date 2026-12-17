@@ -1,3 +1,4 @@
+import { renderInstructions } from '../flow/nodeBuilders.js';
 /**
  * Silent handoff: a transfer between agents should read as one continuous
  * assistant to the user. The transfer itself is already a silent control tool
@@ -19,27 +20,8 @@ export const HANDOFF_CONTINUATION_DIRECTIVE =
 
 const SUFFIX = `\n\n[Handoff continuation]\n${HANDOFF_CONTINUATION_DIRECTIVE}`;
 
-/**
- * Append the continuation directive to a target agent's instructions on a silent
- * handoff. Handles every `Instructions` form: a string is suffixed; a (sync)
- * function is wrapped so the directive is appended to its resolved text; an
- * `AgentPrompt` object is left untouched (it cannot be safely suffixed, and is
- * rare as a base layer); `undefined` yields the directive alone.
- */
 export function applyHandoffContinuation(base: Instructions | undefined): Instructions {
-  if (typeof base === 'string') {
-    return `${base}${SUFFIX}`;
-  }
-  if (typeof base === 'function') {
-    return (ctx: { state: Record<string, unknown> }): Instructions => {
-      const inner = base(ctx);
-      if (typeof inner !== 'string') {
-        // resolveInstructions only supports sync-string functions; match that contract.
-        throw new Error('handoff continuation: instructions function must return a string synchronously');
-      }
-      return `${inner}${SUFFIX}`;
-    };
-  }
-  // AgentPrompt object → preserve as-is (do not drop the persona); undefined → directive only.
-  return base ?? HANDOFF_CONTINUATION_DIRECTIVE;
+  if (base === undefined) return HANDOFF_CONTINUATION_DIRECTIVE;
+  if (typeof base === 'string') return base + SUFFIX;
+  return async ({ state }) => (await renderInstructions(base, state)) + SUFFIX;
 }

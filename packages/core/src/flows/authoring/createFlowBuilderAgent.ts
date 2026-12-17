@@ -1,3 +1,4 @@
+import { renderInstructions } from '../../flow/nodeBuilders.js';
 import { defineAgent } from '../../authoring/defineAgent.js';
 import type { AgentConfig, Instructions } from '../../types/agentConfig.js';
 import { createFlowBuilderTools } from './tools.js';
@@ -10,12 +11,6 @@ export interface CreateFlowBuilderAgentOptions extends AgentConfig {
   host: FlowBuilderHost;
 }
 
-async function renderInstructions(value: Instructions): Promise<string> {
-  if (typeof value === 'string') return value;
-  if (typeof value === 'function') return renderInstructions(await value({ state: {} }));
-  return value.render();
-}
-
 export function composeFlowBuilderInstructions(
   surfaceInstructions: string,
   extra?: Instructions,
@@ -24,8 +19,7 @@ export function composeFlowBuilderInstructions(
   if (extra === undefined) return head;
   if (typeof extra === 'string') return `${head}\n\n${extra}`;
   return async (ctx) => {
-    const resolved = typeof extra === 'function' ? await extra(ctx) : extra;
-    return `${head}\n\n${await renderInstructions(resolved)}`;
+    return `${head}\n\n${await renderInstructions(extra, ctx.state)}`;
   };
 }
 

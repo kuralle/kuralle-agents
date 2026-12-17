@@ -145,7 +145,7 @@ describe('extraction as closed (REQ-5)', () => {
       input: z.object({ name: z.string() }),
       execute: async (args) => args,
     });
-    const resolved = resolveCollectExtractionNode(
+    const resolved = await resolveCollectExtractionNode(
       {
         kind: 'collect',
         id: 'intake',

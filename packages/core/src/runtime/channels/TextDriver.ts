@@ -1,9 +1,10 @@
+import { renderTurnSystem } from './turnSystem.js';
 import type { TurnResult, UserSignal, ResolvedNode } from '../../types/channel.js';
 import type { RunContext } from '../../types/run-context.js';
 import type { ChannelDriver } from '../../types/channel.js';
 import type { ModelMessage, ToolSet } from 'ai';
 import type { ReplyNode, DecideNode } from '../../types/flow.js';
-import { buildNodePrompt, resolveInstructions, composeSystem, systemMessagesText } from '../../flow/nodeBuilders.js';
+import { buildNodePrompt, resolveInstructions, composeSystem } from '../../flow/nodeBuilders.js';
 import { systemNoteBlocks } from '../systemNotes.js';
 import type { AnyTool } from '../../types/effectTool.js';
 import { consumeAllPendingUserInput } from './inputBuffer.js';
@@ -59,14 +60,7 @@ export class TextDriver implements ChannelDriver {
     const gather = await runGatherPhase(ctx, scope);
     const out: TurnResult = { text: '', toolResults: [] };
     const model = replyNode.model ?? ctx.model;
-    const nodeSystem = node.prompt || buildNodePrompt(replyNode, state);
-    const stableSystem = composeSystem(
-      ctx.baseInstructions,
-      nodeSystem,
-      state,
-      ctx.skillPrompt,
-      ctx.workingMemoryPrompt,
-    );
+    const stableSystem = await renderTurnSystem(replyNode, ctx, node.prompt);
     const volatileSystemBlocks = [
       gather.retrievalBlock,
       gather.memoryBlock,
@@ -162,7 +156,7 @@ export class TextDriver implements ChannelDriver {
   }
 
   async runStructured(node: DecideNode, ctx: RunContext): Promise<unknown> {
-    const stableSystem = buildDecideSystem(node, ctx);
+    const stableSystem = await renderTurnSystem(node, ctx);
     // Decide nodes fire on every flow transition and used to bypass prompt caching
     // entirely — full price, every time, invisible in the per-turn rate because that
     // only samples the main channel.

@@ -31,7 +31,7 @@ import {
 import { normalizeTransition, resolveNodeRef } from './normalizeTransition.js';
 import type { NormalizedTransition } from './normalizeTransition.js';
 import { reduceTransition } from './reduceTransition.js';
-import { resolveReplyNode, buildNodePrompt } from './nodeBuilders.js';
+import { prepareReplyNode, renderInstructions } from './nodeBuilders.js';
 import { evaluateReplyControl } from './controlEvaluator.js';
 import { runNodeVerify, VerifyBlockedError } from './verify.js';
 import { evaluateFlowGates } from './evaluateGates.js';
@@ -320,7 +320,7 @@ async function dispatchNode(
       }
     }
 
-    const turn = await driver.runAgentTurn(resolveReplyNode(node, state), ctx);
+    const turn = await driver.runAgentTurn(await prepareReplyNode(node, state), ctx);
     await persistTurnUsageFromTurn(ctx, turn);
 
     if (ctx.outOfBandControl) {
@@ -486,9 +486,10 @@ async function dispatchGenerateReplySegment(
 
   const first = replies[0]!;
   const state = currentFlowState(run);
-  const base = resolveReplyNode(first, state);
-  const combined = replies
-    .map((replyNode) => buildNodePrompt(replyNode, state))
+  const base = await prepareReplyNode(first, state);
+  const prompts = [base.prompt];
+  for (const reply of replies.slice(1)) prompts.push(await renderInstructions(reply.instructions, state));
+  const combined = prompts
     .filter((prompt) => prompt.trim())
     .join('\n\n');
   const turn = await driver.runAgentTurn({ ...base, prompt: combined || base.prompt }, ctx);
@@ -614,7 +615,7 @@ export async function runFlow(
     await stampActiveFlow(run, flow);
     ctx.emit({ channel: 'internal', type: 'flow-enter', payload: { flow: flow.name } });
     ctx.emit({ channel: 'internal', type: 'node-enter', payload: { nodeName: node.id } });
-    emitInteractiveOnNodeEnter(node, state, ctx.emit);
+    await emitInteractiveOnNodeEnter(node, state, ctx.emit);
   } else if (run.flowFrame?.flow !== flow.name) {
     enterFlowState(run, flow);
   }

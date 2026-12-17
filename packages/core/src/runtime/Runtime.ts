@@ -114,7 +114,8 @@ import {
   type SkillActivation,
 } from '../skills/skillActivation.js';
 import { currentFlowState } from '../flow/flowState.js';
-import { resolveReplyNode } from '../flow/nodeBuilders.js';
+import { buildNodeTools } from '../flow/nodeBuilders.js';
+import { rawToolsFromSet } from '../tools/effect/defineTool.js';
 import { withInternalState, readInternalState } from './internalRunState.js';
 /**
  * What the user is told when the run hands off to a human and the app has not configured an
@@ -836,6 +837,9 @@ export class Runtime {
               (this.config.silentHandoff ?? true)
                 ? applyHandoffContinuation(target.instructions)
                 : target.instructions;
+            if (target.instructions && runCtx.baseInstructions !== target.instructions) {
+              activeAgent = { ...activeAgent, instructions: runCtx.baseInstructions };
+            }
             runCtx.model = targetModel;
             runCtx.controlModel = target.controlModel ?? targetModel;
             runCtx.outOfBandControl = resolveOutOfBandControl(activeAgent);
@@ -1663,5 +1667,5 @@ function resolvePendingApprovalTool(
   const flow = findFlowByName(agent, runState.activeFlow);
   const node = flow?.nodes.find((candidate) => candidate.id === runState.activeNode);
   if (node?.kind !== 'reply') return undefined;
-  return resolveReplyNode(node, currentFlowState(runState)).localTools?.[operation.toolName];
+  return rawToolsFromSet(buildNodeTools(node, currentFlowState(runState)))?.[operation.toolName];
 }

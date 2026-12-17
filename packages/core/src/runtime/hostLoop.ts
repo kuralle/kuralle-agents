@@ -7,7 +7,7 @@ import type { RunContext } from '../types/run-context.js';
 import type { RunState } from './durable/types.js';
 import { clearActiveFlow } from './durable/flowPin.js';
 import { runFlow } from '../flow/runFlow.js';
-import { resolveReplyNode } from '../flow/nodeBuilders.js';
+import { prepareReplyNode } from '../flow/nodeBuilders.js';
 import { findFlowByName } from '../flows/liveFlowCatalog.js';
 import { SuspendError } from './durable/RunStore.js';
 import { buildAgentReplyNode } from './agentReply.js';
@@ -206,7 +206,7 @@ async function runAnsweringAgent(
   }
 
   const replyNode = buildAgentReplyNode(agent, run);
-  const resolved = resolveReplyNode(replyNode, run.state, { freeConversation: true });
+  const resolved = await prepareReplyNode(replyNode, run.state, { freeConversation: true });
   if (needsGuard) {
     resolved.hostControl = { dispatchMode, advisoryDispatch };
   }

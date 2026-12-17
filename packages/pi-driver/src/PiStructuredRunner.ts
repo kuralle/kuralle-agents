@@ -7,7 +7,7 @@ import {
 import type { Api, AssistantMessage, Message, Model, TSchema } from '@earendil-works/pi-ai';
 import { asSchema } from 'ai';
 import type { DecideNode, RunContext } from '@kuralle-agents/core';
-import { buildDecideSystem, prepareStructuredDecide } from '@kuralle-agents/core/runtime';
+import { renderTurnSystem, prepareStructuredDecide } from '@kuralle-agents/core/runtime';
 import { aiMessagesToPi } from './messages.js';
 import type { PiDriverConfig } from './types.js';
 import { resolvePiStreamFn } from './streamFn.js';
@@ -68,7 +68,7 @@ export class PiStructuredRunner {
       });
     }
     const systemPrompt = [
-      ...buildDecideSystem(node, ctx).map((message) => String(message.content ?? '')),
+      ...(await renderTurnSystem(node, ctx)).map((message) => String(message.content ?? '')),
       `Return no prose. Call ${SUBMIT_DECISION} exactly once with the decision object.`,
     ].join('\n\n');
     let callId: string | undefined;

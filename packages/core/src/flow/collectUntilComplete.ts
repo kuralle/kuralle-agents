@@ -150,7 +150,7 @@ export async function collectUntilComplete(
       const submitTool = createExtractionSubmitTool(node, extractionFields, {
         userMessage: peekLatestUserMessage(run),
       });
-      const resolved = resolveCollectExtractionNode(node, extractionFields, state, submitTool);
+      const resolved = await resolveCollectExtractionNode(node, extractionFields, state, submitTool);
       resolved.extractionSatisfied = (toolResults) =>
         submissionSettled(node, state, toolResults, userText);
       // Non-speaking extraction: the model's prose is DISCARDED (never emitted or

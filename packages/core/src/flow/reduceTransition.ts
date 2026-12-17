@@ -35,7 +35,7 @@ export async function reduceTransition(input: ReduceTransitionInput): Promise<vo
     payload: { from: fromNodeId, to: toNode.id },
   });
   emit({ channel: 'internal', type: 'node-enter', payload: { nodeName: toNode.id } });
-  emitInteractiveOnNodeEnter(toNode, state, emit);
+  await emitInteractiveOnNodeEnter(toNode, state, emit);
 
   await applyContextStrategy({
     strategy: resolveNodeContext(toNode, flow),

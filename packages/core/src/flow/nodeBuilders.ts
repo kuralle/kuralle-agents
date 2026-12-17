@@ -5,6 +5,12 @@ import type { ResolvedNode } from '../types/channel.js';
 import type { AnyTool } from '../types/effectTool.js';
 import { buildToolSet, rawToolsFromSet } from '../tools/effect/defineTool.js';
 
+export async function renderInstructions(value: Instructions, state: FlowState): Promise<string> {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'function') return renderInstructions(await value({ state }), state);
+  return value.render();
+}
+
 export function resolveInstructions(instructions: Instructions, state: FlowState): string {
   if (typeof instructions === 'string') {
     return instructions;
@@ -86,7 +92,7 @@ export function systemMessagesText(messages: readonly SystemModelMessage[]): str
     .join('\n\n');
 }
 
-function buildNodeTools(node: ReplyNode, state: FlowState): ToolSet {
+export function buildNodeTools(node: ReplyNode, state: FlowState): ToolSet {
   if (!node.tools) {
     return {};
   }
@@ -96,15 +102,20 @@ function buildNodeTools(node: ReplyNode, state: FlowState): ToolSet {
   return node.tools;
 }
 
+export async function prepareReplyNode(node: ReplyNode, state: FlowState, options?: { freeConversation?: boolean }) {
+  return resolveReplyNode(node, state, options, await renderInstructions(node.instructions, state));
+}
+
 export function resolveReplyNode(
   node: ReplyNode,
   state: FlowState,
   options?: { freeConversation?: boolean },
+  prompt = buildNodePrompt(node, state),
 ): ResolvedNode {
   const tools = buildNodeTools(node, state);
   return {
     node,
-    prompt: buildNodePrompt(node, state),
+    prompt,
     tools,
     // Recover the raw executors from the node's `buildToolSet` tools so they run
     // in-flow (with run context) — without also needing `agent.tools`.
@@ -114,12 +125,12 @@ export function resolveReplyNode(
   };
 }
 
-export function resolveCollectExtractionNode(
+export async function resolveCollectExtractionNode(
   collectNode: CollectNode,
   missing: string[],
   state: FlowState,
   submitTool: AnyTool,
-): ResolvedNode {
+): Promise<ResolvedNode> {
   const instructions =
     collectNode.instructions?.(missing, state) ??
     `Extract the supplied fields with ${submitTool.name}. Use null for unknown fields.`;
@@ -132,7 +143,7 @@ export function resolveCollectExtractionNode(
 
   return {
     node: replyNode,
-    prompt: resolveInstructions(instructions, state),
+    prompt: await renderInstructions(instructions, state),
     tools: buildToolSet({ [submitTool.name]: submitTool }),
     localTools: { [submitTool.name]: submitTool },
     toolScope: 'closed',

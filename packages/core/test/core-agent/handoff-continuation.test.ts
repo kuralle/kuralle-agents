@@ -1,36 +1,25 @@
-import { describe, expect, it } from 'bun:test';
-import type { Instructions } from '../../src/types/agentConfig.js';
-import {
-  applyHandoffContinuation,
-  HANDOFF_CONTINUATION_DIRECTIVE,
-} from '../../src/runtime/handoffContinuation.js';
+import { expect, it } from 'bun:test';
+import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { AgentPrompt } from '../../src/prompts/AgentPrompt.js';
+import { createRuntime } from '../../src/runtime/Runtime.js';
+import { mockV3StreamTextModel } from '../helpers/mockLanguageModelV3Results.js';
 
-describe('silent handoff continuation directive', () => {
-  it('appends the directive to string instructions (persona preserved)', () => {
-    const out = applyHandoffContinuation('You are Bill from billing.');
-    expect(typeof out).toBe('string');
-    expect(out as string).toContain('You are Bill from billing.');
-    expect(out as string).toContain(HANDOFF_CONTINUATION_DIRECTIVE);
-    // directive comes AFTER the persona
-    expect((out as string).indexOf('Bill')).toBeLessThan((out as string).indexOf(HANDOFF_CONTINUATION_DIRECTIVE));
+it('renders a nested async persona once on a silent handoff and retains the continuation', async () => {
+  const model = mockV3StreamTextModel('Done.');
+  let renders = 0;
+  const target = defineAgent({
+    id: 'target', model, instructions: async () => {
+      renders++;
+      return new AgentPrompt().role('Invoice specialist');
+    },
   });
-
-  it('wraps a (sync) function form, appending the directive to its resolved text', () => {
-    const fn = applyHandoffContinuation((ctx: { state: Record<string, unknown> }) => `flow=${ctx.state.f}`);
-    expect(typeof fn).toBe('function');
-    const resolved = (fn as (c: { state: Record<string, unknown> }) => string)({ state: { f: 'order' } });
-    expect(resolved).toContain('flow=order');
-    expect(resolved).toContain(HANDOFF_CONTINUATION_DIRECTIVE);
+  const runtime = createRuntime({
+    agents: [defineAgent({ id: 'desk', model, agents: [target] }), target],
+    defaultAgentId: 'desk',
   });
-
-  it('preserves an AgentPrompt object rather than dropping it', () => {
-    // A non-string, non-function Instructions form (stand-in for an AgentPrompt) is
-    // returned untouched — the persona is never dropped.
-    const prompt = { render: () => 'persona' } as unknown as Instructions;
-    expect(applyHandoffContinuation(prompt)).toBe(prompt);
-  });
-
-  it('yields the directive alone when instructions are undefined', () => {
-    expect(applyHandoffContinuation(undefined)).toBe(HANDOFF_CONTINUATION_DIRECTIVE);
-  });
+  expect((await runtime.run({ input: 'Invoice?' })).text).toBe('Done.');
+  const prompt = JSON.stringify(model.doStreamCalls[0]?.prompt);
+  expect(prompt.match(/Invoice specialist/g)).toHaveLength(1);
+  expect(prompt).toContain('Handoff continuation');
+  expect(renders).toBe(1);
 });

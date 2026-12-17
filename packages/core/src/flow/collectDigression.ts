@@ -5,7 +5,7 @@ import type { ReplyNode } from '../types/flow.js';
 import type { RunContext } from '../types/run-context.js';
 import type { PersistedFlowPark, RunState } from '../runtime/durable/types.js';
 import { buildToolSet } from '../tools/effect/defineTool.js';
-import { resolveReplyNode } from './nodeBuilders.js';
+import { prepareReplyNode } from './nodeBuilders.js';
 import type { NormalizedTransition } from './normalizeTransition.js';
 import { classifyHostTarget, verdictToSelection, type selectHostTarget } from '../runtime/select.js';
 import type { HostSelection } from '../runtime/select.js';
@@ -167,7 +167,7 @@ export async function answerCollectQuestion(
   };
 
   const turn = await driver.runAgentTurn(
-    resolveReplyNode(replyNode, currentFlowState(run), { freeConversation: true }),
+    await prepareReplyNode(replyNode, currentFlowState(run), { freeConversation: true }),
     ctx,
   );
   await persistTurnUsageFromTurn(ctx, turn);
