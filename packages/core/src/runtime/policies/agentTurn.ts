@@ -1,3 +1,5 @@
+import type { AgentConfig } from '../../types/agentConfig.js';
+import type { Session } from '../../types/session.js';
 import type { ModelMessage } from 'ai';
 import type { TurnControl } from '../../types/channel.js';
 import type { ToolCallRecord } from '../../types/session.js';
@@ -8,14 +10,10 @@ import { appendConversationAudit } from '../../audit/record.js';
 import { SAFE_DEGRADED_MESSAGE } from '../../flow/degrade.js';
 import { runInputProcessors, runOutputProcessors } from '../../processors/ProcessorRunner.js';
 
-export interface PreTurnResult {
-  proceed: boolean;
-  userMessage: string;
-  blockedMessage?: string;
-  /** Id of the processor/policy that blocked (set when `proceed` is false). */
-  blockedBy?: string;
-  /** Machine-readable block reason (set when `proceed` is false). */
-  blockedReason?: string;
+export interface InputBlock {
+  moderator: string;
+  rationale: string;
+  userFacingMessage: string;
 }
 
 export interface PostTurnResult {
@@ -115,43 +113,6 @@ function safeBlockedText(decision: Extract<ValidateDecision, { decision: 'block'
   return decision.userFacingMessage?.trim() || decision.rationale?.trim() || SAFE_DEGRADED_MESSAGE;
 }
 
-async function runRefinementPolicies(
-  ctx: RunContext,
-  userMessage: string,
-): Promise<PreTurnResult> {
-  const policies = ctx.refinementPolicies ?? [];
-  if (policies.length === 0) {
-    return { proceed: true, userMessage };
-  }
-
-  const sorted = [...policies].sort((a, b) => a.name.localeCompare(b.name));
-  let current = userMessage;
-
-  for (const policy of sorted) {
-    const decision = await policy.refine({
-      session: ctx.session,
-      userMessage: current,
-      knowledgeProvider: undefined,
-      abortSignal: ctx.abortSignal,
-    });
-
-    if (decision.decision === 'block') {
-      return {
-        proceed: false,
-        userMessage: current,
-        blockedMessage: decision.userFacingMessage ?? decision.rationale ?? 'Input blocked',
-        blockedBy: policy.name,
-        blockedReason: decision.rationale,
-      };
-    }
-    if (decision.decision === 'rewrite') {
-      current = decision.rewrittenMessage;
-    }
-  }
-
-  return { proceed: true, userMessage: current };
-}
-
 async function runValidationPolicies(
   ctx: RunContext,
   userMessage: string,
@@ -220,40 +181,65 @@ async function runValidationPolicies(
   return { proceed: true, text: current, confidence: lastConfidence };
 }
 
-export async function applyPreTurnPolicies(ctx: RunContext): Promise<PreTurnResult> {
-  const userMessage = latestUserMessage(ctx.runState.messages);
-  const processors = ctx.inputProcessors ?? [];
-
-  if (processors.length > 0) {
-    const outcome = await runInputProcessors({
-      processors,
-      input: userMessage,
-      messages: ctx.runState.messages,
-      context: {
-        session: ctx.session,
-        agentId: ctx.runState.activeAgentId,
-        abortSignal: ctx.abortSignal,
-      },
+// Screen the new user message before it can become a pending flow input,
+// a routing prompt, or a persisted transcript entry.
+export async function admitInput(
+  agent: AgentConfig,
+  session: Session,
+  messages: ModelMessage[],
+  abortSignal?: AbortSignal,
+): Promise<InputBlock | undefined> {
+  const processors = agent.guardrails?.input ?? [];
+  const policies = agent.refine ?? [];
+  if (!processors.length && !policies.length) return;
+  let index = messages.length - 1;
+  while (index >= 0 && messages[index]?.role !== 'user') index--;
+  const message = messages[index];
+  if (message?.role !== 'user') return;
+  const original = userTextProjection(message.content);
+  const result = await runInputProcessors({
+    processors, input: original, messages,
+    context: { session, agentId: agent.id, abortSignal },
+  });
+  if (result.blocked) {
+    messages.splice(index, 1);
+    return { moderator: result.processorId, rationale: result.reason, userFacingMessage: result.message };
+  }
+  let text = result.input;
+  for (const policy of [...policies].sort((a, b) => a.name.localeCompare(b.name))) {
+    const decision = await policy.refine({
+      session, userMessage: text, knowledgeProvider: undefined, abortSignal,
     });
-    if (outcome.blocked) {
+    if (decision.decision === 'block') {
+      messages.splice(index, 1);
       return {
-        proceed: false,
-        userMessage,
-        blockedMessage: outcome.message,
-        blockedBy: outcome.processorId,
-        blockedReason: outcome.reason,
+        moderator: policy.name,
+        rationale: decision.rationale ?? 'Input blocked',
+        userFacingMessage: decision.userFacingMessage ?? decision.rationale ?? 'Input blocked',
       };
     }
-    if (outcome.input !== userMessage) {
-      patchLatestUserMessage(ctx.runState.messages, outcome.input);
-      patchLatestUserMessage(ctx.session.messages, outcome.input);
-      // Persist immediately: a redaction (e.g. PII) must replace the raw
-      // value in the durable record, not only in this turn's memory.
-      await ctx.runStore.putRunState(ctx.runState);
-    }
+    if (decision.decision === 'rewrite') text = decision.rewrittenMessage;
   }
+  if (text !== original) {
+    messages[index] = {
+      ...message,
+      content: typeof message.content === 'string'
+        ? text
+        : [{ type: 'text', text }, ...message.content.filter(part => part.type !== 'text')],
+    };
+  }
+  return undefined;
+}
 
-  return runRefinementPolicies(ctx, latestUserMessage(ctx.runState.messages));
+export function announceInputBlock(ctx: RunContext, block: InputBlock): void {
+  const id = crypto.randomUUID();
+  const text = block.userFacingMessage;
+  ctx.emit({ channel: 'internal', type: 'safety-blocked', payload: block });
+  ctx.emit({ channel: 'client', type: 'text-start', payload: { id } });
+  ctx.emit({ channel: 'client', type: 'text-delta', payload: { id, delta: text } });
+  ctx.emit({ channel: 'client', type: 'text-end', payload: { id } });
+  ctx.emit({ channel: 'internal', type: 'turn-end', payload: {} });
+  ctx.runState.messages.push({ role: 'assistant', content: text });
 }
 
 export async function applyPostTurnPolicies(
@@ -292,24 +278,4 @@ export async function applyPostTurnPolicies(
     knowledgeCitations.length > 0 ? knowledgeCitations : (ctx.lastRetrievalCitations ?? []);
 
   return runValidationPolicies(ctx, userMessage, current, toolCallsMade, citations);
-}
-
-function patchLatestUserMessage(messages: ModelMessage[], next: string): void {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message?.role === 'user') {
-      if (Array.isArray(message.content)) {
-        // Multimodal turn: rewrite the text while preserving file/image parts.
-        const mediaParts = message.content.filter((part) => part.type !== 'text');
-        messages[index] = {
-          role: 'user',
-          content: [{ type: 'text' as const, text: next }, ...mediaParts],
-        };
-      } else {
-        messages[index] = { role: 'user', content: next };
-      }
-      return;
-    }
-  }
-  messages.push({ role: 'user', content: next });
 }

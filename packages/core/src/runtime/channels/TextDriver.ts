@@ -8,7 +8,7 @@ import { systemNoteBlocks } from '../systemNotes.js';
 import type { AnyTool } from '../../types/effectTool.js';
 import { consumeAllPendingUserInput } from './inputBuffer.js';
 import { runSilentExtraction } from './extractionTurn.js';
-import { applyPreTurnPolicies, applyPostTurnPolicies } from '../policies/agentTurn.js';
+import { applyPostTurnPolicies } from '../policies/agentTurn.js';
 import { resetSkillActivationsOnTurnStart } from '../../skills/skillActivation.js';
 import { resolveMaxSteps } from '../policies/limits.js';
 import { speakWithHostControl } from './streaming/hostControlSpeak.js';
@@ -52,26 +52,6 @@ export class TextDriver implements ChannelDriver {
     const replyNode = node.node as ReplyNode;
     if (replyNode.kind !== 'reply') {
       throw new Error(`TextDriver.runAgentTurn expects a reply node, got ${replyNode.kind}`);
-    }
-
-    const preTurn = await applyPreTurnPolicies(ctx);
-    if (!preTurn.proceed) {
-      const blocked = preTurn.blockedMessage ?? 'Input blocked by guardrails';
-      ctx.emit({
-        channel: 'internal',
-        type: 'safety-blocked',
-        payload: {
-          moderator: preTurn.blockedBy ?? 'input-guardrails',
-          rationale: preTurn.blockedReason ?? 'input blocked',
-          userFacingMessage: blocked,
-        },
-      });
-      const id = crypto.randomUUID();
-      ctx.emit({ channel: 'client', type: 'text-start', payload: { id } });
-      ctx.emit({ channel: 'client', type: 'text-delta', payload: { id, delta: blocked } });
-      ctx.emit({ channel: 'client', type: 'text-end', payload: { id } });
-      ctx.emit({ channel: 'internal', type: 'turn-end', payload: { rendered: 'model' } });
-      return { text: blocked, toolResults: [] };
     }
 
     const state = currentFlowState(ctx.runState);

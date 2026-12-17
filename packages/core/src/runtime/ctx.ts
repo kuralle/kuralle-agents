@@ -9,9 +9,8 @@ import type {
 } from '../types/run-context.js';
 import type { InputEnvelope } from '../types/input.js';
 import type { StreamPart } from '../types/stream.js';
-import type { RefinementCapability } from '../capabilities/RefinementCapability.js';
 import type { ValidationCapability } from '../capabilities/ValidationCapability.js';
-import type { InputProcessor, OutputProcessor } from '../types/processors.js';
+import type { OutputProcessor } from '../types/processors.js';
 import type { Limits } from '../types/guardrails.js';
 import type { FileSystem } from '../types/filesystem.js';
 import type {
@@ -87,9 +86,7 @@ export interface CtxDeps {
   model: LanguageModel;
   controlModel?: LanguageModel;
   outOfBandControl?: boolean;
-  refinementPolicies?: RefinementCapability[];
   validationPolicies?: ValidationCapability[];
-  inputProcessors?: InputProcessor[];
   outputProcessors?: OutputProcessor[];
   limits?: Limits;
   autoRetrieve?: AutoRetrieveProvider;
@@ -561,9 +558,7 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
     model: deps.model,
     controlModel: deps.controlModel ?? deps.model,
     outOfBandControl: deps.outOfBandControl ?? false,
-    refinementPolicies: deps.refinementPolicies ?? [],
     validationPolicies: deps.validationPolicies ?? [],
-    inputProcessors: deps.inputProcessors ?? [],
     outputProcessors: deps.outputProcessors ?? [],
     limits: deps.limits,
     autoRetrieve: deps.autoRetrieve,

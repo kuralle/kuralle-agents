@@ -57,7 +57,8 @@ export class TraceRecorder {
     };
   }
 
-  setInitiatingAgent(agentId: string): void {
+  setInitiatingAgent(agentId: string, input?: unknown): void {
+    if (input !== undefined) this.root.attributes.input = toJsonValue(input);
     this.currentAgentId = agentId;
     this.root.attributes.agentId = agentId;
   }

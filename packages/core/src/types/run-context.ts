@@ -2,11 +2,10 @@ import type { InputEnvelope } from './input.js';
 import type { Policy } from '../runtime/policies/toolPolicy.js';
 import type { LanguageModel, ModelMessage, TelemetryOptions } from 'ai';
 import type { Session } from './session.js';
-import type { InputProcessor, OutputProcessor } from './processors.js';
+import type { OutputProcessor } from './processors.js';
 import type { RunState } from '../runtime/durable/types.js';
 import type { RunStore } from '../runtime/durable/RunStore.js';
 import type { StreamPart } from './stream.js';
-import type { RefinementCapability } from '../capabilities/RefinementCapability.js';
 import type { ValidationCapability } from '../capabilities/ValidationCapability.js';
 import type { Limits } from './guardrails.js';
 import type { AnyTool } from './effectTool.js';
@@ -76,9 +75,7 @@ export interface RunContext {
   controlModel: LanguageModel;
   /** When true, flow reply nodes use the out-of-band control evaluator. */
   outOfBandControl: boolean;
-  refinementPolicies: RefinementCapability[];
   validationPolicies: ValidationCapability[];
-  inputProcessors: InputProcessor[];
   outputProcessors: OutputProcessor[];
   limits?: Limits;
   autoRetrieve?: AutoRetrieveProvider;

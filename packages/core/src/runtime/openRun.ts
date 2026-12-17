@@ -1,3 +1,4 @@
+import { admitInput, type InputBlock } from './policies/agentTurn.js';
 import { randomUUID } from 'node:crypto';
 import type { ModelMessage, TranscriptionModel } from 'ai';
 import { transcribeAudioParts, type UserInputContent } from './userInput.js';
@@ -76,6 +77,7 @@ export interface OpenRunOptions {
   /** Execution-lease holder. Runtime passes a stable per-instance id. */
   leaseHolder?: string;
   leaseTtlMs?: number;
+  abortSignal?: AbortSignal;
 }
 
 export function resolveRunStore(
@@ -99,6 +101,8 @@ export interface OpenRunResult {
   turnInput?: InputEnvelope;
   newRun?: boolean;
   duplicate?: boolean;
+  blocked?: InputBlock;
+  acceptedInput?: UserInputContent;
 }
 
 export function mintRunId(uuid: () => string = randomUUID): string {
@@ -257,14 +261,8 @@ export async function openRun(
     });
   }
 
-  if (options.selection?.formData) {
-    // Caller data merges into the shared bag, so the framework namespace is stripped first —
-    // a request must not be able to overwrite internal run state (see internalRunState.ts).
-    runState.state = { ...runState.state, ...stripInternalKeys(options.selection.formData) };
-  }
-
   const rawInput = options.selection?.id ?? options.input;
-  const effectiveInput =
+  let effectiveInput =
     rawInput === undefined
       ? undefined
       : await transcribeAudioParts(rawInput, options.transcriptionModel);
@@ -273,7 +271,20 @@ export async function openRun(
       ? effectiveInput.length > 0
       : Array.isArray(effectiveInput) && effectiveInput.length > 0;
 
-  const advanceEpoch = isConversation && (hasInput || !!options.wake) &&
+  let blocked: InputBlock | undefined;
+  if (hasInput && effectiveInput !== undefined) {
+    const draft: ModelMessage[] = [...runState.messages, { role: 'user', content: effectiveInput }];
+    blocked = await admitInput(agent, session, draft, options.abortSignal);
+    const accepted = draft.at(-1);
+    effectiveInput = !blocked && accepted?.role === 'user' ? accepted.content : undefined;
+  } else if ((options.historyDelta?.length || (mintedThisCall && options.seedMessages?.length)) &&
+      runState.messages.at(-1)?.role === 'user') {
+    blocked = await admitInput(agent, session, runState.messages, options.abortSignal);
+  }
+  if (!blocked && options.selection?.formData) {
+    runState.state = { ...runState.state, ...stripInternalKeys(options.selection.formData) };
+  }
+  const advanceEpoch = !blocked && isConversation && (hasInput || !!options.wake) &&
     !options.signalDelivery && !runState.activeFlow;
   if (advanceEpoch) {
     runState.runEpoch = (runState.runEpoch ?? 0) + 1;
@@ -362,7 +373,7 @@ export async function openRun(
       openedSession = await mutateSessionWithRetry(options.sessionStore, session.id, mirror);
     }
   }
-  return { session: openedSession, runState, runStore, agent, turnInput, newRun: mintedThisCall };
+  return { session: openedSession, runState, runStore, agent, turnInput, newRun: mintedThisCall, blocked, acceptedInput: effectiveInput };
 }
 
 function resolveAddressedRunId(options: OpenRunOptions, session: Session): string | undefined {

@@ -1,3 +1,4 @@
+import { admitInput, announceInputBlock } from './policies/agentTurn.js';
 import { randomUUID } from 'node:crypto';
 import type { LanguageModel, ModelMessage, TranscriptionModel } from 'ai';
 import type { UserInputContent } from './userInput.js';
@@ -353,7 +354,6 @@ export class Runtime {
       ? new TraceRecorder({
           sessionId,
           agentId: opts.agentId ?? this.config.defaultAgentId,
-          input: opts.input,
           deployment: opts.deployment,
           onSpan: (span) => this.writeSpan(span),
         })
@@ -430,7 +430,7 @@ export class Runtime {
       // Stores with a dedicated audit log need only the entries created by this
       // turn, not the complete inline history loaded with the session.
       const auditBaseline = opened.session.metadata?.audit?.length ?? 0;
-      recorder?.setInitiatingAgent(opened.agent.id);
+      recorder?.setInitiatingAgent(opened.agent.id, opened.acceptedInput);
 
       const policies = resolveAgentPolicies(opened.agent);
       const knowledgeProvider = this.config.knowledge
@@ -536,9 +536,7 @@ export class Runtime {
         turnInput: opened.turnInput,
         abortSignal: abortController.signal,
         emit,
-        refinementPolicies: policies.refinementPolicies,
         validationPolicies: policies.validationPolicies,
-        inputProcessors: policies.inputProcessors,
         outputProcessors: policies.outputProcessors,
         limits: policies.limits,
         autoRetrieve: knowledgeProvider
@@ -596,9 +594,10 @@ export class Runtime {
         await assertParkedFlowDigest(freshRunState, parkedFlow);
       }
 
-      await runCtx.resumePendingInterrupt(
-        resolvePendingApprovalTool(activeAgent, runCtx.runState),
-      );
+      let blocked = opened.blocked;
+      if (!blocked) {
+        await runCtx.resumePendingInterrupt(resolvePendingApprovalTool(activeAgent, runCtx.runState));
+      }
 
       await runHookSafely('onStart', () => this.hooks?.onStart?.(runCtx));
 
@@ -615,7 +614,9 @@ export class Runtime {
       let overflowRetried = false;
 
       try {
-        if (heldForHuman) {
+        if (blocked) {
+          announceInputBlock(runCtx, blocked);
+        } else if (heldForHuman) {
           // Mirror the degraded-turn shape so TurnHandle consumers see a normal text +
           // `done` and do not hang: the hold message streams once, the turn is persisted,
           // and the existing `finally` emits `done` and runs closeRun. The agent never runs.
@@ -765,6 +766,13 @@ export class Runtime {
 
             runCtx.runState.activeAgentId = loopResult.to;
             activeAgent = this.liveAgent(target);
+            if (opened.turnInput) {
+              blocked = await admitInput(target, runCtx.session, runCtx.runState.messages, runCtx.abortSignal);
+              if (blocked) {
+                announceInputBlock(runCtx, blocked);
+                break;
+              }
+            }
             const targetFlowCatalog = this.flowCatalogs.get(target.id);
             if (
               targetFlowCatalog &&
@@ -832,9 +840,7 @@ export class Runtime {
             runCtx.controlModel = target.controlModel ?? targetModel;
             runCtx.outOfBandControl = resolveOutOfBandControl(activeAgent);
             runCtx.limits = targetPolicies.limits;
-            runCtx.refinementPolicies = targetPolicies.refinementPolicies;
             runCtx.validationPolicies = targetPolicies.validationPolicies;
-            runCtx.inputProcessors = targetPolicies.inputProcessors;
             runCtx.outputProcessors = targetPolicies.outputProcessors;
             runCtx.policy = composePolicies(
               skillRestrictionPolicy(() => runCtx.skillActivations ?? []),
@@ -895,7 +901,7 @@ export class Runtime {
 
         // Post-turn maintenance: text already streamed, so the summarizer call
         // is off the user's latency path; the NEXT turn starts compact.
-        await this.applyCompaction(runCtx, activeAgent, emit, false);
+        if (!blocked) await this.applyCompaction(runCtx, activeAgent, emit, false);
         }
       } catch (error) {
         await runHookSafely('onError', () => this.hooks?.onError?.(runCtx, error as Error));
@@ -941,7 +947,7 @@ export class Runtime {
           outcomeReason: loopResult.kind === 'ended' ? loopResult.reason : undefined,
           outcomeGates: runCtx.runState.verification?.verdicts,
           extraction:
-            extractionConfig && extractors?.length && extractionModel
+            !blocked && extractionConfig && extractors?.length && extractionModel
               ? {
                   config: extractionConfig,
                   turnMessageBaseline,
@@ -965,7 +971,7 @@ export class Runtime {
                 }
               : undefined,
         });
-        if (this.config.trackGoals) {
+        if (!blocked && this.config.trackGoals) {
           const controlModel =
             this.agentsById.get(runCtx.runState.activeAgentId)?.controlModel ??
             runCtx.controlModel;
@@ -1024,6 +1030,7 @@ export class Runtime {
           flowName: opts.flowName,
           mint: opts.kind === 'flow' ? () => mintRunId() : undefined,
           leaseHolder: this.leaseHolder,
+          abortSignal: abortController.signal,
         });
         opened.runStore = wrapWithRunLease(opened.runStore, {
           holder: this.leaseHolder,
