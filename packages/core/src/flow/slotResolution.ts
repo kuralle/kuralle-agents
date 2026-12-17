@@ -25,6 +25,14 @@ export function resolveDeterministicSlots(
       continue;
     }
     const outcome = applyResolver(spec, args.userText, args.state);
+    // A lexical match in a negated statement is not affirmative evidence.
+    // Keep the slot out of both deterministic and model submission this turn.
+    if (outcome.kind === 'hit' && spec.kind !== 'jsonpath' &&
+        /\b(?:not|never|except|without|no)\b|n['’]t\b/i.test(args.userText)) {
+      ambiguous.push(spec.field);
+      missing.delete(spec.field);
+      continue;
+    }
     if (outcome.kind === 'hit') {
       resolved[spec.field] = outcome.value;
       slotSources[spec.field] = 'deterministic';
@@ -180,12 +188,7 @@ function unambiguousPrefixPair(token: string, value: string): boolean {
   if (token === value) {
     return false;
   }
-  const shorter = token.length <= value.length ? token : value;
-  const longer = token.length <= value.length ? value : token;
-  if (shorter.length < 3) {
-    return false;
-  }
-  return longer.startsWith(shorter);
+  return token.length >= 3 && value.startsWith(token);
 }
 
 const NUMBER_RE = /-?\d+(?:,\d{3})*(?:\.\d+)?/g;

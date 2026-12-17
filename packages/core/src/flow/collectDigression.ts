@@ -146,6 +146,12 @@ export async function runCollectDigression(
     return { kind: 'none' };
   }
 
+  return answerCollectQuestion(node, run, driver, ctx);
+}
+
+export async function answerCollectQuestion(
+  node: { id: string }, run: RunState, driver: ChannelDriver, ctx: RunContext,
+): Promise<CollectDigressionResult> {
   const replyNode: ReplyNode = {
     kind: 'reply',
     id: `${node.id}__digression`,

@@ -748,7 +748,11 @@ export async function runCase(name, config) {
       if (name === 'collect-retry') steps.push(call('submit_order_data', { item: 'bun' }), submit);
       else if (two) steps.push(call('submit_order_data', { item: 'bun', day: null }));
       else if (!local) steps.push(submit);
-      if (name === 'collect-partial') expected = /Which day/;
+      if (name === 'mixed-question') {
+        steps.push({ text: 'The bun contains gluten.' });
+        expected = /gluten.*BLUE/s;
+      }
+      if (name === 'collect-partial' || name === 'negative') expected = /Which day/;
       break;
     }
     case 'confirm':

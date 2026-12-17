@@ -4,7 +4,7 @@ import type { ChannelDriver, TurnResult } from '../types/channel.js';
 import type { CollectNode } from '../types/flow.js';
 import type { RunContext } from '../types/run-context.js';
 import type { RunState } from '../runtime/durable/types.js';
-import { runCollectDigression } from './collectDigression.js';
+import { answerCollectQuestion, runCollectDigression } from './collectDigression.js';
 import { persistTurnUsageFromTurn } from '../runtime/turnTokenUsage.js';
 import { hasPendingUserInput } from '../runtime/channels/inputBuffer.js';
 import { mayCheckDigression } from '../types/input.js';
@@ -146,34 +146,41 @@ export async function collectUntilComplete(
       ? (node.required ?? inferRequiredFields(node.schema)).filter((field) => !ambiguous.has(field))
       : modelEligible;
 
-    if (extractionFields.length === 0) {
-      if (await schemaSatisfied(node, state)) {
-        continue;
-      }
-      emitCollectAsk(node, run, ctx);
-      return { kind: 'stay' };
+    if (extractionFields.length) {
+      const submitTool = createExtractionSubmitTool(node, extractionFields, {
+        userMessage: peekLatestUserMessage(run),
+      });
+      const resolved = resolveCollectExtractionNode(node, extractionFields, state, submitTool);
+      resolved.extractionSatisfied = (toolResults) =>
+        submissionSettled(node, state, toolResults, userText);
+      // Non-speaking extraction: the model's prose is DISCARDED (never emitted or
+      // appended), so a collect turn cannot author narration that contradicts flow
+      // state. Falls back to runAgentTurn for drivers without runExtraction; its
+      // text is likewise dropped here. The user-facing question is the deterministic
+      // `ask` emitted above — never model-authored.
+      const turn = await (driver.runExtraction
+        ? driver.runExtraction(resolved, ctx)
+        : driver.runAgentTurn(resolved, ctx));
+      await persistTurnUsageFromTurn(ctx, turn);
+      mergeExtractionFromTurn(node, run, turn, ctx, userText);
     }
-
-    const submitTool = createExtractionSubmitTool(node, extractionFields, {
-      userMessage: peekLatestUserMessage(run),
-    });
-    const resolved = resolveCollectExtractionNode(node, extractionFields, state, submitTool);
-    resolved.extractionSatisfied = (toolResults) =>
-      submissionSettled(node, state, toolResults, userText);
-    // Non-speaking extraction: the model's prose is DISCARDED (never emitted or
-    // appended), so a collect turn cannot author narration that contradicts flow
-    // state. Falls back to runAgentTurn for drivers without runExtraction; its
-    // text is likewise dropped here. The user-facing question is the deterministic
-    // `ask` emitted above — never model-authored.
-    const turn = await (driver.runExtraction
-      ? driver.runExtraction(resolved, ctx)
-      : driver.runAgentTurn(resolved, ctx));
-    await persistTurnUsageFromTurn(ctx, turn);
-    mergeExtractionFromTurn(node, run, turn, ctx, userText);
 
     const missingAfter = computeMissingFields(node, getCollectData(state, node.id));
     const advanced =
       missingAfter.length < missingAtTurnStart.length || await schemaSatisfied(node, state);
+
+    // Answer the additional question without rerouting the message that
+    // supplied a field. The next iteration completes or asks only for gaps.
+    if (advanced && ctx.outOfBandControl && userText.includes('?')) {
+      const aside = await answerCollectQuestion(node, run, driver, ctx);
+      if (aside.kind === 'transition') return aside.transition;
+      continue;
+    }
+    if (!extractionFields.length) {
+      if (await schemaSatisfied(node, state)) continue;
+      emitCollectAsk(node, run, ctx);
+      return { kind: 'stay' };
+    }
 
     // A digression is an aside FROM a flow, so it can never be the message that entered
     // it: routing that one asks the router who serves it with the active flow excluded,

@@ -32,8 +32,6 @@ for (let i = live ? 0 : -1; i < n; i++) {
       const errors = [...row.errors, ...row.issues];
       const expected = {
         empty: 'no response surface',
-        negative: 'accepted negated day',
-        'mixed-question': 'ignored question',
       }[name];
       const unexpected = errors.some((x) => x !== expected);
       if (unexpected) failed = true;

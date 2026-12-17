@@ -2,7 +2,7 @@ import { expect, it } from 'bun:test';
 import { z } from 'zod';
 import { collect, defineAgent, defineFlow, reply } from '../../src/authoring/index.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
-import { mockV3MultiStepStreamModel, mockV3ToolCallStreamResult } from '../helpers/mockLanguageModelV3Results.js';
+import { mockV3MultiStepStreamModel, mockV3ToolCallStreamResult, mockV3StreamResult } from '../helpers/mockLanguageModelV3Results.js';
 
 function profile(...responses: unknown[]) {
   let calls = 0;
@@ -38,3 +38,24 @@ for (const partial of [{ first: 'Ada' }, { first: 'Ada', last: 'invented' }]) {
     expect(calls()).toBe(2);
   });
 }
+
+it('clarifies a negated option and answers a follow-up alongside an accepted field', async () => {
+  const model = mockV3MultiStepStreamModel([() => mockV3StreamResult('Contains wheat.')]);
+  const end = reply({ id: 'end', instructions: '', response: () => 'Friday selected.', next: () => ({ end: 'ok' }) });
+  const start = collect({
+    id: 'order', schema: z.object({ day: z.literal('friday') }),
+    resolvers: [{ kind: 'enum_check', field: 'day', values: ['friday'] }],
+    ask: () => 'Which day?', onComplete: () => end,
+  });
+  const flow = defineFlow({ name: 'order', description: 'Order', start, nodes: [start, end] });
+  const runtime = createRuntime({
+    agents: [defineAgent({ id: 'desk', flows: [flow], model })], defaultAgentId: 'desk',
+  });
+  const first = await runtime.run({ sessionId: 's', kind: 'flow', flowName: 'order', input: 'not Friday' });
+  expect(first.text).toBe('Which day?');
+  const handle = runtime.run({ sessionId: 's', runId: first.runId, input: 'Friday, and is it gluten free?' });
+  let transcript = '';
+  for await (const part of handle.events) if (part.type === 'text-delta') transcript += part.payload.delta;
+  await handle;
+  expect(transcript).toBe('Contains wheat.Friday selected.');
+});
