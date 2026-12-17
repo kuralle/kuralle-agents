@@ -19,11 +19,10 @@ import {
 } from './policies/limits.js';
 import {
   classifyHostTarget,
-  verdictToSelection,
   type ClassifyHostOptions,
   type HostGuardVerdict,
 } from './select.js';
-import { hasHostControlTargets } from './hostControlTools.js';
+import { availableHostFlows, hasHostControlTargets } from './hostControlTools.js';
 import {
   isValidControl,
   resolveHostControl,
@@ -54,7 +53,8 @@ export async function hostLoop(options: HostLoopOptions): Promise<HostLoopResult
   const { agent, run, driver, ctx } = options;
   const classify =
     options.classify ??
-    (options.select ? adaptHostSelect(options.select) : classifyHostTarget);
+    (options.select ? adaptHostSelect(options.select) : ctx.hostClassify ?? classifyHostTarget);
+  ctx.hostClassify = classify;
 
   try {
     if (run.activeFlow) {
@@ -71,11 +71,8 @@ export async function hostLoop(options: HostLoopOptions): Promise<HostLoopResult
       return await runPureDispatcher(agent, run, driver, ctx, classify);
     }
 
-    if (shape.isAnsweringAgent) {
-      return await runAnsweringAgent(agent, run, driver, ctx, classify);
-    }
-
-    return await runFreeConversation(agent, run, driver, ctx, classify);
+    if (!shape.isAnsweringAgent) return { kind: 'turnComplete' };
+    return await runAnsweringAgent(agent, run, driver, ctx, classify);
   } catch (error) {
     if (error instanceof SuspendError) {
       return { kind: 'paused' };
@@ -109,17 +106,7 @@ async function runPureDispatcher(
     runStore: ctx.runStore,
   });
 
-  return await executeHostControl(agent, run, driver, ctx, guardVerdictToControl(verdict, agent));
-}
-
-async function runAnsweringAgent(
-  agent: AgentConfig,
-  run: RunState,
-  driver: ChannelDriver,
-  ctx: RunContext,
-  classify: (opts: ClassifyHostOptions) => Promise<HostGuardVerdict>,
-): Promise<HostLoopResult> {
-  return await runFreeConversation(agent, run, driver, ctx, classify);
+  return await executeHostControl(agent, run, driver, ctx, resolveHostControl(undefined, verdict, agent, run, false));
 }
 
 async function runActiveFlow(
@@ -180,18 +167,13 @@ async function runActiveFlow(
   return { kind: 'turnComplete' };
 }
 
-async function runFreeConversation(
+async function runAnsweringAgent(
   agent: AgentConfig,
   run: RunState,
   driver: ChannelDriver,
   ctx: RunContext,
   classify: (opts: ClassifyHostOptions) => Promise<HostGuardVerdict>,
 ): Promise<HostLoopResult> {
-  const shape = deriveAgentShape(agent);
-  if (!shape.isAnsweringAgent) {
-    return { kind: 'turnComplete' };
-  }
-
   incrementTurnCount(run);
   assertWithinTurnLimit(run, ctx.limits);
 
@@ -201,59 +183,44 @@ async function runFreeConversation(
   const needsGuard = hasHostControlTargets(agent, run);
   const controlModel = agent.routing?.model ?? ctx.controlModel;
 
-  const startGuard = needsGuard
-    ? () =>
-        startHostControlGuard({
-          agent,
-          run,
-          model: controlModel,
-          classify,
-          emit: ctx.emit.bind(ctx),
-          abortSignal: ctx.abortSignal,
-          runStore: ctx.runStore,
-        })
-    : undefined;
+  const classifyTurn = () => startHostControlGuard({
+    agent, run, model: controlModel, classify, emit: ctx.emit.bind(ctx),
+    abortSignal: ctx.abortSignal, runStore: ctx.runStore,
+  });
+
+  // Binding routes must be decided before speaking. A validated transfer
+  // already selects a destination, so no second model needs to pick it again.
+  const binding = availableHostFlows(agent, run).filter(flow => flow.binding);
+  const preflight = binding.length ? await classifyTurn() : undefined;
+  if (preflight) {
+    const control = resolveHostControl(undefined, preflight, agent, run, false);
+    if (control?.type === 'handoff' ||
+        (control?.type === 'enterFlow' && binding.some(flow => flow.name === control.flowName))) {
+      emitHostGuardTelemetry(ctx, {
+        invoked: true,
+        reason: control.type === 'handoff' ? 'binding-transfer' : 'binding-flow',
+        verdict: preflight.action,
+      });
+      return executeHostControl(agent, run, driver, ctx, control);
+    }
+  }
 
   const replyNode = buildAgentReplyNode(agent, run);
   const resolved = resolveReplyNode(replyNode, run.state, { freeConversation: true });
   if (needsGuard) {
-    // The driver only buffers/streams per dispatch mode; the guard has a single
-    // owner (this loop, on the empty-turn branch below) so it runs at most once.
     resolved.hostControl = { dispatchMode, advisoryDispatch };
-  }
-
-  // A binding flow is entered BEFORE the model gets a turn. Offered as `enter_flow`
-  // it is one tool among many, and the model reliably converses instead — doing the
-  // flow's collecting by hand, so the node's schema and `ask` never execute. Routing
-  // decides here; the model does not get the chance to route around it.
-  if (startGuard && (agent.flows ?? []).some((flow) => flow.binding)) {
-    const bindingVerdict = await startGuard();
-    const isBinding =
-      bindingVerdict.action === 'enterFlow' &&
-      (agent.flows ?? []).some((f) => f.name === bindingVerdict.flowName && f.binding);
-    if (isBinding) {
-      const control = resolveHostControl(undefined, bindingVerdict, agent, run, false);
-      if (control) {
-        emitHostGuardTelemetry(ctx, {
-          invoked: true,
-          reason: 'binding-flow',
-          verdict: guardVerdictToTelemetryVerdict(bindingVerdict),
-        });
-        return await executeHostControl(agent, run, driver, ctx, control);
-      }
-    }
   }
 
   const turn = await driver.runAgentTurn(resolved, ctx);
   await persistTurnUsageFromTurn(ctx, turn);
 
   if (turn.control && isValidControl(turn.control, agent, run)) {
-    emitHostGuardTelemetry(ctx, { invoked: false, reason: 'main-control' });
+    emitHostGuardTelemetry(ctx, { invoked: !!preflight, reason: 'main-control' });
     return await executeHostControl(agent, run, driver, ctx, turn.control);
   }
 
   if (turn.text.trim()) {
-    emitHostGuardTelemetry(ctx, { invoked: false, reason: 'answered' });
+    emitHostGuardTelemetry(ctx, { invoked: !!preflight, reason: 'answered' });
     if (turn.toolMessages?.length) {
       run.messages = [...run.messages, ...turn.toolMessages];
     }
@@ -263,21 +230,21 @@ async function runFreeConversation(
     return { kind: 'turnComplete' };
   }
 
-  if (startGuard) {
-    const guardVerdict = await startGuard();
+  if (needsGuard) {
+    const guardVerdict = preflight ?? await classifyTurn();
     const control = resolveHostControl(undefined, guardVerdict, agent, run, false);
     if (control) {
       emitHostGuardTelemetry(ctx, {
         invoked: true,
         reason: 'empty-routed',
-        verdict: guardVerdictToTelemetryVerdict(guardVerdict),
+        verdict: guardVerdict.action,
       });
       return await executeHostControl(agent, run, driver, ctx, control);
     }
     emitHostGuardTelemetry(ctx, {
       invoked: true,
       reason: 'empty-kept',
-      verdict: guardVerdictToTelemetryVerdict(guardVerdict),
+      verdict: guardVerdict.action,
     });
   }
 
@@ -290,14 +257,9 @@ type HostGuardTelemetryReason =
   | 'empty-routed'
   | 'empty-kept'
   /** Routing entered a `binding` flow before the model was given a turn. */
-  | 'binding-flow';
+  | 'binding-flow'
+  | 'binding-transfer';
 type HostGuardTelemetryVerdict = 'keep' | 'enterFlow' | 'transfer';
-
-function guardVerdictToTelemetryVerdict(verdict: HostGuardVerdict): HostGuardTelemetryVerdict {
-  if (verdict.action === 'enterFlow') return 'enterFlow';
-  if (verdict.action === 'transfer') return 'transfer';
-  return 'keep';
-}
 
 function emitHostGuardTelemetry(
   ctx: RunContext,
@@ -312,20 +274,6 @@ function emitHostGuardTelemetry(
     type: 'custom',
     payload: { name: 'host-guard', data },
   });
-}
-
-function guardVerdictToControl(
-  verdict: HostGuardVerdict,
-  agent: AgentConfig,
-): TurnControl | undefined {
-  const selection = verdictToSelection(verdict, agent);
-  if (!selection || selection.kind === 'keep') {
-    return undefined;
-  }
-  if (selection.kind === 'enterFlow') {
-    return { type: 'enterFlow', flowName: selection.flow.name };
-  }
-  return { type: 'handoff', target: selection.agentId, reason: selection.reason };
 }
 
 async function executeHostControl(

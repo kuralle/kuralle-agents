@@ -292,7 +292,7 @@ describe('delegated flow audit adversarial repros', () => {
     const router = defineAgent({
       id: 'router',
       model: routingModel,
-      handoffs: ['worker'],
+      handoffs: ['worker', 'human'],
     });
     const worker = defineAgent({
       id: 'worker',

@@ -63,6 +63,7 @@ export interface MemoryService {
 }
 
 export interface RunContext {
+  hostClassify?: typeof import('../runtime/select.js').classifyHostTarget;
   session: Session;
   runState: RunState;
   runStore: RunStore;

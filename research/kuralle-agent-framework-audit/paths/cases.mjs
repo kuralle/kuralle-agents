@@ -399,9 +399,9 @@ export async function runCase(name, config) {
           collect({ id: 'order', schema: z.object({ day: z.string() }), onComplete: () => terminal }),
         );
         options.input = 'friday';
-        steps.push(submit);
       }
       expected = /blocked/i;
+      need = ['input-checked', 'safety-blocked'];
       break;
     }
     case 'empty':
@@ -516,7 +516,7 @@ export async function runCase(name, config) {
       if (name === 'routes-only') agent.routes = [{ agent: helper.id, when: 'Billing' }];
       if (name === 'children-only') agent.agents = [helper];
       if (name === 'handoffs-only') agent.handoffs = [helper.id];
-      steps.push(route('transfer'), scriptText);
+      steps.push(scriptText);
       need = ['specialist'];
       break;
     case 'answer-keep':
@@ -546,8 +546,8 @@ export async function runCase(name, config) {
       break;
     case 'binding-empty':
       flow(terminal, true);
-      steps.push(route('keep'), { text: '' }, route('enterFlow'));
-      need = ['flow-enter'];
+      steps.push(route('keep'), { text: '' });
+      expected = /^$/;
       break;
     case 'human':
       agent.handoffs = ['human'];
@@ -595,8 +595,7 @@ export async function runCase(name, config) {
       targets();
       bill();
       flow(terminal, name === 'mixed-binding-transfer');
-      if (name === 'mixed-binding-transfer') steps.push(route('transfer'));
-      steps.push(transfer, scriptText);
+      steps.push(name === 'mixed-binding-transfer' ? route('transfer') : transfer, scriptText);
       need = ['specialist'];
       break;
     case 'headless':

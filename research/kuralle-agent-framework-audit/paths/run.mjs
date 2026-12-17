@@ -31,8 +31,6 @@ for (let i = live ? 0 : -1; i < n; i++) {
       const row = await runCase(name, config);
       const errors = [...row.errors, ...row.issues];
       const expected = {
-        'guarded-template': 'input processor skipped',
-        'guarded-collect': 'input processor skipped',
         empty: 'no response surface',
         negative: 'accepted negated day',
         'mixed-question': 'ignored question',

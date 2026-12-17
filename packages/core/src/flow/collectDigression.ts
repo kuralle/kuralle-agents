@@ -7,9 +7,10 @@ import type { PersistedFlowPark, RunState } from '../runtime/durable/types.js';
 import { buildToolSet } from '../tools/effect/defineTool.js';
 import { resolveReplyNode } from './nodeBuilders.js';
 import type { NormalizedTransition } from './normalizeTransition.js';
-import { selectHostTarget } from '../runtime/select.js';
+import { classifyHostTarget, verdictToSelection, type selectHostTarget } from '../runtime/select.js';
 import type { HostSelection } from '../runtime/select.js';
-import { hasHostControlTargets } from '../runtime/hostControlTools.js';
+import { isValidGuardVerdict } from '../runtime/hostControlGuard.js';
+import { availableHostFlows, hasHostControlTargets } from '../runtime/hostControlTools.js';
 import { persistTurnUsageFromTurn } from '../runtime/turnTokenUsage.js';
 import { currentFlowState } from './flowState.js';
 
@@ -87,26 +88,31 @@ export async function runCollectDigression(
   options: CollectDigressionOptions,
 ): Promise<CollectDigressionResult> {
   const { agent, node, activeFlowName, run, driver, ctx } = options;
-  const select = options.select ?? selectHostTarget;
   const offScriptInput = peekLatestUserMessage(run);
   if (!offScriptInput) {
     return { kind: 'none' };
   }
 
-  const bindingFlow = agent.flows?.some(
-    (flow) => flow.name === activeFlowName && flow.binding,
-  );
+  const question = looksLikeOffScriptQuestion(offScriptInput);
+  // For questions only another flow can preempt a local answer. A transfer
+  // verdict would be discarded, so avoid the classifier when no flow can win.
+  const canRoute = question
+    ? availableHostFlows(agent, run).some(flow => flow.name !== activeFlowName)
+    : hasHostControlTargets(agent, run);
   let selection: HostSelection = { kind: 'keep' };
-  if (!bindingFlow || options.select || hasHostControlTargets(agent, run)) {
-    selection = await select({
-      agent,
-      run,
-      model: agent.routing?.model ?? ctx.controlModel,
-      ...(bindingFlow ? {} : { excludeFlowNames: [activeFlowName] }),
-      emit: ctx.emit,
-      abortSignal: ctx.abortSignal,
-      runStore: ctx.runStore,
-    });
+  if (options.select || canRoute) {
+    const input = {
+      agent, run, model: agent.routing?.model ?? ctx.controlModel,
+      excludeFlowNames: [activeFlowName],
+      emit: ctx.emit, abortSignal: ctx.abortSignal, runStore: ctx.runStore,
+    };
+    if (options.select) selection = await options.select(input);
+    else {
+      const verdict = await (ctx.hostClassify ?? classifyHostTarget)({ ...input, allowKeep: true });
+      if (isValidGuardVerdict(verdict, agent, run)) {
+        selection = verdictToSelection(verdict, agent) ?? selection;
+      }
+    }
   }
 
   // Entering another flow still wins: a mid-intake "can you dispatch a vendor?" is a
@@ -130,7 +136,7 @@ export async function runCollectDigression(
   // unreachable: an ordinary "who's the cheapest plumber?" mid-flow handed the caller
   // to a human and discarded everything already collected. Transfer is for input that
   // is not a question the agent can simply answer.
-  if (!looksLikeOffScriptQuestion(offScriptInput)) {
+  if (!question) {
     if (selection.kind === 'route') {
       return {
         kind: 'transition',

@@ -465,7 +465,7 @@ describe('R-07 control-model calls preserve abort signals', () => {
       },
     });
 
-    const router = defineAgent({ id: 'router', model: routingModel, handoffs: ['worker'] });
+    const router = defineAgent({ id: 'router', model: routingModel, handoffs: ['worker', 'human'] });
     const worker = defineAgent({ id: 'worker', model: stubModel });
     const runtime = createRuntime({
       agents: [router, worker],

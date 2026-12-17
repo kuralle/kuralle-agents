@@ -82,6 +82,11 @@ export async function classifyHostTarget(options: ClassifyHostOptions): Promise<
     return { action: 'keep', confidence: 1 };
   }
 
+  if (!allowKeep && !hasFlowTargets && transferTargets.length === 1) {
+    options.abortSignal?.throwIfAborted();
+    return { action: 'transfer', targetAgentId: transferTargets[0]!.id };
+  }
+
   const flowLines = availableFlows
     .map((flow) => `- flow "${flow.name}": ${flow.description}`)
     .join('\n');
