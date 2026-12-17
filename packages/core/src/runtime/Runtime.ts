@@ -559,7 +559,7 @@ export class Runtime {
       runCtx.baseInstructions = opened.agent.instructions;
       runCtx.globalTools = openingSurface.globalTools;
       runCtx.agentTools = opened.agent.tools ?? {};
-      let activeAgent = this.liveAgent(opened.agent);
+      let activeAgent = opened.agent;
       runCtx.outOfBandControl = resolveOutOfBandControl(activeAgent);
       runCtx.skillPrompt = openingSurface.skillPrompt;
       // Restore the live catalog from the persisted run state so a resumed or replayed run
@@ -1009,7 +1009,12 @@ export class Runtime {
         ? await this.runMutex.acquire(addressedRunId)
         : undefined;
       try {
-        const opened = await openRun(this.agentsById, {
+        const opened = await openRun({
+          get: id => {
+            const agent = this.agentsById.get(id);
+            return agent && this.liveAgent(agent);
+          },
+        }, {
           sessionId,
           userId: opts.userId,
           input: opts.input,

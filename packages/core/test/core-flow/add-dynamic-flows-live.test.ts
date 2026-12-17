@@ -88,6 +88,9 @@ describe('addDynamicFlows mid-session', () => {
       { agentId: agent.id },
     );
 
+    const direct = await runtime.run({ kind: 'flow', flowName: 'refund', input: 'refund' });
+    expect(direct.text).toBe('Refund started');
+
     const second = await collectTurn(
       runtime.run({ sessionId, input: 'refund please', driver }),
     );

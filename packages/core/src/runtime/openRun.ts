@@ -155,7 +155,9 @@ export async function resolveTargetRunId(
   return { runId: sessionId, lockKind: 'conversation' };
 }
 
-function assertKnownFlow(agentsById: Map<string, AgentConfig>, options: OpenRunOptions): void {
+type AgentLookup = Pick<ReadonlyMap<string, AgentConfig>, 'get'>;
+
+function assertKnownFlow(agentsById: AgentLookup, options: OpenRunOptions): void {
   if (!options.flowName) return;
   const agent = agentsById.get(options.agentId ?? options.defaultAgentId);
   if (!agent?.flows?.some((candidate) => candidate.name === options.flowName)) {
@@ -164,7 +166,7 @@ function assertKnownFlow(agentsById: Map<string, AgentConfig>, options: OpenRunO
 }
 
 export async function openRun(
-  agentsById: Map<string, AgentConfig>,
+  agentsById: AgentLookup,
   options: OpenRunOptions,
 ): Promise<OpenRunResult> {
   if (
@@ -196,7 +198,6 @@ export async function openRun(
     }
     runId = addressedRunId;
   } else if (options.kind === 'flow') {
-    assertKnownFlow(agentsById, options);
     runId = mintRunId(options.mint);
     runState = null;
   } else {
