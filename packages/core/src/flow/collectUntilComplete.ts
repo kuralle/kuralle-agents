@@ -24,7 +24,7 @@ import {
   takePendingRecoveryMessage,
   invalidCollectFields,
   setCollectData,
-  wouldCollectSatisfyAfterToolResults,
+  submissionSettled,
 } from './extraction.js';
 import { resolveDeterministicSlots } from './slotResolution.js';
 import { normalizeTransition } from './normalizeTransition.js';
@@ -159,7 +159,7 @@ export async function collectUntilComplete(
     });
     const resolved = resolveCollectExtractionNode(node, extractionFields, state, submitTool);
     resolved.extractionSatisfied = (toolResults) =>
-      wouldCollectSatisfyAfterToolResults(node, state, toolResults, userText);
+      submissionSettled(node, state, toolResults, userText);
     // Non-speaking extraction: the model's prose is DISCARDED (never emitted or
     // appended), so a collect turn cannot author narration that contradicts flow
     // state. Falls back to runAgentTurn for drivers without runExtraction; its

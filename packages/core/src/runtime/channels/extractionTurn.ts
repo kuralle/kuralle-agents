@@ -59,15 +59,11 @@ export async function runSilentExtraction(
       async stopAfterToolResults(current) {
         const recent = current.toolResults.slice(inspectedResults);
         inspectedResults = current.toolResults.length;
-        const submitCalls = recent.filter(
-          (result) => result.name.startsWith('submit_') && result.name.endsWith('_data'),
-        );
-        if (submitCalls.length === 0) return false;
-        const anyFailed = submitCalls.some((result) => {
-          const record = current.toolCallsMade.find((call) => call.toolCallId === result.toolCallId);
-          return record?.success === false;
-        });
-        return !anyFailed && (await node.extractionSatisfied?.(current.toolResults) ?? false);
+        if (!recent.length) return false;
+        const failed = recent.some(result => current.toolCallsMade.some(
+          call => call.toolCallId === result.toolCallId && !call.success,
+        ));
+        return !failed && (await node.extractionSatisfied?.(current.toolResults) ?? false);
       },
     },
     loopState,

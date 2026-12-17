@@ -745,11 +745,8 @@ export async function runCase(name, config) {
           },
         }),
       );
-      if (two)
-        steps.push(
-          call('submit_order_data', { item: 'bun', day: null }),
-          name === 'collect-retry' ? submit : { text: ask },
-        );
+      if (name === 'collect-retry') steps.push(call('submit_order_data', { item: 'bun' }), submit);
+      else if (two) steps.push(call('submit_order_data', { item: 'bun', day: null }));
       else if (!local) steps.push(submit);
       if (name === 'collect-partial') expected = /Which day/;
       break;

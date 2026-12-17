@@ -16,9 +16,6 @@
  *   KURALLE_EXAMPLE_PROVIDER=openai bun packages/core/examples/flows/jev-router-multiturn.ts --baseline
  *
  * Needs TYPESAFE_API_KEY (unless --baseline) and one LLM provider key.
- * Optional latency experiments (see research/kuralle-agent-framework-audit/paths):
- *   --extract-only    explicitly request partial submissions instead of asking the user
- *   --single-submit   also limit silent extraction to one step, leaving speaking turns alone
  *
  * The order flow is `binding` on purpose. A non-binding flow is offered to the model
  * as an `enter_flow` tool. A binding flow forces a host check before the main model.
@@ -30,7 +27,6 @@ import { defineAgent } from '../../src/authoring/defineAgent.js';
 import { collect, defineFlow, reply } from '../../src/authoring/nodes.js';
 import { defineTool } from '../../src/tools/effect/defineTool.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
-import { TextDriver } from '../../src/runtime/channels/TextDriver.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { newSessionId } from '../../src/runtime/openRun.js';
 import { availableHostFlows, collectTransferTargets } from '../../src/runtime/hostControlTools.js';
@@ -41,8 +37,6 @@ import { loadExampleEnv, requireLiveModel } from '../_shared/v2Runner.js';
 loadExampleEnv(import.meta.url);
 const BASELINE = process.argv.includes('--baseline');
 const EVENTS = process.argv.includes('--events');
-const SINGLE_SUBMIT = process.argv.includes('--single-submit');
-const EXTRACT_ONLY = SINGLE_SUBMIT || process.argv.includes('--extract-only');
 const { model, label } = requireLiveModel();
 
 if (!BASELINE && !process.env.TYPESAFE_API_KEY) {
@@ -155,7 +149,8 @@ const billing = defineAgent({
 
 const done = reply({
   id: 'done',
-  instructions: 'Say the order is placed for {{item}} on {{day}} — one upbeat sentence. Ask nothing else.',
+  instructions: 'Summarize the requested item and day.',
+  response: state => `Requested ${state.item} for ${state.day}.`,
   next: () => ({ end: 'ordered' }),
 });
 
@@ -164,16 +159,15 @@ const collectOrder = collect({
   schema: z.object({ item: z.string().min(2).nullable(), day: z.string().min(2).nullable() }),
   required: ['item', 'day'],
   maxTurns: 6,
-  instructions: (missing: string[]) =>
-    EXTRACT_ONLY
-      ? `You extract fields silently. Missing: ${missing.join(', ') || 'none'}. Call submit_collect_order_data ONCE if the latest turn provides ANY field, even when other fields are still unknown. Use null for missing fields. Never invent values or ask questions.`
-      : `Take the cafe order. Missing: ${missing.join(', ') || 'none'}. Ask for the item and the day; if the caller corrects a value, use the new one.`,
-  onComplete: () => done,
+  onComplete: (data, state) => {
+    Object.assign(state, data);
+    return done;
+  },
 });
 
 const orderFlow = defineFlow({
   name: 'order',
-  description: 'Take a cafe order (item + day) and place it. Not for questions about the menu.',
+  description: 'Collect a cafe order (item + day). Not for questions about the menu.',
   binding: true,
   start: collectOrder,
   nodes: [collectOrder, done],
@@ -210,16 +204,7 @@ const SCRIPT: { input: string; expect: string }[] = [
 ];
 
 const store = new MemoryStore();
-// A one-step budget removes the follow-up after partial submission, including
-// the chance to repair a bad submission. Use only for this comparison.
-class SingleSubmitDriver extends TextDriver {
-  private readonly extractor = new TextDriver({ maxSteps: 1 });
-  override runExtraction(...args: Parameters<TextDriver['runExtraction']>) {
-    return this.extractor.runExtraction(...args);
-  }
-}
 const runtime = createRuntime({
-  ...(SINGLE_SUBMIT ? { driver: new SingleSubmitDriver() } : {}),
   agents: [concierge, billing],
   defaultAgentId: 'concierge',
   sessionStore: store,

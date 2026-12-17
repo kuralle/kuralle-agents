@@ -102,28 +102,22 @@ export async function schemaSatisfied(node: CollectNode, state: FlowState): Prom
   return !('issues' in result);
 }
 
-/** Whether merging tool results into current collect state would satisfy the node. */
-export async function wouldCollectSatisfyAfterToolResults(
+/** A null is an explicit unknown. An omitted field may still arrive in
+ * another submit call. Validate with the same merge used by the flow. */
+export async function submissionSettled(
   node: CollectNode,
   state: FlowState,
   toolResults: Array<{ name: string; result: unknown }>,
   sourceText?: string,
 ): Promise<boolean> {
-  const submitName = submitToolName(node.id);
-  let data = getCollectData(state, node.id);
-  for (const record of toolResults) {
-    if (record.name !== submitName) {
-      continue;
-    }
-    const incoming = isPlainRecord(record.result) ? record.result : {};
-    const { accepted } = filterByProvenance(incoming, sourceText, node.verbatimFields);
-    if (isEmptySubmission(accepted) || isNonDataToolResult(incoming)) {
-      continue;
-    }
-    data = mergeExtractionData(data, accepted);
-  }
-  const probeState: FlowState = { ...state, [collectDataKey(node.id)]: data };
-  return schemaSatisfied(node, probeState);
+  const draft = { ...state };
+  const result = mergeTurnExtraction(node, draft, toolResults, { sourceText });
+  if (!result.merged) return false;
+  const data = getCollectData(draft, node.id);
+  const missing = computeMissingFields(node, data);
+  if (!missing.length) return schemaSatisfied(node, draft);
+  return missing.every(key => result.submitted?.[key] === null && !result.dropped?.includes(key))
+    && !(await invalidCollectFields(node, data)).length;
 }
 
 export async function projectCollectData(node: CollectNode, state: FlowState): Promise<unknown> {
@@ -166,7 +160,7 @@ function isNonDataToolResult(result: Record<string, unknown>): boolean {
 export function createExtractionSubmitTool(
   node: CollectNode,
   missingFields: readonly string[],
-  opts: { userMessage?: string; retryNudge?: boolean } = {},
+  opts: { userMessage?: string } = {},
 ): Tool {
   const toolName = submitToolName(node.id);
   const stillNeeded =
@@ -176,14 +170,10 @@ export function createExtractionSubmitTool(
   const userMsgBlock = opts.userMessage
     ? `\n\nThe user's latest message (extract values from THIS exact text):\n"""\n${opts.userMessage}\n"""`
     : '';
-  const retryBlock = opts.retryNudge
-    ? '\n\nIMPORTANT: A previous submit call produced no field values. Extract and submit them now.'
-    : '';
   const description =
     `Submit information extracted from the conversation for the "${node.id}" step. ` +
     `${stillNeeded} Only submit values explicitly provided by the user. Call this when you learn a field value.` +
-    userMsgBlock +
-    retryBlock;
+    userMsgBlock;
 
   return defineTool({
     name: toolName,

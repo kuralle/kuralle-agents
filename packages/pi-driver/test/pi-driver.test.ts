@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { PiDriver } from '../src/index.js';
 import { createRunContext } from '../../core/dist/runtime/ctx.js';
 import { CoreToolExecutor } from '../../core/dist/tools/effect/ToolExecutor.js';
-import { decide, reply } from '../../core/dist/types/flow.js';
+import { collect, defineFlow, decide, reply } from '../../core/dist/types/flow.js';
 import { resolveReplyNode } from '../../core/dist/flow/nodeBuilders.js';
 import { setupDurableHarness } from '../../core/test/core-durable/helpers.js';
 
@@ -388,57 +388,29 @@ describe('PiDriver', () => {
     expect(executions).toBe(0);
   });
 
-  it('can run typed collect extraction through Pi without speaking', async () => {
-    const submit = defineTool({
-      name: 'submit_profile_data',
-      description: 'Submit extracted profile fields',
-      input: z.object({ name: z.string() }),
-      async execute(args) {
-        return args;
-      },
-    });
+  it('asks only for the unknown field after one silent Pi extraction', async () => {
     let requests = 0;
-    const streamFn: StreamFn = () => {
-      requests += 1;
-      return toolCallStream([
-        { id: 'submit-1', name: 'submit_profile_data', arguments: { name: 'Ada' } },
-      ]);
-    };
-    const parts: StreamPart[] = [];
-    const { session, runStore, runState } = await setupDurableHarness('pi-extract', 'pi-extract-run');
-    runState.messages = [{ role: 'user', content: 'My name is Ada' }];
-    const ctx = await createRunContext({
-      session,
-      runStore,
-      runState,
-      steps: [],
-      toolExecutor: new CoreToolExecutor({ tools: {} }),
-      model: AI_MODEL,
-      controlModel: AI_MODEL,
-      emit: (part) => parts.push(part),
+    const start = collect({
+      id: 'profile', schema: z.object({ name: z.string(), city: z.string() }),
+      ask: missing => missing.join(', '), onComplete: () => ({ end: 'done' }),
     });
-    const resolved = resolveReplyNode(
-      reply({ id: 'collect-profile', instructions: 'Extract the profile.' }),
-      {},
-    );
-    resolved.localTools = { submit_profile_data: submit };
-    resolved.toolScope = 'closed';
-    resolved.extractionSatisfied = async (results) => results.some(
-      (entry) => entry.name === 'submit_profile_data' && (entry.result as { name?: string }).name === 'Ada',
-    );
-
-    const result = await new PiDriver({
-      model: PI_MODEL,
-      streamFn,
-    }).runExtraction(resolved, ctx);
-
+    const flow = defineFlow({ name: 'intake', description: 'Profile', start, nodes: [start] });
+    const runtime = createRuntime({
+      agents: [{ id: 'desk', flows: [flow], model: AI_MODEL }],
+      defaultAgentId: 'desk',
+      driver: new PiDriver({
+        model: PI_MODEL,
+        streamFn: () => {
+          requests++;
+          return toolCallStream([
+            { id: 'submit-1', name: 'submit_profile_data', arguments: { name: 'Ada', city: null } },
+          ]);
+        },
+      }),
+    });
+    const result = await runtime.run({ kind: 'flow', flowName: 'intake', input: 'My name is Ada' });
+    expect(result.text).toBe('city');
     expect(requests).toBe(1);
-    expect(result.text).toBe('');
-    expect(result.toolResults[0]).toMatchObject({
-      name: 'submit_profile_data',
-      result: { name: 'Ada' },
-    });
-    expect(parts.some((part) => part.type.startsWith('text-'))).toBe(false);
   });
 
   it('can run constrained typed decisions through a Pi submit tool', async () => {

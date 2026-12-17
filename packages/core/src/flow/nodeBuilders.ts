@@ -122,7 +122,7 @@ export function resolveCollectExtractionNode(
 ): ResolvedNode {
   const instructions =
     collectNode.instructions?.(missing, state) ??
-    defaultCollectInstructions(collectNode.id, missing);
+    `Extract the supplied fields with ${submitTool.name}. Use null for unknown fields.`;
   const replyNode: ReplyNode = {
     kind: 'reply',
     id: `${collectNode.id}__extract`,
@@ -137,17 +137,4 @@ export function resolveCollectExtractionNode(
     localTools: { [submitTool.name]: submitTool },
     toolScope: 'closed',
   };
-}
-
-function defaultCollectInstructions(nodeId: string, missing: string[]): string {
-  const missingText = missing.length > 0 ? missing.join(', ') : 'none';
-  return (
-    `You are collecting information for step "${nodeId}". ` +
-    `Missing fields: ${missingText}. ` +
-    `Ask for one missing field at a time. When the user provides a value, call submit_${slugify(nodeId)}_data with the extracted fields.`
-  );
-}
-
-function slugify(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
 }
