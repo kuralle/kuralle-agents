@@ -5,7 +5,7 @@ import type { ChannelDriver } from '../../types/channel.js';
 import type { ModelMessage, ToolSet } from 'ai';
 import type { ReplyNode, DecideNode } from '../../types/flow.js';
 import { buildNodePrompt, resolveInstructions, composeSystem } from '../../flow/nodeBuilders.js';
-import { systemNoteBlocks } from '../systemNotes.js';
+import { hasWakeNote, systemNoteBlocks } from '../systemNotes.js';
 import type { AnyTool } from '../../types/effectTool.js';
 import { consumeAllPendingUserInput } from './inputBuffer.js';
 import { runSilentExtraction } from './extractionTurn.js';
@@ -67,6 +67,11 @@ export class TextDriver implements ChannelDriver {
       ...systemNoteBlocks(ctx.runState),
     ];
     const messages: ModelMessage[] = [...ctx.runState.messages];
+    // Providers require a message even for a proactive first turn. The event
+    // marker belongs only to this request, never to durable user history.
+    if (!messages.length && hasWakeNote(ctx.runState)) {
+      messages.push({ role: 'user', content: JSON.stringify({ type: 'scheduled_wake' }) });
+    }
     const aiTools = this.resolveTools(node, ctx);
     const maxSteps = resolveMaxSteps(ctx.limits, this.maxSteps);
     const mode = resolveStreamMode(ctx, node);

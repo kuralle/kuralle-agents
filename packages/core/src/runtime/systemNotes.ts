@@ -52,6 +52,10 @@ export function addSystemNote(
   run.state[NOTES_KEY] = [...existing, { text, lifetime: opts.lifetime, tag: opts.tag }];
 }
 
+export function hasWakeNote(run: Pick<RunState, 'state'>): boolean {
+  return read(run.state).some(note => note.tag === 'wake');
+}
+
 /** The blocks to fold into this turn's system prompt, oldest first. */
 export function systemNoteBlocks(run: Pick<RunState, 'state'>): string[] {
   return read(run.state).map((n) => n.text);

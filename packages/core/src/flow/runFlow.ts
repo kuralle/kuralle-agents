@@ -634,6 +634,14 @@ export async function runFlow(
     }
     let transition: NormalizedTransition;
     try {
+      // Direct starts buffer the opener for the first input node. A generated
+      // reply needs it in history before either a single or batched model call.
+      if (isReplyNode(node) && !node.response && ctx.turnInput?.origin === 'flow_start' &&
+          !ctx.turnInputConsumed && hasPendingUserInput(ctx.session, run)) {
+        const signal = await driver.awaitUser(ctx);
+        appendUserMessage(run, signal.input);
+        ctx.turnInputConsumed = true;
+      }
       const segment = segmentStartingAt(flow, node.id);
       if (segment && canBatchGenerateReplySegment(segment, ctx, registry)) {
         const walked = await dispatchGenerateReplySegment(
