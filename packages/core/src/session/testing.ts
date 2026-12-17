@@ -147,6 +147,18 @@ export function runSessionStoreCasContract(factory: SessionStoreFactory): void {
       store = await factory();
     });
 
+    test('a returned commit is reusable and independent of persisted state', async () => {
+      const saved = await store.save(buildSession({ id: 'commit' }));
+      if (!saved) return;
+      expect(saved.version).toBe(1);
+      saved.workingMemory.note = 'next';
+      expect((await store.get(saved.id))?.workingMemory.note).toBeUndefined();
+      await store.save(saved);
+      const next = await store.get(saved.id);
+      expect(next?.version).toBe(2);
+      expect(next?.workingMemory.note).toBe('next');
+    });
+
     test('concurrent save with same expected version rejects one writer with StaleWriteError', async () => {
       const session = buildSession({ id: 'cas-sess' });
       await store.save(session);

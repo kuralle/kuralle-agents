@@ -45,7 +45,10 @@ export class BridgeSessionStore implements SessionStore {
    */
   async get(id: string): Promise<Session | null> {
     const key = id || this.sessionId;
-    const orchState = await this.orchestration.get(key);
+    return this.snapshot(key, await this.orchestration.get(key));
+  }
+
+  private snapshot(key: string, orchState: OrchestrationState | null): Session {
 
     // Convert CF UIMessages to Kuralle ModelMessages
     const messages = convertUIMessagesToModelMessages(this.cfMessages);
@@ -77,7 +80,7 @@ export class BridgeSessionStore implements SessionStore {
   /**
    * Save only orchestration state. CF handles message persistence.
    */
-  async save(session: Session): Promise<void> {
+  async save(session: Session): Promise<Session> {
     const state: OrchestrationState = {
       currentAgent: session.currentAgent,
       workingMemory: session.workingMemory,
@@ -94,7 +97,7 @@ export class BridgeSessionStore implements SessionStore {
       metadata: session.metadata,
       version: session.version ?? 0,
     };
-    await this.orchestration.save(session.id, state);
+    return this.snapshot(session.id, await this.orchestration.save(session.id, state));
   }
 
   async delete(id: string): Promise<void> {

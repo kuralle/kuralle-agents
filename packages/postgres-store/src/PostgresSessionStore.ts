@@ -136,13 +136,14 @@ export class PostgresSessionStore implements SessionStore {
     }
   }
 
-  async save(session: Session): Promise<void> {
+  async save(session: Session): Promise<Session> {
     await this.ready;
     session.updatedAt = new Date();
     session.conversationId = session.conversationId ?? session.id;
     session.channelId = session.channelId ?? 'web';
     const expectedVersion = session.version ?? 0;
-    const data = JSON.stringify(session);
+    const committed = { ...session, version: expectedVersion + 1 };
+    const data = JSON.stringify(committed);
 
     const update = await this.client.query(
       `UPDATE ${this.table}
@@ -164,7 +165,7 @@ export class PostgresSessionStore implements SessionStore {
     );
 
     if ((update.rowCount ?? 0) > 0) {
-      return;
+      return committed;
     }
 
     if (expectedVersion === 0) {
@@ -175,7 +176,7 @@ export class PostgresSessionStore implements SessionStore {
         [session.id, session.userId ?? null, session.conversationId, session.channelId, data],
       );
       if ((insert.rowCount ?? 0) > 0) {
-        return;
+        return committed;
       }
     }
 

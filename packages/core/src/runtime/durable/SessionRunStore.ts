@@ -1,5 +1,6 @@
 import type { Session } from '../../types/session.js';
-import { StaleWriteError, type SessionStore } from '../../session/SessionStore.js';
+import { commitSessionMutation } from '../../session/utils.js';
+import type { SessionStore } from '../../session/SessionStore.js';
 import type { RunState, StepRecord, PersistedRun, SessionDurableRuns, RunFilter, RunRef } from './types.js';
 import { DURABLE_RUNS_KEY, readSessionDurableRuns, runMatchesFilter, toRunRef } from './types.js';
 import {
@@ -34,7 +35,8 @@ function getPersistedRun(session: Session, runId: string): PersistedRun | undefi
 }
 
 export class SessionRunStore implements RunStore {
-  private static readonly CAS_RETRIES = 8;
+  // Never serve reads from this snapshot. Only a successful CAS can validate it.
+  private committed?: Session;
 
   constructor(
     private readonly sessionStore: SessionStore,
@@ -45,19 +47,11 @@ export class SessionRunStore implements RunStore {
     mutator: (session: Session) => void | Promise<void>,
     sessionId: string = this.sessionId,
   ): Promise<void> {
-    for (let attempt = 0; attempt < SessionRunStore.CAS_RETRIES; attempt++) {
-      const session = await this.requireSession(sessionId);
-      await mutator(session);
-      try {
-        await this.sessionStore.save(session);
-        return;
-      } catch (error) {
-        if (error instanceof StaleWriteError && attempt < SessionRunStore.CAS_RETRIES - 1) {
-          continue;
-        }
-        throw error;
-      }
-    }
+    const snapshot = this.committed?.id === sessionId ? this.committed : undefined;
+    // A concurrent operation must not mutate the same object.
+    this.committed = undefined;
+    const saved = await commitSessionMutation(this.sessionStore, sessionId, mutator, snapshot);
+    if (saved?.version !== undefined) this.committed = saved;
   }
 
   async appendStep(runId: string, record: StepRecord): Promise<void> {

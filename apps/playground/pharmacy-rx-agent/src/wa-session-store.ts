@@ -1,4 +1,4 @@
-import type { Session, SessionStore } from '@kuralle-agents/core';
+import { reviveSession, StaleWriteError, type Session, type SessionStore } from '@kuralle-agents/core';
 
 /**
  * Minimal DO-SQLite SessionStore: persists the whole Session as a JSON row.
@@ -14,21 +14,6 @@ type SqlLike = {
   exec: (query: string, ...bindings: unknown[]) => { toArray: () => Array<Record<string, unknown>> };
 };
 
-function revive(session: Session): Session {
-  session.createdAt = new Date(session.createdAt as unknown as string);
-  session.updatedAt = new Date(session.updatedAt as unknown as string);
-  for (const h of session.handoffHistory ?? []) {
-    const rec = h as unknown as { timestamp: unknown };
-    rec.timestamp = new Date(rec.timestamp as string);
-  }
-  const meta = (session as { metadata?: { createdAt?: unknown; lastActiveAt?: unknown } }).metadata;
-  if (meta) {
-    if (meta.createdAt) meta.createdAt = new Date(meta.createdAt as string);
-    if (meta.lastActiveAt) meta.lastActiveAt = new Date(meta.lastActiveAt as string);
-  }
-  return session;
-}
-
 export class SqlSessionStore implements SessionStore {
   constructor(private readonly sql: SqlLike) {
     this.sql.exec('CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, data TEXT NOT NULL)');
@@ -37,15 +22,21 @@ export class SqlSessionStore implements SessionStore {
   async get(id: string): Promise<Session | null> {
     const rows = this.sql.exec('SELECT data FROM sessions WHERE id = ?', id).toArray();
     if (rows.length === 0) return null;
-    return revive(JSON.parse(rows[0].data as string) as Session);
+    return reviveSession(rows[0].data);
   }
 
-  async save(session: Session): Promise<void> {
+  async save(session: Session): Promise<Session> {
+    const [row] = this.sql.exec('SELECT data FROM sessions WHERE id = ?', session.id).toArray();
+    const stored = row ? reviveSession(row.data).version ?? 0 : 0;
+    const expected = session.version ?? 0;
+    if (expected !== stored) throw new StaleWriteError(session.id, expected, stored);
+    const committed = { ...session, updatedAt: new Date(), version: expected + 1 };
     this.sql.exec(
       'INSERT OR REPLACE INTO sessions (id, data) VALUES (?, ?)',
       session.id,
-      JSON.stringify(session),
+      JSON.stringify(committed),
     );
+    return committed;
   }
 
   async delete(id: string): Promise<void> {
@@ -56,6 +47,6 @@ export class SqlSessionStore implements SessionStore {
     return this.sql
       .exec('SELECT data FROM sessions')
       .toArray()
-      .map((r) => revive(JSON.parse(r.data as string) as Session));
+      .map((r) => reviveSession(r.data));
   }
 }

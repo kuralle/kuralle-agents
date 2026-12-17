@@ -63,17 +63,37 @@ export async function mutateSessionWithRetry(
   sessionId: string,
   mutator: (session: Session) => void | Promise<void>,
 ): Promise<Session> {
+  const committed = await commitSessionMutation(store, sessionId, mutator);
+  if (committed) return committed;
+  const latest = await store.get(sessionId);
+  if (!latest) throw new Error(`Session not found: ${sessionId}`);
+  return latest;
+}
+
+export async function commitSessionMutation(
+  store: SessionStore,
+  sessionId: string,
+  mutator: (session: Session) => void | Promise<void>,
+  snapshot?: Session,
+): Promise<Session | void> {
   for (let attempt = 0; attempt < CAS_RETRIES; attempt++) {
-    const session = await store.get(sessionId);
+    const session = snapshot ?? await store.get(sessionId);
     if (!session) {
       throw new Error(`Session not found: ${sessionId}`);
     }
-    await mutator(session);
     try {
-      await store.save(session);
-      return (await store.get(sessionId)) ?? session;
+      await mutator(session);
+    } catch (error) {
+      // Another writer may have supplied a missing prerequisite in the meantime.
+      if (!snapshot) throw error;
+      snapshot = undefined;
+      continue;
+    }
+    try {
+      return await store.save(session);
     } catch (error) {
       if (error instanceof StaleWriteError && attempt < CAS_RETRIES - 1) {
+        snapshot = undefined;
         continue;
       }
       throw error;

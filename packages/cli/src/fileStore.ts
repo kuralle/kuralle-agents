@@ -27,7 +27,7 @@ export function fileSessionStore(path: string): SessionStore {
       const map = readAll();
       return map[id] ? reviveSession(map[id]) : null;
     },
-    async save(session: Session): Promise<void> {
+    async save(session: Session): Promise<Session> {
       // Compare-and-swap, matching MemoryStore. The durable journal appends through
       // `mutateSessionWithRetry`, which retries on StaleWriteError — a store that accepts
       // a stale write silently drops the losing append instead, and the step it wrote is
@@ -39,8 +39,10 @@ export function fileSessionStore(path: string): SessionStore {
       if (stored !== expected) {
         throw new StaleWriteError(session.id, expected, stored);
       }
-      map[session.id] = { ...session, updatedAt: new Date(), version: expected + 1 };
+      const committed = { ...session, updatedAt: new Date(), version: expected + 1 };
+      map[session.id] = committed;
       writeAll(map);
+      return committed;
     },
     async delete(id: string): Promise<void> {
       const map = readAll();

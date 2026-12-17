@@ -183,7 +183,7 @@ export class RedisSessionStore implements SessionStore {
     }
   }
 
-  async save(session: Session): Promise<void> {
+  async save(session: Session): Promise<Session> {
     const evalScript = this.client.evalScript;
     if (typeof evalScript !== 'function') {
       throw new Error(
@@ -234,6 +234,7 @@ export class RedisSessionStore implements SessionStore {
       const score = session.updatedAt.getTime();
       await setScore(this.client, this.updatedIndexKey(), score, session.id);
     }
+    return session;
   }
 
   async delete(id: string): Promise<void> {

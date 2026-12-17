@@ -24,7 +24,9 @@ export interface SessionListWindow {
 
 export interface SessionStore {
   get(id: string): Promise<Session | null>;
-  save(session: Session): Promise<void>;
+  /** A CAS store may return the committed, caller-owned snapshot for the next
+   * version-checked write. Legacy stores returning void are read back instead. */
+  save(session: Session): Promise<Session | void>;
   delete(id: string): Promise<void>;
   list(userId?: string): Promise<Session[]>;
   listSessions?(window?: SessionListWindow, filter?: (session: Session) => boolean): Promise<Session[]>;

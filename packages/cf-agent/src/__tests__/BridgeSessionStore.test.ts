@@ -3,26 +3,21 @@ import type { ConversationAuditEntry } from '@kuralle-agents/core';
 import { BridgeSessionStore } from '../BridgeSessionStore.js';
 import type { SqlExecutor } from '../types.js';
 
+import { Database } from 'bun:sqlite';
+import { runSessionStoreCasContract } from '@kuralle-agents/core/session/testing';
+
 function memorySql(): SqlExecutor {
-  const rows = new Map<string, string>();
-  return ((strings: TemplateStringsArray, ...values: unknown[]) => {
-    const query = strings.join('?');
-    if (query.includes('CREATE TABLE')) return [];
-    if (query.includes('SELECT state')) {
-      const state = rows.get(String(values[0]));
-      return state ? [{ state }] : [];
-    }
-    if (query.includes('INSERT INTO kuralle_orchestration')) {
-      rows.set(String(values[0]), String(values[1]));
-      return [];
-    }
-    if (query.includes('DELETE FROM kuralle_orchestration')) {
-      rows.delete(String(values[0]));
-      return [];
-    }
-    return [];
-  }) as SqlExecutor;
+  const db = new Database(':memory:');
+  return ((strings: TemplateStringsArray, ...values: unknown[]) =>
+    db.query(strings.join('?')).all(...values as string[])) as SqlExecutor;
 }
+
+runSessionStoreCasContract(() => new BridgeSessionStore({
+  sqlExecutor: memorySql(),
+  cfMessages: [],
+  sessionId: 'thread-1',
+  defaultAgentId: 'support',
+}));
 
 describe('BridgeSessionStore metadata', () => {
   it('round-trips durable audit metadata through orchestration storage', async () => {

@@ -10,7 +10,7 @@ export class MemoryStore implements SessionStore {
     return session ? safeClone(session) : null;
   }
 
-  async save(session: Session): Promise<void> {
+  async save(session: Session): Promise<Session | void> {
     const existing = this.sessions.get(session.id);
     const expected = session.version ?? 0;
     if (existing !== undefined) {
@@ -26,6 +26,7 @@ export class MemoryStore implements SessionStore {
     toSave.updatedAt = new Date();
     toSave.version = expected + 1;
     this.sessions.set(session.id, toSave);
+    return { ...session, updatedAt: new Date(toSave.updatedAt), version: toSave.version };
   }
 
   async delete(id: string): Promise<void> {

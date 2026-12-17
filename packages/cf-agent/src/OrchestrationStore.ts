@@ -44,6 +44,10 @@ export class OrchestrationStore {
   }
 
   async get(id: string): Promise<OrchestrationState | null> {
+    return this.read(id);
+  }
+
+  private read(id: string): OrchestrationState | null {
     this.ensureTable();
     const rows = this.sql<{ state: string }>`
       SELECT state FROM kuralle_orchestration WHERE id = ${id}
@@ -56,9 +60,9 @@ export class OrchestrationStore {
     }
   }
 
-  async save(id: string, state: OrchestrationState): Promise<void> {
-    this.ensureTable();
-    const existing = await this.get(id);
+  async save(id: string, state: OrchestrationState): Promise<OrchestrationState> {
+    // Keep the version comparison and the write in the same synchronous DO turn.
+    const existing = this.read(id);
     const expected = state.version ?? 0;
     if (existing) {
       const stored = existing.version ?? 0;
@@ -78,6 +82,7 @@ export class OrchestrationStore {
         state = excluded.state,
         updated_at = excluded.updated_at
     `;
+    return toSave;
   }
 
   async clear(id: string): Promise<void> {
