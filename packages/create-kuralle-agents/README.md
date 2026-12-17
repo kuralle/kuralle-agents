@@ -28,13 +28,10 @@ npm create kuralle-agents@latest my-agent --template nextjs-chatbot
 
 ## Templates
 
-The template list is fetched from the [`kuralle/starter`](https://github.com/kuralle/starter)
-repository at the branch matching this package's major and minor version, so a template added
-there appears without waiting for a new release of this CLI. If GitHub is unreachable, the
-picker falls back to a template list bundled at build time.
-
-Pinning templates to the CLI's own version line is deliberate: a scaffolded project always
-receives a template set compatible with the framework version it is generated against.
+This CLI downloads the manifest and templates from the same
+[starter revision](https://github.com/kuralle/starter/tree/bd5e67a737a5aa458939118d6eb2447a6281742c).
+Starter projects have their own dependency versions. For example, the Next.js starter
+uses Kuralle 0.6 and AI SDK 6. Check the generated `package.json` before upgrading.
 
 ## What you get
 

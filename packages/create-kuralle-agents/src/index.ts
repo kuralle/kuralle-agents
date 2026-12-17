@@ -2,25 +2,16 @@
 /**
  * create-kuralle-agents — scaffold a new Kuralle project from a template.
  *
- * Templates are fetched from the public `kuralle/starter` repo (via giget),
- * pinned to the `vMAJOR.MINOR` tag that matches this CLI's own version — so a
- * given create-kuralle-agents always pulls a compatible template set.
- *
  *   npm create kuralle-agents@latest [dir] [--template <id>]
  */
 import { downloadTemplate } from '@bluwy/giget-core';
 import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { basename, join, resolve } from 'node:path';
 import * as p from '@clack/prompts';
 import pc from 'picocolors';
 
-const here = dirname(fileURLToPath(import.meta.url));
-
-const { version } = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8')) as { version: string };
-const [major, minor] = version.split('.');
 const STARTER_REPO = 'kuralle/starter';
-const STARTER_REF = `v${major}.${minor}`;
+const STARTER_REF = 'bd5e67a737a5aa458939118d6eb2447a6281742c';
 
 type ManifestEntry = { id: string; title: string; description: string };
 
