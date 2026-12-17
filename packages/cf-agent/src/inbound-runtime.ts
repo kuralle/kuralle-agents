@@ -1,9 +1,9 @@
 import type {
-  StreamPart,
   RuntimeLike,
 } from '@kuralle-agents/core';
 import { mergeUserInputContents } from '@kuralle-agents/core';
 import {
+  RuntimeTurnRunner,
   conversationKeyToString,
   eventSeq,
   noopCoalesceScheduler,
@@ -69,34 +69,6 @@ function decodeEvent(row: { event_json: string; seq: number }): InboundEvent {
     enumerable: false,
   });
   return sequenced;
-}
-
-function defaultSessionId(key: ConversationKey): string {
-  return conversationKeyToString(key);
-}
-
-async function collectParts(stream: AsyncIterable<StreamPart>): Promise<StreamPart[]> {
-  const parts: StreamPart[] = [];
-  for await (const part of stream) parts.push(part);
-  return parts;
-}
-
-function turnResult(parts: StreamPart[]): TurnResult {
-  const paused = parts.find(
-    (part): part is Extract<StreamPart, { type: 'paused' }> => part.type === 'paused',
-  );
-  return {
-    parts,
-    suspended: paused
-      ? {
-          requestId: paused.payload.interrupt.requestId,
-          signalName: paused.payload.waitingFor,
-        }
-      : undefined,
-    handoffToHuman: parts.some(
-      (part) => part.type === 'handoff' && part.payload.targetAgent === 'human',
-    ),
-  };
 }
 
 export class SqlInboundLedger implements InboundLedger {
@@ -464,29 +436,7 @@ export class AgentScheduleCoalesceScheduler implements CoalesceScheduler {
   }
 }
 
-export class RuntimeTurnRunner implements TurnRunner {
-  constructor(private readonly runtime: RuntimeLike) {}
-
-  async runTurn(args: Parameters<TurnRunner['runTurn']>[0]): Promise<TurnResult> {
-    const handle = this.runtime.run({
-      input: args.input,
-      selection: args.selection,
-      sessionId: args.sessionId ?? defaultSessionId(args.key),
-      userId: args.userId,
-      abortSignal: args.signal,
-    });
-    return turnResult(await collectParts(handle.events));
-  }
-
-  async deliverSignal(args: Parameters<TurnRunner['deliverSignal']>[0]): Promise<TurnResult> {
-    const handle = this.runtime.run({
-      sessionId: args.sessionId ?? defaultSessionId(args.key),
-      signalDelivery: args.signal,
-      abortSignal: args.signal2,
-    });
-    return turnResult(await collectParts(handle.events));
-  }
-}
+export { RuntimeTurnRunner };
 
 export class QueuedTurnRunner implements TurnRunner {
   private debounceTimer: ReturnType<typeof setTimeout> | undefined;

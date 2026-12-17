@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
-import type { StreamPart, Session } from '@kuralle-agents/core';
+import { RuntimeTurnRunner } from '../inbound/RuntimeTurnRunner.js';
+import type { Session } from '@kuralle-agents/core';
 import type { MessagingRouterConfig, ErrorContext } from '../types.js';
 import type { InboundMessage, ReactionData, StatusUpdate } from '../types/messages.js';
 import type { OutboundMiddleware } from '../types/outbound.js';
@@ -37,7 +38,6 @@ import type {
   InboundRuntime,
   OutboundSender,
   TurnResult,
-  TurnRunner,
 } from '../inbound/types.js';
 
 function buildOutboundChain(extra?: OutboundMiddleware[]): OutboundMiddleware[] {
@@ -213,32 +213,6 @@ export function createMessagingRouter(config: MessagingRouterConfig): Hono {
   return app;
 }
 
-class RuntimeTurnRunner implements TurnRunner {
-  constructor(private readonly runtime: MessagingRouterConfig['runtime']) {}
-
-  async runTurn(args: Parameters<TurnRunner['runTurn']>[0]): Promise<TurnResult> {
-    const handle = this.runtime.run({
-      input: args.input,
-      sessionId: args.sessionId,
-      userId: args.userId,
-      selection: args.selection,
-      abortSignal: args.signal,
-    });
-    const parts = await collectParts(handle.events);
-    return turnResult(parts);
-  }
-
-  async deliverSignal(args: Parameters<TurnRunner['deliverSignal']>[0]): Promise<TurnResult> {
-    const handle = this.runtime.run({
-      sessionId: args.sessionId,
-      signalDelivery: args.signal,
-      abortSignal: args.signal2,
-    });
-    const parts = await collectParts(handle.events);
-    return turnResult(parts);
-  }
-}
-
 class PipelineOutboundSender implements OutboundSender {
   constructor(
     private readonly streamMapper: StreamMapper,
@@ -258,38 +232,6 @@ class PipelineOutboundSender implements OutboundSender {
       userId: ctx.userId,
     });
   }
-}
-
-async function collectParts(stream: AsyncIterable<StreamPart>): Promise<StreamPart[]> {
-  const parts: StreamPart[] = [];
-  for await (const part of stream) {
-    parts.push(part);
-  }
-  return parts;
-}
-
-function turnResult(parts: StreamPart[]): TurnResult {
-  return {
-    parts,
-    suspended: suspendedPart(parts),
-    handoffToHuman: parts.some(
-      (part) => part.type === 'handoff' && part.payload.targetAgent === 'human',
-    ),
-  };
-}
-
-function suspendedPart(
-  parts: StreamPart[],
-): { requestId: string; signalName: string } | undefined {
-  const paused = parts.find(
-    (part): part is Extract<StreamPart, { type: 'paused' }> => part.type === 'paused',
-  );
-  return paused
-    ? {
-        requestId: paused.payload.interrupt.requestId,
-        signalName: paused.payload.waitingFor,
-      }
-    : undefined;
 }
 
 async function sendFallback(args: {
