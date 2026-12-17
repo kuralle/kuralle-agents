@@ -1,17 +1,10 @@
-// Regression: provider prompt caching must reach streamText with the Eve layout.
-// applyPromptCache takes an object (system/tools/messages); TextDriver must pass
-// SystemModelMessage[] as `system` and cached tools.
 import { describe, expect, it } from 'bun:test';
 import { MockLanguageModelV3 } from 'ai/test';
 import type { ModelMessage, SystemModelMessage } from 'ai';
 import { applyPromptCache } from '../../src/runtime/promptCache.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { defineAgent } from '../../src/authoring/defineAgent.js';
-import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
-import {
-  mockV3StreamResult,
-  streamTextCaptureFromDoStream,
-} from '../helpers/mockLanguageModelV3Results.js';
+import { mockV3StreamResult } from '../helpers/mockLanguageModelV3Results.js';
 
 const anthropic = new MockLanguageModelV3({
   provider: 'anthropic',
@@ -24,25 +17,6 @@ const MSGS: ModelMessage[] = [
   { role: 'assistant', content: 'hello' },
   { role: 'user', content: 'again' },
 ];
-
-function capturingStreamModel(
-  captured: Array<Record<string, unknown>>,
-  provider: string,
-  modelId: string,
-  text = 'hi',
-): MockLanguageModelV3 {
-  return new MockLanguageModelV3({
-    provider,
-    modelId,
-    doStream: async (options) => {
-      captured.push({
-        ...streamTextCaptureFromDoStream(options),
-        providerOptions: options.providerOptions,
-      });
-      return mockV3StreamResult(text);
-    },
-  });
-}
 
 describe('applyPromptCache (provider gating)', () => {
   it('Anthropic: applies dual-namespace breakpoints; no openai providerOptions', () => {
@@ -113,86 +87,24 @@ describe('applyPromptCache (provider gating)', () => {
   });
 });
 
-describe('TextDriver wires prompt cache into streamText', () => {
-  it('passes openai.promptCacheKey through to the streamText call', async () => {
-    const captured: Array<Record<string, unknown>> = [];
-    const model = capturingStreamModel(captured, 'openai', 'gpt-4o-mini');
-
+describe('provider requests', () => {
+  async function send(provider: string, modelId: string) {
+    const model = new MockLanguageModelV3({ provider, modelId, doStream: async () => mockV3StreamResult('hi') });
     const agent = defineAgent({ id: 'a', instructions: 'Answer concisely.', model });
-    const runtime = createRuntime({
-      agents: [agent],
-      defaultAgentId: 'a',
-      defaultModel: model,
-      sessionStore: new MemoryStore(),
-    });
-    const handle = runtime.run({ sessionId: 'sess-xyz', input: 'hello' });
-    for await (const _ of handle.events) {
-      /* drain */
-    }
-    await handle;
+    const runtime = createRuntime({ agents: [agent], defaultAgentId: agent.id });
+    await runtime.run({ sessionId: 'sess-xyz', input: 'hello' });
+    return model.doStreamCalls[0]!;
+  }
 
-    const streamCall = captured[0];
-    const providerOptions = streamCall?.providerOptions as
-      | { openai?: { promptCacheKey?: string } }
-      | undefined;
-    expect(providerOptions?.openai?.promptCacheKey).not.toBe('sess-xyz');
-    expect(String(providerOptions?.openai?.promptCacheKey)).toMatch(/^kuralle-[0-9a-f]+$/);
-    // System must be SystemModelMessage[] (not a bare string) so breakpoints can attach.
-    expect(Array.isArray(streamCall?.system)).toBe(true);
+  it('sends a prefix cache key to OpenAI', async () => {
+    const call = await send('openai', 'gpt-4o-mini');
+    expect(String(call.providerOptions?.openai?.promptCacheKey)).toMatch(/^kuralle-[0-9a-f]+$/);
   });
 
-  it('passes Anthropic system as SystemModelMessage[] with cacheControl on the stable head', async () => {
-    const captured: Array<Record<string, unknown>> = [];
-    const model = capturingStreamModel(
-      captured,
-      'anthropic',
-      'claude-3-5-sonnet-20241022',
-    );
-
-    const agent = defineAgent({
-      id: 'a',
-      instructions: 'Stable instructions for caching.',
-      model,
-    });
-    const runtime = createRuntime({
-      agents: [agent],
-      defaultAgentId: 'a',
-      defaultModel: model,
-      sessionStore: new MemoryStore(),
-    });
-    const handle = runtime.run({ sessionId: 'sess-anth', input: 'hello' });
-    for await (const _ of handle.events) {
-      /* drain */
-    }
-    await handle;
-
-    expect(Array.isArray(captured[0]?.system)).toBe(true);
-    const systemParts =
-      model.doStreamCalls[0]?.prompt?.filter((message) => message.role === 'system') ?? [];
-    const head = systemParts[0] as
-      | { role: string; content: string; providerOptions?: unknown }
-      | undefined;
-    expect(head?.role).toBe('system');
-    expect(
-      (head?.providerOptions as { anthropic?: { cacheControl?: unknown } } | undefined)?.anthropic
-        ?.cacheControl,
-    ).toEqual({ type: 'ephemeral' });
-  });
-});
-
-describe('decide nodes are cached', () => {
-  it('choiceMatch receives providerOptions instead of paying full price', async () => {
-    // Finding 2: choiceMatch fires on every flow transition and had zero applyPromptCache
-    // references — uncached, and invisible in the per-turn rate because that only samples
-    // the main channel.
-    const { applyPromptCache } = await import('../../src/runtime/promptCache.js');
-    const out = applyPromptCache({
-      model: new MockLanguageModelV3({ provider: 'openai', modelId: 'gpt-4.1-mini' }),
-      sessionId: 'decide-sess',
-      messages: [{ role: 'user', content: 'pick one' }],
-      stableSystem: [{ role: 'system', content: 'You are Realm.' }],
-    });
-    expect(out.providerOptions?.openai?.promptCacheKey).toBeDefined();
-    expect(String(out.providerOptions?.openai?.promptCacheKey)).toMatch(/^kuralle-[0-9a-f]+$/);
+  it('marks the stable persona for Anthropic caching', async () => {
+    const call = await send('anthropic', 'claude-3-5-sonnet-20241022');
+    const head = call.prompt.find(message => message.role === 'system');
+    expect(head?.content).toContain('Answer concisely.');
+    expect(head?.providerOptions?.anthropic?.cacheControl).toEqual({ type: 'ephemeral' });
   });
 });
