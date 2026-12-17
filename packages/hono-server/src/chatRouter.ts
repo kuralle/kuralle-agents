@@ -45,6 +45,7 @@ export function createKuralleSseChatRouter({
 
     const sessionId = body.sessionId ?? crypto.randomUUID();
     const handle: TurnHandle = runtime.run({
+      abortSignal: c.req.raw.signal,
       sessionId,
       input: body.message,
       userId: body.userId,

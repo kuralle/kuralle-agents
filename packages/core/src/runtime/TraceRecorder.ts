@@ -393,10 +393,6 @@ export async function runOnce(
   runtime: RunOnceRuntime,
   opts: RunOptions,
 ): Promise<AgentTrace> {
-  // Resolve attribution the same way Runtime.runOnce does: caller's agentId
-  // first, then persisted state, then the runtime default. Without this the
-  // standalone helper produced spans with no `agentId` and handoff spans with
-  // no `handoffFrom` — the exact feature it is documented to provide.
   let agentId = opts.agentId;
   if (!agentId && opts.sessionId && runtime.getSessionStore) {
     const existing = await runtime.getSessionStore().get(opts.sessionId);
@@ -408,7 +404,6 @@ export async function runOnce(
   const recorder = new TraceRecorder({
     sessionId: opts.sessionId,
     agentId,
-    input: opts.input,
   });
   for await (const part of handle.events) {
     recorder.record(part);

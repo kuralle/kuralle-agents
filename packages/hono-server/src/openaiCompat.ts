@@ -375,6 +375,7 @@ async function handleChatCompletions(
   let handle: TurnHandle;
   try {
     handle = opts.runtime.run({
+      abortSignal: c.req.raw.signal,
       sessionId,
       input,
       userId: typeof body.user === 'string' ? body.user : undefined,

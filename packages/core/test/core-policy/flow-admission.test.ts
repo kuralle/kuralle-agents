@@ -68,3 +68,20 @@ it('screens a transfer with the receiving agent before its model runs', async ()
   });
   expect((await runtime.run({ input: 'staff only' })).text).toBe('Rejected');
 });
+
+it('omits rejected input from both exported and stored traces', async () => {
+  const agent = defineAgent({ id: 'desk', model: stubModel, guardrails: { input: [blocked] } });
+  const runtime = createRuntime({ agents: [agent], defaultAgentId: agent.id });
+  const trace = await runtime.runOnce({ sessionId: 'private', input: 'secret value' });
+  expect(trace.answer).toBe('Rejected');
+  expect(JSON.stringify([trace, await runtime.listTraces('private')])).not.toContain('secret value');
+});
+
+it('rejects a disconnected request before creating a session', async () => {
+  const agent = defineAgent({ id: 'desk', model: stubModel });
+  const runtime = createRuntime({ agents: [agent], defaultAgentId: agent.id });
+  const handle = runtime.run({ sessionId: 'gone', input: 'hello', abortSignal: AbortSignal.abort(new Error('gone')) });
+  await expect(handle.runId).rejects.toThrow('gone');
+  await expect(Promise.resolve(handle)).rejects.toThrow('gone');
+  expect(await runtime.getSession('gone')).toBeNull();
+});

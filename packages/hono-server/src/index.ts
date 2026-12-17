@@ -300,13 +300,14 @@ async function* iterateRuntimeParts(
 const collectResponse = async (
   runtime: RuntimeLike,
   message: string,
+  abortSignal: AbortSignal,
   sessionId?: string,
   userId?: string
 ): Promise<{ sessionId: string; response: string }> => {
   let response = '';
   let resolvedSessionId = sessionId ?? '';
 
-  for await (const part of iterateRuntimeParts(runtime, { input: message, sessionId, userId })) {
+  for await (const part of iterateRuntimeParts(runtime, { input: message, sessionId, userId, abortSignal })) {
     if (part.type === 'text-delta') {
       response += part.payload.delta;
     }
@@ -456,6 +457,7 @@ export const createKuralleChatRouter = ({
       const result = await collectResponse(
         runtime,
         body.message,
+        c.req.raw.signal,
         body.sessionId,
         body.userId
       );
@@ -487,6 +489,7 @@ export const createKuralleChatRouter = ({
       async start(controller) {
         try {
           for await (const part of iterateRuntimeParts(runtime, {
+            abortSignal: c.req.raw.signal,
             input,
             sessionId,
             userId: body.userId as string | undefined,
@@ -531,6 +534,7 @@ export const createKuralleChatRouter = ({
       return streamSSE(c, async (stream) => {
         try {
           for await (const part of iterateRuntimeParts(runtime, {
+            abortSignal: c.req.raw.signal,
             input,
             sessionId,
             userId,
@@ -551,7 +555,7 @@ export const createKuralleChatRouter = ({
       });
     }
 
-    const handle = runtime.run({ input, sessionId, userId });
+    const handle = runtime.run({ input, sessionId, userId, abortSignal: c.req.raw.signal });
     return handle.toUIMessageStreamResponse({ sessionId });
   });
 
@@ -578,6 +582,7 @@ export const createKuralleChatRouter = ({
     return streamSSE(c, async (stream) => {
       try {
         for await (const part of iterateRuntimeParts(runtime, {
+          abortSignal: c.req.raw.signal,
           sessionId: body.sessionId,
           signalDelivery: {
             signalId: body.signal.signalId,

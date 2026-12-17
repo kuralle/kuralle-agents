@@ -362,9 +362,9 @@ export class Runtime {
     const abortController = new AbortController();
     const pendingAbortKey = `pending:${randomUUID()}`;
     this.registerTurnAbort(sessionId, pendingAbortKey, abortController);
-    if (opts.abortSignal) {
-      opts.abortSignal.addEventListener('abort', () => abortController.abort(), { once: true });
-    }
+    const cancel = () => abortController.abort(opts.abortSignal?.reason);
+    if (opts.abortSignal?.aborted) cancel();
+    else opts.abortSignal?.addEventListener('abort', cancel, { once: true });
 
     let settleRunId!: (id: string) => void;
     let failRunId!: (error: unknown) => void;
@@ -927,7 +927,6 @@ export class Runtime {
           throw error;
         }
       } finally {
-        this.unregisterTurnAbort(sessionId, opened.runState.runId);
         const activeAgentConfig = this.agentsById.get(runCtx.runState.activeAgentId);
         const extractionConfig = resolveExtractionConfig(activeAgentConfig?.memory);
         const extractors = activeAgentConfig?.memory?.extract;
@@ -991,7 +990,8 @@ export class Runtime {
       return { text: collectAssistantText(runCtx.runState.messages), toolResults: [], runId: opened.runState.runId };
     };
 
-    const gated = async (): Promise<TurnResult> => {
+    const runTurn = async (): Promise<TurnResult> => {
+      abortController.signal.throwIfAborted();
       const target = await resolveTargetRunId(this.sessionStore, sessionId, {
         runId: opts.runId,
         signalDelivery: opts.signalDelivery,
@@ -1009,6 +1009,7 @@ export class Runtime {
         ? await this.runMutex.acquire(addressedRunId)
         : undefined;
       try {
+        abortController.signal.throwIfAborted();
         const opened = await openRun({
           get: id => {
             const agent = this.agentsById.get(id);
@@ -1055,13 +1056,10 @@ export class Runtime {
           }
           return await execute(opened);
         } finally {
+          this.unregisterTurnAbort(sessionId, opened.runState.runId);
           releaseMintedRun?.();
         }
-      } catch (error) {
-        failRunId(error);
-        throw error;
       } finally {
-        this.unregisterTurnAbort(sessionId, pendingAbortKey);
         releaseAddressedRun?.();
         releaseSession?.();
       }
@@ -1070,19 +1068,23 @@ export class Runtime {
     return createTurnHandle({
       bus,
       abortController,
-      run: gated,
+      run: async () => {
+        try {
+          return await runTurn();
+        } catch (error) {
+          failRunId(error);
+          throw error;
+        } finally {
+          opts.abortSignal?.removeEventListener('abort', cancel);
+          this.unregisterTurnAbort(sessionId, pendingAbortKey);
+        }
+      },
       runId: runIdPromise,
     });
   }
 
   async runOnce(opts: RunOptions): Promise<AgentTrace> {
-    const existing = opts.sessionId ? await this.sessionStore.get(opts.sessionId) : null;
-    // Caller's explicit agentId wins, matching run() (`opts.agentId ?? defaultAgentId`).
-    // Persisted state is the fallback, not an override — otherwise the two public
-    // entry points disagree about which agent handles the same turn.
-    const agentId =
-      opts.agentId ?? existing?.activeAgentId ?? existing?.currentAgent ?? this.config.defaultAgentId;
-    return recordRunOnce(this, { ...opts, agentId });
+    return recordRunOnce(this, opts);
   }
 
   stream(opts: RunOptions): TurnHandle {
