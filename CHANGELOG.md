@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.26.0 — Faster turns and consistent input handling
+
+### Runtime and conversations
+
+- A session-backed run now opens with one checkpoint. Versioned session stores reuse committed snapshots for subsequent writes and refresh them on conflicts. Separate run stores retain their own journals.
+- Single-destination dispatch and validated transfers skip redundant model calls. Both model drivers stop partial extraction when the submitted fields are valid and the remaining fields are explicitly unknown.
+- Input guards run before routing, direct flow actions and persistence of new input. A receiving agent checks the filtered handoff. Duplicate inbound keys skip repeat execution.
+- Agent prompts and async instructions render with flow state. Direct entry can use dynamically registered flows. Scheduled wakes can start a conversation with no history.
+- Collection handles common English negations conservatively and can answer a question accompanying a field value.
+
+### Adapters
+
+- HTTP chat, streaming and OpenAI-compatible requests forward cancellation. Messaging and Cloudflare share a turn runner that waits for persistence before acknowledging delivery.
+- The in-memory, PostgreSQL, Redis, Cloudflare and CLI session adapters return the committed version on save.
+
+### Packaging
+
+- The ordered build now includes the unscoped scaffolding executable and emits the widget’s public TypeScript declarations. The release check verifies packed entry points.
+- `create-kuralle-agents` downloads a pinned starter revision. The external templates have their own dependencies. The Next.js template currently targets Kuralle 0.6 and AI SDK 6.
+
+### Upgrading
+
+- Existing session stores returning `Promise<void>` still work. The `SessionStore.save` interface now returns `Promise<Session | void>`. Wrappers promising `void` can await the save and discard its result.
+- Custom drivers should configure input processing through `agent.guardrails.input` and `agent.refine`. The runtime now owns admission and no longer exposes `inputProcessors` or `refinementPolicies` on `RunContext`.
+- The standalone `runOnce` trace omits raw input. The runtime recorder can capture the admitted input.
+
+[Paired measurements, replay instructions and limitations](research/kuralle-agent-framework-audit/paths/CHANGES.md)
+
 ## 0.25.0 — the developer-report batch: fail-loudly packaging, a truthful send, dual-runtime sqlite, and resilient dispatch
 
 Five developer reports against 0.24.0, each fixed at its located cause rather than its symptom, plus the release hygiene 0.24.0 skipped.
