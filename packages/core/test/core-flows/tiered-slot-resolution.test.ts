@@ -112,38 +112,25 @@ function submitShapeKeys(node: ReturnType<typeof collect>, missing: string[]): s
 }
 
 describe('tier 0 deterministic resolvers', () => {
-  it('enum_check matches exact and unambiguous prefix, never-guesses on two hits', () => {
+  it('requires a complete choice and refuses one mention for multiple fields', async () => {
+    const values = ['São Paulo', 'Singapore'];
     const node = collect({
       id: 'intake',
-      schema: z.object({ urgency: z.enum(URGENCY) }),
-      required: ['urgency'],
-      resolvers: [{ field: 'urgency', kind: 'enum_check', values: [...URGENCY] }],
+      schema: z.object({ origin: z.string(), destination: z.string() }),
+      required: ['origin', 'destination'],
+      resolvers: ['origin', 'destination'].map(field => ({ field, kind: 'enum_check' as const, values })),
       onComplete: () => ({ end: 'done' }),
     });
-
-    expect(
-      resolveDeterministicSlots(node, {
-        userText: 'This is URGENT please',
-        state: {},
-        missing: ['urgency'],
-      }).resolved,
-    ).toEqual({ urgency: 'urgent' });
-
-    expect(
-      resolveDeterministicSlots(node, {
-        userText: 'emerg',
-        state: {},
-        missing: ['urgency'],
-      }).resolved,
-    ).toEqual({ urgency: 'emergency' });
-
-    const ambiguous = resolveDeterministicSlots(node, {
-      userText: 'urgent or emergency',
-      state: {},
-      missing: ['urgency'],
-    });
-    expect(ambiguous.resolved).toEqual({});
-    expect(ambiguous.ambiguous).toEqual(['urgency']);
+    const driver = spyDriver({});
+    const { runState } = await runCollect({ node, userText: 'São Paulo', driver });
+    expect(getCollectData(runState.state, 'intake')).toEqual({});
+    expect(driver.extractionCalls).toBe(0);
+    const resolve = (userText: string) => resolveDeterministicSlots(node, {
+      userText, state: {}, missing: ['destination'],
+    }).resolved;
+    expect(resolve('to SÃO PAULO.')).toEqual({ destination: 'São Paulo' });
+    expect(resolve('sing for me')).toEqual({});
+    expect(resolve('not Singapore')).toEqual({});
   });
 
   it('range takes a single in-range number and refuses two', () => {
@@ -170,6 +157,9 @@ describe('tier 0 deterministic resolvers', () => {
     });
     expect(ambiguous.resolved).toEqual({});
     expect(ambiguous.ambiguous).toEqual(['partySize']);
+    for (const userText of ['at 4:30', 'order X4', '2026-12-18', '4 or 30']) {
+      expect(resolveDeterministicSlots(node, { userText, state: {}, missing: ['partySize'] }).resolved).toEqual({});
+    }
   });
 
   it('jsonpath reads input/state and skips empty', () => {

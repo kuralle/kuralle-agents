@@ -20,31 +20,35 @@ export function resolveDeterministicSlots(
     return { resolved, ambiguous, slotSources };
   }
 
+  const evidence = new Map<string, string>();
+  const negated = /\b(?:not|never|except|without|no)\b|n['’]t\b/i.test(args.userText);
   for (const spec of node.resolvers) {
-    if (!missing.has(spec.field) || spec.field in resolved || ambiguous.includes(spec.field)) {
-      continue;
-    }
+    const { field } = spec;
+    if (!missing.has(field)) continue;
     const outcome = applyResolver(spec, args.userText, args.state);
-    // A lexical match in a negated statement is not affirmative evidence.
-    // Keep the slot out of both deterministic and model submission this turn.
-    if (outcome.kind === 'hit' && spec.kind !== 'jsonpath' &&
-        /\b(?:not|never|except|without|no)\b|n['’]t\b/i.test(args.userText)) {
-      ambiguous.push(spec.field);
-      missing.delete(spec.field);
+    if (outcome.kind === 'miss') continue;
+    missing.delete(field);
+    if (outcome.kind === 'ambiguous' || (spec.kind !== 'jsonpath' && negated)) {
+      ambiguous.push(field);
       continue;
     }
-    if (outcome.kind === 'hit') {
-      if (spec.kind !== 'jsonpath' && node.verbatimFields?.includes(spec.field) &&
-          !valueHasProvenance(outcome.value, args.userText)) continue;
-      resolved[spec.field] = outcome.value;
-      slotSources[spec.field] = 'deterministic';
-      missing.delete(spec.field);
-      continue;
+    if (spec.kind !== 'jsonpath') {
+      // A single "Boston" cannot establish both ends of a trip.
+      const key = String(outcome.value).trim().toLowerCase();
+      const prior = evidence.get(key);
+      if (prior !== undefined) {
+        if (Object.hasOwn(resolved, prior)) {
+          delete resolved[prior];
+          delete slotSources[prior];
+          ambiguous.push(prior);
+        }
+        ambiguous.push(field);
+        continue;
+      }
+      evidence.set(key, field);
     }
-    if (outcome.kind === 'ambiguous') {
-      ambiguous.push(spec.field);
-      missing.delete(spec.field);
-    }
+    resolved[field] = outcome.value;
+    slotSources[field] = 'deterministic';
   }
 
   return { resolved, ambiguous, slotSources };
@@ -114,48 +118,21 @@ function applyResolver(spec: CollectResolverSpec, userText: string, state: FlowS
 }
 
 function matchEnum(userText: string, values: string[]): ResolverOutcome {
-  const tokens = tokenize(userText);
-  if (tokens.length === 0 || values.length === 0) {
-    return { kind: 'miss' };
-  }
-
-  const exact = values.filter((value) => {
-    const needle = value.trim().toLowerCase();
-    return needle.length > 0 && tokens.includes(needle);
-  });
-  const uniqueExact = uniquePreserve(exact);
-  if (uniqueExact.length === 1) {
-    return { kind: 'hit', value: uniqueExact[0] };
-  }
-  if (uniqueExact.length > 1) {
-    return { kind: 'ambiguous' };
-  }
-
-  const prefixHits = values.filter((value) => {
-    const needle = value.trim().toLowerCase();
-    return needle.length > 0 && tokens.some((token) => unambiguousPrefixPair(token, needle));
-  });
-  const uniquePrefix = uniquePreserve(prefixHits);
-  if (uniquePrefix.length === 1) {
-    return { kind: 'hit', value: uniquePrefix[0] };
-  }
-  if (uniquePrefix.length > 1) {
-    return { kind: 'ambiguous' };
-  }
-  return { kind: 'miss' };
+  const hits = values.filter(value => valueHasProvenance(value, userText));
+  if (!hits.length) return { kind: 'miss' };
+  if (hits.length > 1) return { kind: 'ambiguous' };
+  return { kind: 'hit', value: hits[0] };
 }
 
 function matchRange(userText: string, min?: number, max?: number): ResolverOutcome {
-  const inRange = uniqueNumbers(
-    extractNumbers(userText).filter((n) => (min === undefined || n >= min) && (max === undefined || n <= max)),
-  );
-  if (inRange.length === 1) {
-    return { kind: 'hit', value: inRange[0] };
+  const numbers = extractNumbers(userText);
+  if (!numbers.some(n => (min === undefined || n >= min) && (max === undefined || n <= max))) {
+    return { kind: 'miss' };
   }
-  if (inRange.length > 1) {
+  if (numbers.length !== 1 || /[\p{L}_]\d|\d[\p{L}_]/u.test(userText)) {
     return { kind: 'ambiguous' };
   }
-  return { kind: 'miss' };
+  return { kind: 'hit', value: numbers[0] };
 }
 
 function matchJsonPath(path: string, state: FlowState): ResolverOutcome {
@@ -167,21 +144,6 @@ function matchJsonPath(path: string, state: FlowState): ResolverOutcome {
     return { kind: 'miss' };
   }
   return { kind: 'hit', value };
-}
-
-function tokenize(text: string): string[] {
-  return text
-    .trim()
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((token) => token.length > 0);
-}
-
-function unambiguousPrefixPair(token: string, value: string): boolean {
-  if (token === value) {
-    return false;
-  }
-  return token.length >= 3 && value.startsWith(token);
 }
 
 const NUMBER_RE = /-?\d+(?:,\d{3})*(?:\.\d+)?/g;
@@ -199,30 +161,6 @@ export function extractNumbers(text: string): number[] {
     }
   }
   return numbers;
-}
-
-function uniquePreserve(values: string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const value of values) {
-    const key = value.trim().toLowerCase();
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    out.push(value);
-  }
-  return out;
-}
-
-function uniqueNumbers(values: number[]): number[] {
-  const out: number[] = [];
-  for (const n of values) {
-    if (!out.some((existing) => existing === n)) {
-      out.push(n);
-    }
-  }
-  return out;
 }
 
 function fieldPopulated(value: unknown): boolean {
