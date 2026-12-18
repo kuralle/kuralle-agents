@@ -28,6 +28,8 @@ export function defineTool<
   estimatedDurationMs?: number;
   timeoutMs?: number;
   replay?: boolean;
+  /** Retry a pending journal entry only when the service deduplicates effectKey or the call is read-only. */
+  retryPending?: boolean;
   /**
    * Safe to run concurrently with sibling calls in the same model-emitted batch. A function
    * form receives the RAW (unvalidated) model args — classification happens before schema
@@ -61,6 +63,7 @@ export function defineTool<
     interimAfterMs: config.interimAfterMs ?? config.estimatedDurationMs,
     timeoutMs: config.timeoutMs,
     replay: config.replay,
+    retryPending: config.retryPending,
     parallelSafe: config.parallelSafe,
     idempotencyKey: config.idempotencyKey,
     execute: config.execute,

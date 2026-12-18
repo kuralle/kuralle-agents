@@ -58,3 +58,11 @@ export class ToolApprovalDeniedError extends Error {
     this.reason = reason;
   }
 }
+
+/** The host must reconcile this key with the external service before proceeding. */
+export class UncertainEffectError extends Error {
+  constructor(readonly toolName: string, readonly effectKey: string, cause?: unknown) {
+    super(`Unconfirmed result for ${toolName}. Reconcile the pending effect before retrying.`, { cause });
+    this.name = 'UncertainEffectError';
+  }
+}

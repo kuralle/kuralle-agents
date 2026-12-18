@@ -239,7 +239,7 @@ export class CoreToolExecutor implements EffectToolExecutor {
       // we stop waiting for it. Racing alone abandoned the promise while the work continued.
       const timeoutSignal =
         timeoutMs != null && timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
-      const effectiveSignal = composeSignals(abortSignal, timeoutSignal);
+      const effectiveSignal = composeSignals(def.interruptible === false ? undefined : abortSignal, timeoutSignal);
 
       const executeCtx: ToolContext | undefined = toolCtx
         ? { ...toolCtx, abortSignal: effectiveSignal }

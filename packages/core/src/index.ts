@@ -732,6 +732,7 @@ export type {
   ResolvedNode,
   UserSignal,
 } from './types/channel.js';
+export { UncertainEffectError } from './tools/effect/errors.js';
 export type { RunContext, ToolContext, ActionContext } from './types/run-context.js';
 export type { InputEnvelope, InputOrigin, FlowRelation } from './types/input.js';
 export type { AnyTool } from './types/effectTool.js';

@@ -1,3 +1,4 @@
+import { UncertainEffectError } from '../../tools/effect/errors.js';
 import type { JSONValue } from 'ai';
 import type { TurnControl } from '../../types/channel.js';
 import type { RunContext } from '../../types/run-context.js';
@@ -40,24 +41,11 @@ export async function executeModelToolCall(
       toolCallId: call.toolCallId,
       callsite: durableOpts?.callsite,
       index: durableOpts?.index,
-      ...(localTool && {
-        def: localTool,
-        toolCtx: {
-          session: ctx.session,
-          runState: ctx.runState,
-          tool: ctx.tool.bind(ctx),
-          now: ctx.now.bind(ctx),
-          uuid: ctx.uuid.bind(ctx),
-          emit: ctx.emit.bind(ctx),
-          fs: ctx.fs,
-          getSkill: ctx.getSkill.bind(ctx),
-          abortSignal: ctx.abortSignal,
-        },
-      }),
+      def: localTool,
     });
     return { result: toolResult, control: classifyControl(toolResult), failed: false };
   } catch (error) {
-    if (isControlFlowSignal(error)) {
+    if (error instanceof UncertainEffectError || isControlFlowSignal(error)) {
       // A suspend. Not a failure, so no client-facing error and no tool result: returning it
       // as a value keeps this function's never-rejects contract (which `Promise.all` below
       // depends on) while letting the dispatcher rethrow it once the batch has settled.

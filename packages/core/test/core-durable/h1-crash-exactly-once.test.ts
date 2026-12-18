@@ -1,3 +1,6 @@
+import { CoreToolExecutor } from '../../src/tools/effect/index.js';
+import { UncertainEffectError } from '../../src/tools/effect/errors.js';
+import type { ToolContext } from '../../src/types/run-context.js';
 import { describe, expect, it } from 'bun:test';
 import type { EffectToolExecutor } from '../../src/types/run-context.js';
 import type { DeleteRunOptions, RunStore, StepFinalizePatch } from '../../src/runtime/durable/RunStore.js';
@@ -57,35 +60,15 @@ class CrashOnFinalizeStore implements RunStore {
 
 describe('H1 intent-before-execute', () => {
   it('records pending intent before execute; crash-before-finalize leaves running step', async () => {
-    const chargeSpy = { count: 0 };
-    const sideEffectSpy = { count: 0 };
-    const dedupKeys = new Set<string>();
-
+    const keys: string[] = [];
     const toolDef = {
-      name: 'charge',
-      description: 'Charge card',
-      replay: true as const,
-      idempotencyKey: (args: { amount: number }) => `charge:${args.amount}`,
-      execute: async (args: { amount: number }) => {
-        chargeSpy.count += 1;
-        const key = `charge:${args.amount}`;
-        if (dedupKeys.has(key)) {
-          return { charged: true, amount: args.amount, deduped: true };
-        }
-        dedupKeys.add(key);
-        sideEffectSpy.count += 1;
-        return { charged: true, amount: args.amount };
+      name: 'charge', description: 'Charge card', retryPending: true,
+      execute: async ({ amount }: { amount: number }, ctx?: ToolContext) => {
+        keys.push(ctx!.effectKey!);
+        return { charged: true, amount };
       },
     };
-
-    const toolExecutor: EffectToolExecutor = {
-      getTool: (name: string) => (name === 'charge' ? toolDef : undefined),
-      execute: async (args) => {
-        const resolved = args.def ?? toolDef;
-        return resolved.execute(args.args as { amount: number });
-      },
-    };
-
+    const toolExecutor = new CoreToolExecutor({ tools: { charge: toolDef } });
     const { session, memoryStore, runState } = await setupDurableHarness();
     const inner = new SessionRunStore(memoryStore, session.id);
     const crashStore = new CrashOnFinalizeStore(inner);
@@ -101,9 +84,8 @@ describe('H1 intent-before-execute', () => {
       toolExecutor,
     });
 
-    await expect(chargeHandler(ctx1)).rejects.toThrow('simulated crash before finalize');
-    expect(chargeSpy.count).toBe(1);
-    expect(sideEffectSpy.count).toBe(1);
+    await expect(chargeHandler(ctx1)).rejects.toThrow(UncertainEffectError);
+    expect(keys).toHaveLength(1);
 
     const stepsMidCrash = await inner.getSteps(runState.runId);
     expect(stepsMidCrash).toHaveLength(1);
@@ -120,14 +102,29 @@ describe('H1 intent-before-execute', () => {
 
     const result = await chargeHandler(ctx2);
     expect(result).toMatchObject({ charged: true, amount: 100 });
-    expect(chargeSpy.count).toBe(2);
-    expect(sideEffectSpy.count).toBe(1);
+    expect(keys).toEqual([stepsMidCrash[0]!.key, stepsMidCrash[0]!.key]);
 
     const stepsFinal = await inner.getSteps(runState.runId);
     expect(stepsFinal).toHaveLength(1);
     expect(stepsFinal[0]?.status).toBe('finished');
     expect(stepsFinal[0]?.result).toMatchObject({ charged: true, amount: 100 });
   });
+
+  for (const replay of [undefined, true, false]) {
+    it(`blocks an uncertain write through two restarts (replay=${replay})`, async () => {
+      const { session, memoryStore, runState } = await setupDurableHarness();
+      const store = new SessionRunStore(memoryStore, session.id);
+      let charges = 0;
+      const toolExecutor = new CoreToolExecutor({ tools: {
+        charge: { name: 'charge', description: 'charge', replay, execute: async () => ++charges },
+      } });
+      for (const runStore of [new CrashOnFinalizeStore(store), store, store]) {
+        const ctx = await buildCtx({ session, runState, runStore, toolExecutor });
+        await expect(ctx.tool('charge', {})).rejects.toThrow(UncertainEffectError);
+      }
+      expect(charges).toBe(1);
+    });
+  }
 
   it('finished step replays without re-executing execute()', async () => {
     const chargeSpy = { count: 0 };

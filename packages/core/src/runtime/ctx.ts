@@ -1,3 +1,4 @@
+import { UncertainEffectError } from '../tools/effect/errors.js';
 import { randomUUID } from 'node:crypto';
 import type { LanguageModel, ModelMessage, TelemetryOptions } from 'ai';
 import type { Session } from '../types/session.js';
@@ -5,7 +6,7 @@ import type {
   EffectToolExecutor,
   MemoryService,
   AutoRetrieveProvider,
-  RunContext,
+  RunContext, ToolContext,
 } from '../types/run-context.js';
 import type { InputEnvelope } from '../types/input.js';
 import type { StreamPart } from '../types/stream.js';
@@ -299,7 +300,7 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
     kind: StepKind,
     name: string,
     execute: () => Promise<unknown>,
-    options?: { index?: number },
+    options?: { index?: number; retryPending?: boolean },
   ): Promise<unknown> => {
     const hit = findStepByKey(steps, key);
     if (hit) {
@@ -312,7 +313,10 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
     }
 
     const isRetry = hit?.status === 'running';
-    const stepIndex = options?.index ?? hit?.index;
+    if (isRetry && kind === 'tool' && options?.retryPending !== true) {
+      throw new UncertainEffectError(name, key);
+    }
+    const stepIndex = hit?.index ?? options?.index;
 
     if (!isRetry) {
       const append = async () => {
@@ -356,14 +360,19 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
     }
 
     const finishedAt = Date.now();
-    await deps.runStore.finalizeStep(deps.runState.runId, key, {
-      status: 'finished',
-      result,
-      finishedAt,
-    });
-    updateLocalStep(key, { status: 'finished', result, finishedAt });
-    deps.runState.updatedAt = finishedAt;
-    await deps.runStore.putRunState(deps.runState);
+    try {
+      await deps.runStore.finalizeStep(deps.runState.runId, key, {
+        status: 'finished',
+        result,
+        finishedAt,
+      });
+      updateLocalStep(key, { status: 'finished', result, finishedAt });
+      deps.runState.updatedAt = finishedAt;
+      await deps.runStore.putRunState(deps.runState);
+    } catch (error) {
+      if (kind === 'tool') throw new UncertainEffectError(name, key, error);
+      throw error;
+    }
     return result;
   };
 
@@ -538,6 +547,20 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
     }) as Promise<T>;
   };
 
+  const toolContext = (effectKey: string, overrides?: ToolContext): ToolContext => ({
+    session: deps.session,
+    runState: deps.runState,
+    tool: context.tool,
+    now: context.now,
+    uuid: context.uuid,
+    emit: context.emit,
+    fs: context.fs,
+    getSkill: context.getSkill,
+    abortSignal: deps.bargeIn ?? deps.abortSignal,
+    ...overrides,
+    effectKey,
+  });
+
   const context: RunContext = {
     session: deps.session,
     runState: deps.runState,
@@ -619,6 +642,10 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
         def?.idempotencyKey != null
           ? def.idempotencyKey(args)
           : idempotencyKey(logicalId, callsite, { name, args });
+      if (def?.replay === false) {
+        const pending = steps.find(s => s.status === 'running' && s.key.startsWith(`${baseEffectKey}:nonreplay:`));
+        if (pending) throw new UncertainEffectError(name, pending.key);
+      }
       const imperative = options?.toolCallId === undefined;
       const toolCallId = options?.toolCallId ?? randomUUID();
       const effectKey =
@@ -672,7 +699,7 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
           toolCallId,
           abortSignal: deps.bargeIn ?? deps.abortSignal,
           def: options?.def,
-          toolCtx: options?.toolCtx,
+          toolCtx: toolContext(effectKey, options?.toolCtx),
         });
 
       const finishImperative = async (result: unknown) => {
@@ -686,7 +713,7 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
         return result;
       };
 
-      const result = await replayOrExecute(effectKey, 'tool', name, executeTool, { index: options?.index });
+      const result = await replayOrExecute(effectKey, 'tool', name, executeTool, { index: options?.index, retryPending: def?.retryPending });
       maybeActivateLoadedSkill(name, args, result);
       return finishImperative(result);
     },
@@ -778,17 +805,7 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
             toolCallId: operation.toolCallId,
             abortSignal: deps.bargeIn ?? deps.abortSignal,
             def,
-            toolCtx: {
-              session: deps.session,
-              runState: deps.runState,
-              tool: context.tool.bind(context),
-              now: context.now.bind(context),
-              uuid: context.uuid.bind(context),
-              emit: context.emit.bind(context),
-              fs: context.fs,
-              getSkill: context.getSkill.bind(context),
-              abortSignal: deps.bargeIn ?? deps.abortSignal,
-            },
+            toolCtx: toolContext(operation.effectKey),
           });
         try {
           result = await replayOrExecute(
@@ -796,7 +813,7 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
             'tool',
             operation.toolName,
             execute,
-            { index: operation.stepIndex },
+            { index: operation.stepIndex, retryPending: def?.retryPending },
           );
           maybeActivateLoadedSkill(operation.toolName, operation.args, result);
           appendConversationAudit(deps.session, auditContext(deps), {
@@ -816,7 +833,7 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
             errorMessage: error instanceof Error ? error.message : String(error),
             executedAt: new Date().toISOString(),
           });
-          if (operation.source === 'action') throw error;
+          if (operation.source === 'action' || error instanceof UncertainEffectError) throw error;
           failed = true;
           result = toolErrorResult(error);
         }

@@ -195,6 +195,6 @@ export type ActionContext = Pick<
 export type ToolContext = Pick<
   RunContext,
   'session' | 'runState' | 'tool' | 'now' | 'uuid' | 'emit' | 'fs' | 'abortSignal' | 'getSkill'
->;
+> & { readonly effectKey?: string };
 
 export type { ModelMessage };

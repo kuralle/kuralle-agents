@@ -120,8 +120,8 @@ describe('crash recovery scan', () => {
       name: 'charge',
       description: 'Charge once',
       input: z.object({ amount: z.number() }),
-      idempotencyKey: (args) => `charge:${args.amount}`,
-      execute: async (args) => {
+      retryPending: true,
+      execute: async (_args, ctx) => {
         executeCount.n += 1;
         if (shouldHang) {
           hangStarted = true;
@@ -129,7 +129,7 @@ describe('crash recovery scan', () => {
             releaseHang = resolve;
           });
         }
-        const key = `charge:${args.amount}`;
+        const key = ctx!.effectKey!;
         if (!seen.has(key)) {
           seen.add(key);
           sideEffects.n += 1;

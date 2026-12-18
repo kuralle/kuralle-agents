@@ -13,6 +13,8 @@ export interface Tool<TInput = unknown, TOutput = unknown> {
   timeoutMs?: number;
   /** When false, the durable journal always re-executes this tool instead of returning a cached step result — for observation/mutation tools (fs, shell) whose result must be fresh. Default true. */
   replay?: boolean;
+  /** Retry a pending journal entry only when the service deduplicates effectKey or the call is read-only. */
+  retryPending?: boolean;
   /**
    * Safe to run concurrently with sibling calls in the same model-emitted batch. A function
    * form receives the RAW (unvalidated) model args — classification happens before schema
