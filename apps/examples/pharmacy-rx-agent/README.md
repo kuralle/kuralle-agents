@@ -4,7 +4,6 @@ A production-shaped reference agent that uses one Kuralle definition across Node
 
 - Web: <https://pharmacy-rx-agent.vercel.app>
 - Cloudflare API: <https://kuralle-pharmacy-workspace-agent.mithushancj.workers.dev>
-- Driver: Pi through `@kuralle-agents/pi-driver`
 - Durable substrate: Cloudflare `AIChatAgent` + SQLite Durable Object
 - Workspace: read-only `/knowledge` plus durable writable `/notes`
 - Skills: separate filesystem-backed packages, progressively disclosed with `load_skill` and `read_skill_resource`
@@ -22,7 +21,7 @@ Cloudflare Worker router
         |
         | session name -> one PharmacyAgent Durable Object
         v
-Kuralle Runtime + Pi driver
+Kuralle Runtime
         |
         +-- Durable conversation, cart, orchestration, traces
         +-- Composite workspace

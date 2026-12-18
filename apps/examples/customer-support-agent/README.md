@@ -5,7 +5,7 @@ A configurable Kuralle support application with one agent definition and two dur
 - **Vercel:** Next.js UI and Node API, with sessions, approvals, audit entries, and traces in PostgreSQL.
 - **Cloudflare:** Worker API and one SQLite-backed Durable Object per authenticated conversation.
 
-Both hosts run the same [Pi-backed agent](src/agent.ts), [knowledge adapter](src/knowledge.ts), [support-system contract](src/backend.ts), guardrails, approval policy, and escalation behavior. Ordinary customer setup happens in [support.config.ts](support.config.ts), not by forking the runtime.
+Both hosts run the same [agent](src/agent.ts), [knowledge adapter](src/knowledge.ts), [support-system contract](src/backend.ts), guardrails, approval policy, and escalation behavior. Ordinary customer setup happens in [support.config.ts](support.config.ts), not by forking the runtime.
 
 This is a production-shaped template, not a claim that a generic support bot is production-ready without your authentication, policies, support-system adapter, evaluations, and incident process.
 
@@ -20,7 +20,7 @@ This is a production-shaped template, not a claim that a generic support bot is 
 | Human handoff | terminal `human` handoff with a grounded conversation package sent to your support backend |
 | Safety | prompt-injection blocking, payment-identifier redaction, moderation, bounded tools, grounded-output validation |
 | Operations | structured server errors, Kuralle traces, Cloudflare logs/traces, 30-day Postgres trace retention |
-| Portability | one Kuralle agent and Pi driver on both runtime substrates |
+| Portability | one Kuralle agent on both runtime substrates |
 
 The shape follows the useful lesson in [ToyotaGPT](https://www.youtube.com/watch?v=nUNuNxMhwug): keep the reviewed platform stable and make each new agent mostly configuration, knowledge, skills, and authorized tools. It also borrows the good substrate split demonstrated by [camelAI](https://github.com/qaml-ai/camelAI): a Durable Object is a coordination atom, while untrusted execution belongs behind a separate controlled boundary. This support agent does not need a shell or VM, so it exposes neither.
 
@@ -196,14 +196,13 @@ Browser
   └─ verified HTTP boundary
       ├─ Vercel: Runtime → Postgres session/audit/trace tables
       └─ Cloudflare: Worker → one SupportAgent Durable Object → SQLite
-                            └─ same Kuralle agent + Pi driver
+                            └─ same Kuralle agent
                                  ├─ automatic knowledge retrieval
                                  ├─ read-only order tool
                                  ├─ approval-gated case tool
                                  └─ terminal human handoff
 ```
 
-- **Pi is the model-turn substrate, not the product architecture.** Kuralle owns identity-bearing session state, deterministic policy, durable effects, knowledge, handoff, validation, and traces; Pi owns the model/tool turn loop. That separation lets the same application run on both hosts.
 - **A Durable Object is the coordination atom.** One authenticated conversation maps to one object, giving the run journal, messages, approvals, memory, and traces a single writer.
 - **Postgres is the serverless shared store.** Vercel functions can be concurrent and ephemeral, so local disk or process memory cannot be authoritative.
 - **The support API is the authority boundary.** Neither the model nor the conversation store decides whether a customer owns an order or may receive an exception.

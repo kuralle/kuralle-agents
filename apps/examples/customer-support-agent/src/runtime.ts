@@ -1,13 +1,11 @@
 import { createOpenAI } from '@ai-sdk/openai';
-import { createModels } from '@earendil-works/pi-ai';
-import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import {
   createRuntime,
   type HarnessConfig,
   type SessionStore,
   type TraceStore,
 } from '@kuralle-agents/core';
-import { PiDriver } from '@kuralle-agents/pi-driver';
+import { TextDriver } from '@kuralle-agents/core';
 import { supportConfig } from '../support.config';
 import { buildSupportAgent } from './agent';
 import type { SupportBackend } from './backend';
@@ -22,20 +20,11 @@ export interface SupportRuntimePartsOptions {
 
 export function buildSupportRuntimeParts(options: SupportRuntimePartsOptions) {
   const model = createOpenAI({ apiKey: options.apiKey })(options.modelId);
-  const models = createModels();
-  models.setProvider(openaiProvider());
-  const piModel = models.getModel('openai', options.modelId);
-  if (!piModel) throw new Error(`Pi did not register openai:${options.modelId}.`);
   const agent = buildSupportAgent({ model, backend: options.backend, config: supportConfig });
 
   const config: Omit<HarnessConfig, 'agents' | 'defaultAgentId' | 'sessionStore'> = {
     defaultModel: model,
-    driver: new PiDriver({
-      model: piModel,
-      models,
-      getApiKey: () => options.apiKey,
-      maxSteps: 20,
-    }),
+    driver: new TextDriver({ maxSteps: 20 }),
     knowledge: createSupportKnowledge(supportConfig),
     escalation: {
       handler: (request) => options.backend.queueEscalation(request),

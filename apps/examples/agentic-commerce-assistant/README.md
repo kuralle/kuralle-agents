@@ -56,23 +56,15 @@ verified cookie identity. On Cloudflare the Durable Object permanently binds
 itself to that identity, and approval decisions are attributed to the same
 server-authenticated actor.
 
-### Where Pi fits
+### How a tool runs
 
-`@earendil-works/pi-agent-core` is used through `@kuralle-agents/pi-driver` for
-the model/tool turn loop and streaming protocol. It is a good substrate for that
-job, but it does not replace Kuralle Core:
-
-1. Pi asks for a typed tool call.
+1. The model requests a typed tool call.
 2. Kuralle applies tool policy and records the durable run.
 3. A consequential `create_order` call produces an approval interrupt before
    its implementation executes.
 4. The Durable Object or PostgreSQL store preserves that interrupt.
 5. `/resume` records an attributed decision and continues the same run.
 6. The order ledger and Porulle idempotency key prevent duplicate effects.
-
-That division lets Pi evolve independently while preserving Kuralle's policy,
-session, trace, suspension, and replay contracts. Replacing Kuralle Core with Pi
-Core directly would lose those application-level guarantees.
 
 ## Repository layout
 
@@ -81,7 +73,7 @@ Core directly would lose those application-level guarantees.
 | `src/agent.ts` | One portable agent and its typed tools |
 | `src/search.ts` | Samesake contract, indexing, hybrid retrieval, and constraint trace |
 | `src/porulle.ts` | Narrow, authenticated Porulle client |
-| `src/gateway.ts` | Pi, AI SDK, and embeddings through Cloudflare AI Gateway |
+| `src/gateway.ts` | AI SDK and embeddings through Cloudflare AI Gateway |
 | `src/identity.ts` | Signed shopper identity and server-owned session namespacing |
 | `cloudflare/agent.ts` | Durable Object composition through `@kuralle-agents/cf-agent` |
 | `cloudflare/workflows.ts` | Retryable catalog indexing workflow |
@@ -208,9 +200,6 @@ curl --request POST \
 ```
 
 The application itself uses the provider-native AI Gateway OpenAI endpoint.
-That matters because Pi's OpenAI adapter speaks the provider-native streaming
-protocol, while the account-level route above is a useful credential and gateway
-probe. Embeddings use the same gateway and token.
 
 ### 3. Index and run
 

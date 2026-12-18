@@ -2,7 +2,7 @@ import type { OnChatMessageOptions } from '@cloudflare/ai-chat';
 import type { GenerateTextOnFinishCallback, ToolSet } from 'ai';
 import { KuralleAgent, type HarnessConfig } from '@kuralle-agents/cf-agent';
 import type { SignalActor } from '@kuralle-agents/core';
-import { PiDriver } from '@kuralle-agents/pi-driver';
+import { TextDriver } from '@kuralle-agents/core';
 import type { Matcher } from '@samesake/server';
 import { buildCommerceAgent } from '../src/agent.js';
 import { databaseUrl, requireEnv } from '../src/env.js';
@@ -82,13 +82,7 @@ export class CommerceAgent extends KuralleAgent<Env> {
     const { gateway } = this.services();
     return {
       defaultModel: gateway.controlModel,
-      driver: new PiDriver({
-        model: gateway.piModel,
-        models: gateway.models,
-        streamFn: gateway.streamFn,
-        getApiKey: gateway.getApiKey,
-        maxSteps: 24,
-      }),
+      driver: new TextDriver({ maxSteps: 24 }),
       tracing: { enabled: true, sampling: 1 },
       compaction: { triggerTokens: 18_000, keepRecentMessages: 14 },
     };

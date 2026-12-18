@@ -9,7 +9,7 @@ export async function GET(): Promise<Response> {
     return Response.json({
       status: 'ok',
       runtime: 'vercel-node-postgres',
-      driver: 'pi',
+      driver: 'kuralle',
       durability: 'postgres',
     }, { headers: { 'cache-control': 'no-store' } });
   } catch (error) {

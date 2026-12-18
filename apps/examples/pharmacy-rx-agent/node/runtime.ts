@@ -1,10 +1,8 @@
 import { resolve } from 'node:path';
 import { createOpenAI } from '@ai-sdk/openai';
-import { createModels } from '@earendil-works/pi-ai';
-import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import { createRuntime, type SessionStore } from '@kuralle-agents/core';
 import { NodeFileSystem } from '@kuralle-agents/fs/node';
-import { PiDriver } from '@kuralle-agents/pi-driver';
+import { TextDriver } from '@kuralle-agents/core';
 import { buildPharmacyAgent } from '../src/agent.js';
 
 export interface NodePharmacyRuntimeOptions {
@@ -29,16 +27,11 @@ export function createNodePharmacyRuntime(options: NodePharmacyRuntimeOptions = 
   const notes = new NodeFileSystem(resolve(options.workspaceDirectory || 'runs/pharmacy-workspace'));
   const agent = buildPharmacyAgent({ model, notesFileSystem: notes });
 
-  const models = createModels();
-  models.setProvider(openaiProvider());
-  const piModel = models.getModel('openai', modelId);
-  if (!piModel) throw new Error(`Pi model openai:${modelId} is not registered.`);
-
   return createRuntime({
     agents: [agent],
     defaultAgentId: agent.id,
     defaultModel: model,
-    driver: new PiDriver({ model: piModel, models, getApiKey: () => apiKey, maxSteps: 18 }),
+    driver: new TextDriver({ maxSteps: 18 }),
     ...(options.sessionStore ? { sessionStore: options.sessionStore } : {}),
   });
 }

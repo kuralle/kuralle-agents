@@ -43,7 +43,7 @@ export default {
       return cors(Response.json({
         status: 'ok',
         runtime: 'cloudflare-durable-object',
-        driver: 'pi',
+        driver: 'kuralle',
         workspace: 'durable-sqlite',
         skills: 'filesystem-progressive-disclosure',
       }));

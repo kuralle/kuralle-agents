@@ -1,7 +1,4 @@
 import { createOpenAI } from '@ai-sdk/openai';
-import { createModels } from '@earendil-works/pi-ai';
-import { cloudflareAIGatewayProvider } from '@earendil-works/pi-ai/providers/cloudflare-ai-gateway';
-import type { StreamFn } from '@earendil-works/pi-agent-core';
 import type { CommerceEnv } from './env.js';
 
 const gatewayBase = (env: CommerceEnv) =>
@@ -27,27 +24,7 @@ export function createGatewayRuntime(env: CommerceEnv) {
     fetch: gatewayFetch,
   });
 
-  const models = createModels();
-  models.setProvider(cloudflareAIGatewayProvider());
-  const piModel = models.getModel('cloudflare-ai-gateway', modelId);
-  if (!piModel) throw new Error(`Pi did not register cloudflare-ai-gateway:${modelId}`);
-  const streamFn: StreamFn = (model, context, options = {}) =>
-    models.streamSimple(model, context, {
-      ...options,
-      env: {
-        ...options.env,
-        CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID,
-        CLOUDFLARE_GATEWAY_ID: env.CLOUDFLARE_GATEWAY_ID,
-      },
-    });
-
-  return {
-    controlModel: openai(modelId),
-    piModel,
-    models,
-    streamFn,
-    getApiKey: () => env.CLOUDFLARE_API_KEY,
-  };
+  return { controlModel: openai(modelId) };
 }
 
 export async function embedThroughGateway(env: CommerceEnv, text: string, dimensions: number): Promise<number[]> {

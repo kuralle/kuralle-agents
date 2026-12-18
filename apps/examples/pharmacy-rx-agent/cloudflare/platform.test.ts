@@ -9,7 +9,7 @@ describe('pharmacy example in the Cloudflare runtime', () => {
     expect(health.status).toBe(200);
     await expect(health.json()).resolves.toMatchObject({
       runtime: 'cloudflare-durable-object',
-      driver: 'pi',
+      driver: 'kuralle',
       workspace: 'durable-sqlite',
     });
 

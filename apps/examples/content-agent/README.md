@@ -1,6 +1,6 @@
 # Local Content Desk
 
-A production-runnable Kuralle content agent for a terminal. It turns local Markdown source material into reviewed drafts and local publications. Pi is the default driver; the same agent can run on Core's built-in AI SDK driver.
+A production-runnable Kuralle content agent for a terminal. It turns local Markdown source material into reviewed drafts and local publications.
 
 This is an adaptation of the workflow ideas in Vercel’s Eve content-agent template, not a hosted-service port. Slack, Notion, Vercel Blob, remote workspace storage, and voice UI are deliberately absent.
 
@@ -17,16 +17,7 @@ bun run chat
 
 ## Drivers
 
-This example runs on the **Pi driver** by default.
-
-| Driver | Command |
-| --- | --- |
-| Pi — the default | `bun run chat` |
-| Core's built-in AI SDK driver | `bun run chat:ai-sdk` |
-
-Both run the same agent. Set `KURALLE_DRIVER=pi` or `KURALLE_DRIVER=ai-sdk` to choose one
-directly. The switch lives in `src/production-runtime.ts`, in this example — nothing is shared with the
-other examples, so you can read the whole wiring in one folder.
+Run `bun run chat` to start the agent.
 
 The TUI persists conversation state and traces under `runs/`. The content itself remains ordinary files under `workspace/`. Set `CONTENT_WORKSPACE_PATH` to point the agent at another caller-owned directory with the same layout.
 

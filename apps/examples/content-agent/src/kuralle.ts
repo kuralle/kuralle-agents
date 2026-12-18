@@ -1,4 +1,3 @@
-// This example defaults to Pi. Set KURALLE_DRIVER=ai-sdk to use the built-in AI SDK driver.
 import type { SessionStore, TraceStore } from '@kuralle-agents/core';
 import { nodeFileSystem } from '@kuralle-agents/fs/node/fs';
 import { createProductionRuntime } from './production-runtime.js';

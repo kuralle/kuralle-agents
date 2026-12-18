@@ -28,7 +28,7 @@ interface BootstrapData {
   profile: { name: string | null; email: string | null; preferences: Record<string, string>; lastSeenAt: string };
   memories: Array<{ memoryType: string; content: string; updatedAt: string }>;
   newIdentity: boolean;
-  driver: 'pi' | 'ai-sdk';
+  driver: 'kuralle';
 }
 
 const SUGGESTIONS = [

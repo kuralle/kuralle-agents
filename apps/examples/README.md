@@ -13,5 +13,4 @@ These applications are complete, text-first Kuralle systems with durable side ef
 | [Commerce agents](commerce-agents/README.md) | Hono API + SSE (the Anthropic commerce blueprint's web contract) | in-process fixtures, JSON-file memory | fenced third-party data, provenance-gated carts and staged merchant changes, host approval |
 | [Pharmacy workspace agent](pharmacy-rx-agent/README.md) | Next.js web + hosted CLI | Cloudflare Durable Object SQLite | per-session mounted filesystems, progressive skills, native/HTTP transports |
 
-Every example defaults to the Pi driver, including typed flow turns. Set
-`KURALLE_DRIVER=ai-sdk` to run the same application on Core's built-in AI SDK driver.
+The examples use the conversation loop in Kuralle Core.

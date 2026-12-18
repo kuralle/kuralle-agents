@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { Pool } from 'pg';
 import { createRuntime } from '@kuralle-agents/core';
 import { PostgresSessionStore, PostgresTraceStore } from '@kuralle-agents/postgres-store';
-import { PiDriver } from '@kuralle-agents/pi-driver';
+import { TextDriver } from '@kuralle-agents/core';
 import { buildCommerceAgent } from '../src/agent.js';
 import type { CommerceEnv } from '../src/env.js';
 import { requireEnv } from '../src/env.js';
@@ -42,13 +42,7 @@ async function initialize() {
       sampling: 1,
       store: new PostgresTraceStore({ client: pool, retentionMs: 30 * 24 * 60 * 60 * 1_000 }),
     },
-    driver: new PiDriver({
-      model: gateway.piModel,
-      models: gateway.models,
-      streamFn: gateway.streamFn,
-      getApiKey: gateway.getApiKey,
-      maxSteps: 24,
-    }),
+    driver: new TextDriver({ maxSteps: 24 }),
   });
 }
 

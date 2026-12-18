@@ -19,13 +19,10 @@
   "dependencies": {
     "@ai-sdk/openai": "^4.0.0",
     "@cloudflare/ai-chat": "^0.13.0",
-    "@earendil-works/pi-ai": "0.82.1",
-    "@earendil-works/pi-agent-core": "0.82.1",
     "@hono/node-server": "^2.0.12",
     "@kuralle-agents/cf-agent": "workspace:*",
     "@kuralle-agents/commerce": "workspace:*",
     "@kuralle-agents/core": "workspace:*",
-    "@kuralle-agents/pi-driver": "workspace:*",
     "@kuralle-agents/postgres-store": "workspace:*",
     "@samesake/core": "6.0.2",
     "@samesake/embed": "6.0.1",

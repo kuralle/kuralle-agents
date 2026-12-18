@@ -49,7 +49,7 @@ export function createApi(dependencies: {
 
   app.get('/health', async (c) => {
     await resolveRuntime();
-    return c.json({ status: 'ok', driver: process.env.KURALLE_DRIVER?.trim() || 'pi' });
+    return c.json({ status: 'ok', driver: 'kuralle' });
   });
 
   app.get('/bootstrap', async (c) => {
@@ -63,7 +63,7 @@ export function createApi(dependencies: {
       profile: publicProfile(profile),
       memories,
       newIdentity: identity.created,
-      driver: process.env.KURALLE_DRIVER?.trim() || 'pi',
+      driver: 'kuralle',
     });
   });
 

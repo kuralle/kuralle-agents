@@ -34,7 +34,7 @@ export default {
       return withCors(Response.json({
         status: 'ok',
         runtime: 'cloudflare-durable-object',
-        driver: 'pi',
+        driver: 'kuralle',
         durability: 'sqlite',
       }), origin);
     }
