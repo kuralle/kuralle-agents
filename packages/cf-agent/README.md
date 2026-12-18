@@ -105,13 +105,9 @@ The DO also serves `GET/POST/DELETE /api/stored/flows` — the same contract as 
 
 `KuralleThreadAgent` (the pinned-artifact production DO) bumps a cache generation on every stored-flows write, so the next turn re-binds with the new catalog. See the [dynamic flows guide](https://agents.kuralle.com/guides/dynamic-flows).
 
-## Pi driver
+## Conversation ownership
 
-`getRuntimeConfig()` is the single driver boundary for chat, scheduled wake, and
-durable resume paths. Return `driver: new PiDriver(...)` there to use Pi by
-default throughout the Durable Object. Use `nodejs_compat`, a current compatibility
-date, and import only the Pi provider module you need so the Worker bundle does
-not pull every provider SDK.
+Chat, scheduled wakes and resumed approvals share the Kuralle runtime configuration. The Durable Object supplies storage, alarms and client connections. Install matching versions of `agents` (0.37.0 or newer) and `@cloudflare/ai-chat` (0.13.x).
 
 ## Related
 

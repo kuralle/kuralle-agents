@@ -9,7 +9,7 @@ cp "$here/deps.json" "$tmp/package.json"
 cd "$tmp"
 bun install --ignore-scripts >&2
 mkdir -p node_modules/@kuralle-agents
-packages="core fs rag tools plugins pi-driver deployment mcp"
+packages="core fs rag tools plugins deployment mcp"
 for name in $packages cf-agent; do
   dir=packages/$name
   mkdir -p "$dir"

@@ -1,7 +1,7 @@
 import { TextDriver } from '../../../packages/core/dist/runtime/channels/TextDriver.js';
 import { MemoryTraceStore } from '../../../packages/core/dist/tracing/MemoryTraceStore.js';
 import { MemorySessionEventLog } from '../../../packages/core/dist/events/SessionEventLog.js';
-import { bind, mcp, pi, sqliteJournal } from './integrations.mjs';
+import { bind, mcp, sqliteJournal } from './integrations.mjs';
 import { loadAgentPlugin } from '../../../packages/plugins/dist/index.js';
 import { wrapAiSdkTool } from '../../../packages/core/dist/tools/effect/wrapAiSdkTool.js';
 import { createCagTool } from '../../../packages/tools/dist/cag/createCagTool.js';
@@ -93,8 +93,6 @@ export const groups = {
   ],
   storage: ['sql-chat', 'sql-lookup', 'sql-headless', 'sql-action'],
   integrations: [
-    'pi-chat',
-    'pi-tool',
     'mcp',
     'artifact',
     'plugin',
@@ -655,11 +653,6 @@ export async function runCase(name, config) {
       steps.push(scriptText);
       break;
     }
-    case 'pi-chat':
-    case 'pi-tool':
-      host.driver = pi(r, config, name === 'pi-tool');
-      if (name === 'pi-tool') addLookup();
-      break;
     case 'mcp': {
       const adapter = await mcp(() => {
         lookups++;
@@ -896,7 +889,6 @@ export async function runCase(name, config) {
   for (const e of need) if (!events.includes(e)) issues.push('missing ' + e);
   if (
     [
-      'pi-tool',
       'mcp',
       'lookup',
       'global-lookup',

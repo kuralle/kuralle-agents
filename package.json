@@ -11,7 +11,6 @@
     "apps/playground/_shared",
     "apps/playground/acme-support-agent",
     "apps/playground/langfuse-demo",
-    "apps/playground/pi-driver-stress",
     "apps/playground/pharmacy-rx-agent",
     "apps/playground/fs-demo-cf",
     "apps/playground/fs-demo-vercel"

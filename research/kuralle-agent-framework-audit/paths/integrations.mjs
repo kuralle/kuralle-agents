@@ -1,6 +1,3 @@
-import { setTimeout as sleep } from 'node:timers/promises';
-import { AssistantMessageEventStream } from '@earendil-works/pi-ai';
-import { PiDriver } from '../../../packages/pi-driver/dist/index.js';
 import {
   bindAgentVersion,
   NamedRegistry,
@@ -10,7 +7,6 @@ import {
 import { artifactInput } from '../../../packages/deployment/test/fixtures.ts';
 import { mcpTools } from '../../../packages/mcp/dist/index.js';
 import { startStubMcpServer } from '../../../packages/mcp/test/helpers/stub-server.ts';
-import { answer } from './recorder.mjs';
 
 export async function bind(model) {
   const artifact = await createArtifact(artifactInput());
@@ -75,67 +71,6 @@ export async function mcp(handler) {
     stub.close();
     throw e;
   }
-}
-
-export function pi(r, config, withTool) {
-  const model = {
-    id: 'pi-fixture',
-    api: 'test',
-    provider: 'test',
-    name: 'test',
-    baseUrl: 'https://example.invalid',
-    reasoning: false,
-    input: ['text'],
-    contextWindow: 100000,
-    maxTokens: 1024,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  };
-  let index = 0;
-  return new PiDriver({
-    model,
-    streamFn: () => {
-      const tool = withTool && index++ === 0;
-      const stream = new AssistantMessageEventStream();
-      const reason = tool ? 'toolUse' : 'stop';
-      const message = {
-        role: 'assistant',
-        api: model.api,
-        provider: model.provider,
-        model: model.id,
-        content: [],
-        stopReason: reason,
-        timestamp: Date.now(),
-        usage: {
-          input: 10,
-          output: 3,
-          totalTokens: 13,
-          cacheRead: 0,
-          cacheWrite: 0,
-          cost: { ...model.cost, total: 0 },
-        },
-      };
-      const part = tool
-        ? { type: 'toolCall', id: crypto.randomUUID(), name: 'lookup', arguments: {} }
-        : { type: 'text', text: answer };
-      const partial = { ...message, content: [part] };
-      const req = r.request('pi');
-      void (async () => {
-        if (config.model) await sleep(config.model);
-        req();
-        stream.push({ type: 'start', partial: message });
-        if (tool) {
-          stream.push({ type: 'toolcall_start', contentIndex: 0, partial: message });
-          stream.push({ type: 'toolcall_end', contentIndex: 0, toolCall: part, partial });
-        } else {
-          stream.push({ type: 'text_start', contentIndex: 0, partial: message });
-          stream.push({ type: 'text_delta', contentIndex: 0, delta: answer, partial });
-          stream.push({ type: 'text_end', contentIndex: 0, content: answer, partial });
-        }
-        stream.push({ type: 'done', reason, message: partial });
-      })();
-      return stream;
-    },
-  });
 }
 
 import { Database } from 'bun:sqlite';

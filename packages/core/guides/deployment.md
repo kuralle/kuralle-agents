@@ -148,7 +148,7 @@ history.
 
 The public native endpoint is `/agents/support-agent/{instance}`. One instance name resolves to one Durable Object and therefore one single-writer session boundary. Authenticate and authorize that instance name at your Worker boundary; do not accept an arbitrary tenant id merely because it matches the URL shape.
 
-Flows, tools, derived routing, the [Pi driver](./pi-driver.md#cloudflare-durable-objects), and persistent [`SqlFileSystem`](./workspace.md#on-cloudflare-a-persistent-workspace-inside-a-cf-agent) work through this same `KuralleAgent` runtime.
+Flows, tools, derived routing, and persistent [`SqlFileSystem`](./workspace.md#on-cloudflare-a-persistent-workspace-inside-a-cf-agent) work through this same `KuralleAgent` runtime.
 
 ## Drive a deployed agent from the CLI
 
@@ -296,6 +296,6 @@ return new Response(handle.toResponseStream('sse'), {
 
 ## Production references
 
-- [Pharmacy Workspace Agent](https://github.com/kuralle/kuralle-agents/tree/main/apps/examples/pharmacy-rx-agent) — the same application on Next.js/Vercel and a Pi-powered `KuralleAgent` Durable Object, with hosted CLI access.
+- [Pharmacy Workspace Agent](https://github.com/kuralle/kuralle-agents/tree/main/apps/examples/pharmacy-rx-agent) — the same application on Next.js/Vercel and a `KuralleAgent` Durable Object, with hosted CLI access.
 - [Postgres Hacker Starter](https://github.com/kuralle/kuralle-agents/tree/main/apps/examples/postgres-hacker-starter) — Next.js/Hono, signed identity, Postgres sessions and memory, pgvector retrieval, and approvals.
 - [Examples](https://agents.kuralle.com/examples/) — every runnable production system and deployment lab.

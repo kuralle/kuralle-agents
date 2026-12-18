@@ -18,12 +18,7 @@ npm install @kuralle-agents/core
 
 Peers: `ai@^7 zod@^4` and a provider, e.g. `@ai-sdk/openai`.
 
-Core includes a portable AI SDK channel loop so a minimal installation works on
-Node 20, Bun, and workerd. For production agent applications, the recommended
-driver is the companion `@kuralle-agents/pi-driver`; configure it once through
-`HarnessConfig.driver`, and every normal, flow, wake, resume, Hono, and Cloudflare
-entry point uses it. Pi stays in a companion package because it requires a Pi
-provider model and Node 22.19 on Node, while Core cannot safely invent either.
+Core drives each conversation on Node.js, Bun and Workers. It calls the model through AI SDK, enforces tool policy and resumes journaled work after approval.
 
 ## What it does
 

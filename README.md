@@ -17,7 +17,7 @@ One tagless primitive (`defineAgent`) derives its behavior from the fields you s
 - **Dynamic + durable flows** — a flow is also data: the JSON `FlowDefinition` dialect is validated with repair actions and registered on a live runtime (`runtime.addDynamicFlows`), and `kind: 'flow'` runs journal every step so they resume after a crash. See the [dynamic flows guide](https://agents.kuralle.com/guides/dynamic-flows).
 - **Tools** — `defineTool` with a Zod input schema and an async executor. Every tool effect is logged so a retried turn never double-executes.
 - **Routing / Handoffs** — model-reasoned routing (`routes`/`agents`, derived from agent shape) picks the right specialist without leaking dispatch text to the user. `handoffs` transfer session context between agents.
-- **Runtime** — `createRuntime` wires agents, sessions, and streaming. Pi is the recommended application driver; Core keeps a portable AI SDK loop as its zero-configuration fallback. `runtime.run()` returns a `TurnHandle`: stream events with `handle.events`, await the result, pipe to HTTP with `handle.toUIMessageStreamResponse()` (AI SDK native, for `useChat`), or use `handle.toResponseStream('sse')` for raw `StreamPart` JSON-SSE.
+- **Runtime** — Kuralle runs conversation steps, applies tool policy and resumes approved work on Node.js and Cloudflare.
 - **Observability** — every run is captured as a structured `AgentTrace`. `runtime.runOnce()` returns one complete trace for evals; tracing is on by default (`MemoryTraceStore`), durable on Redis/Postgres/Cloudflare DO-SQLite, exportable to OTLP/Langfuse, and inspectable via `kuralle trace` or the embeddable `@kuralle-agents/trace-ui` viewer.
 
 ## Why Kuralle
@@ -31,7 +31,7 @@ One tagless primitive (`defineAgent`) derives its behavior from the fields you s
 ## Installation
 
 ```bash
-npm install @kuralle-agents/core @kuralle-agents/pi-driver @earendil-works/pi-ai @ai-sdk/openai ai zod
+npm install @kuralle-agents/core @ai-sdk/openai ai zod
 ```
 
 Peer dependencies: `ai@^6`, `zod`. Bring your own provider package (`@ai-sdk/openai`, `@ai-sdk/anthropic`, etc.).
@@ -40,9 +40,6 @@ Peer dependencies: `ai@^6`, `zod`. Bring your own provider package (`@ai-sdk/ope
 
 ```ts
 import { openai } from '@ai-sdk/openai';
-import { createModels } from '@earendil-works/pi-ai';
-import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
-import { PiDriver } from '@kuralle-agents/pi-driver';
 import { z } from 'zod';
 import { defineAgent, defineTool, createRuntime } from '@kuralle-agents/core';
 
@@ -61,19 +58,9 @@ const agent = defineAgent({
   tools: { echo }, // model-visible and wired through the durable executor
 });
 
-const models = createModels();
-models.setProvider(openaiProvider());
-const piModel = models.getModel('openai', 'gpt-4o-mini');
-if (!piModel) throw new Error('Pi model is not registered');
-
 const runtime = createRuntime({
   agents: [agent],
   defaultAgentId: 'support',
-  driver: new PiDriver({
-    model: piModel,
-    models,
-    getApiKey: () => process.env.OPENAI_API_KEY,
-  }),
 });
 
 let sessionId: string | undefined;
@@ -107,7 +94,6 @@ More examples: `packages/core/examples/agents/` — form-filler, transfer-agent,
 | [`@kuralle-agents/core`](https://www.npmjs.com/package/@kuralle-agents/core) | Always — agents, flows, runtime, session, tools, and the portable AI SDK fallback |
 | [`@kuralle-agents/build`](https://www.npmjs.com/package/@kuralle-agents/build) | Deterministically compiling folder agents into immutable artifacts |
 | [`@kuralle-agents/deployment`](https://www.npmjs.com/package/@kuralle-agents/deployment) | Versions, releases, sticky thread pins, runtime binding, D1/Node deployment adapters |
-| [`@kuralle-agents/pi-driver`](https://www.npmjs.com/package/@kuralle-agents/pi-driver) | Recommended model/tool loop for production applications |
 | [`@kuralle-agents/hono-server`](https://www.npmjs.com/package/@kuralle-agents/hono-server) | Serving agents over HTTP/SSE/WebSocket on Node.js or Bun |
 | [`@kuralle-agents/cf-agent`](https://www.npmjs.com/package/@kuralle-agents/cf-agent) | Deploying to Cloudflare Workers with Durable Objects |
 | [`@kuralle-agents/tools`](https://www.npmjs.com/package/@kuralle-agents/tools) | CAG tools for grounded retrieval and answering |

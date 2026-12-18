@@ -21,7 +21,6 @@
       "@kuralle-agents/mcp",
       "@kuralle-agents/messaging",
       "@kuralle-agents/messaging-meta",
-      "@kuralle-agents/pi-driver",
       "@kuralle-agents/plugins",
       "@kuralle-agents/postgres-store",
       "@kuralle-agents/rag",

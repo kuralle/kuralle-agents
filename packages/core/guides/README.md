@@ -33,4 +33,3 @@ Read in this order for a full picture; jump straight to a page to solve one task
 25. [Deployment](./deployment.md) — Deploy Kuralle agents to Hono/Node, Cloudflare Workers, or serverless platforms.
 26. [Agent CLI](./cli-agent.md) — Drive Kuralle agents from scripts and other agents with the kuralle JSON contract.
 27. [Chat TUI](./cli-chat.md) — Run the Bun-powered kuralle-tui surface for interactive human conversations.
-28. [Pi Driver](./pi-driver.md) — Use pi-agent-core as Kuralle's production model/tool loop while Kuralle retains flows, policy, durability, sessions, and streaming.

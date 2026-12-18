@@ -16,7 +16,7 @@ tier() {
 
 tier http-client analytics-sdk eval create-kuralle-agents                          # T0 leaves
 tier core                                                                                  # T1 hub
-tier widget fs commerce trace-ui pi-driver rag client tui                                          # T2 (need core)
+tier widget fs commerce trace-ui rag client tui                                          # T2 (need core)
 tier deployment plugins                                                                    # T3 (need core/fs)
 tier mcp                                                                                   # T4 (needs core/plugins)
 tier build                                                                                 # T4 (needs core/deployment)

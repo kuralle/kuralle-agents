@@ -72,7 +72,6 @@ before a second replica exists.
 | `plugins` | Loading a third-party Agent Plugin with `loadAgentPlugin`. |
 | `commerce` | Carts, idempotent orders, catalog contracts. |
 | `http-client` | Calling a REST API with retry, rate limiting, and error classification. |
-| `pi-driver` | Swapping the AI SDK model/tool loop for the Pi agent core. |
 
 ## Channels
 

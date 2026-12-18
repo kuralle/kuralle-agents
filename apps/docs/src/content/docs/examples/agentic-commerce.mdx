@@ -16,7 +16,6 @@ The [Agentic Commerce Assistant](https://github.com/kuralle/kuralle-agents/tree/
 | Substrate | What it owns |
 | --- | --- |
 | Kuralle Core | Typed tools, policy, durable run state, approval/resume, replay, and traces |
-| Pi Driver | Pi's provider-native model/tool loop behind Kuralle's runtime contract |
 | `cf-agent` | One Durable Object coordination atom per shopper session |
 | Durable Object SQLite | Conversation-local messages, cart state, approval interrupt, and effect journal |
 | PostgreSQL + pgvector | Shared Porulle records, Samesake indexes, and Node/Bun sessions |
@@ -28,7 +27,6 @@ The [Agentic Commerce Assistant](https://github.com/kuralle/kuralle-agents/tree/
 | Hyperdrive | Cloudflare-to-PostgreSQL connection pooling |
 | Signed shopper identity | HTTP-only cookie, server-owned session namespace, and attributed approval actor |
 
-This boundary is why `@earendil-works/pi-agent-core` fits without becoming the application framework. Pi runs the model/tool turn protocol. Kuralle still intercepts tool calls, applies policy, stores the resumable run, records the human decision, and guards effect replay. The flow would become unsafe if a direct Pi tool callback bypassed that Kuralle boundary.
 
 ## Understand the design lineage
 
@@ -93,7 +91,7 @@ curl --request POST \
   --data '{"model":"openai/gpt-4.1","input":{"messages":[{"role":"user","content":"Reply with gateway-ok"}],"max_tokens":32}}'
 ```
 
-The probe uses Cloudflare's account-level AI Run API. The application uses AI Gateway's provider-native OpenAI endpoint because Pi's adapter needs that streaming protocol; embeddings travel through the same gateway.
+The probe uses Cloudflare's account-level AI Run API. The application uses AI Gateway's provider-native OpenAI endpoint.
 
 Bootstrap Samesake and start the portable server:
 

@@ -19,11 +19,3 @@ bun packages/cli/src/cli.ts chat \
   --agent packages/core/examples/flows/quickstart-hello-world.ts \
   --trace
 ```
-
-The dual-driver stress playground imports all files in this directory, runs
-them through CLI auto-chat with both the default AI SDK driver and the Pi
-driver, and verifies their persisted traces and OTLP export:
-
-```bash
-bun run --cwd apps/playground/pi-driver-stress run
-```

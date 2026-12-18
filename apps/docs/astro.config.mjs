@@ -11,7 +11,6 @@ const [honoTypeDoc, honoTypeDocSidebar] = createStarlightTypeDocPlugin();
 const [toolsTypeDoc, toolsTypeDocSidebar] = createStarlightTypeDocPlugin();
 const [ragTypeDoc, ragTypeDocSidebar] = createStarlightTypeDocPlugin();
 const [fsTypeDoc, fsTypeDocSidebar] = createStarlightTypeDocPlugin();
-const [piDriverTypeDoc, piDriverTypeDocSidebar] = createStarlightTypeDocPlugin();
 const [cfAgentTypeDoc, cfAgentTypeDocSidebar] = createStarlightTypeDocPlugin();
 
 const typeDocConfig = {
@@ -57,13 +56,6 @@ const plugins = [
     entryPoints: ['../../packages/fs/src/index.ts'],
     output: 'api/fs',
     tsconfig: '../../packages/fs/tsconfig.json',
-    typeDoc: typeDocConfig,
-  }),
-  piDriverTypeDoc({
-    sidebar: { label: '@kuralle-agents/pi-driver' },
-    entryPoints: ['../../packages/pi-driver/src/index.ts'],
-    output: 'api/pi-driver',
-    tsconfig: '../../packages/pi-driver/tsconfig.json',
     typeDoc: typeDocConfig,
   }),
   cfAgentTypeDoc({
@@ -145,7 +137,6 @@ const sidebar = [
     label: 'Production',
     collapsed: false,
     items: [
-      { label: 'Pi Driver', link: '/guides/pi-driver' },
       { label: 'Tool Policy', link: '/guides/policy' },
       { label: 'Durable Execution', link: '/guides/durable-execution' },
       { label: 'Engagement & Messaging', link: '/guides/engagement' },
@@ -184,11 +175,6 @@ const sidebar = [
         label: '@kuralle-agents/fs',
         collapsed: true,
         items: [fsTypeDocSidebar],
-      },
-      {
-        label: '@kuralle-agents/pi-driver',
-        collapsed: true,
-        items: [piDriverTypeDocSidebar],
       },
       {
         label: '@kuralle-agents/cf-agent',

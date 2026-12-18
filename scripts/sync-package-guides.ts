@@ -38,7 +38,7 @@ function parseFrontmatter(src: string): { fm: Frontmatter; body: string } {
   if (!fields.title) throw new Error('frontmatter has no title');
   return {
     fm: { title: fields.title, description: fields.description ?? '' },
-    body: src.slice(match[0].length),
+    body: src.slice(match[0].length)
   };
 }
 
@@ -52,7 +52,7 @@ async function transform(file: string): Promise<string> {
     site: SITE,
     // The packaged copy sits in one flat directory, so a link to another guide
     // is a sibling file rather than a URL.
-    relativeGuideLinks: true,
+    relativeGuideLinks: true
   });
 }
 
@@ -84,7 +84,6 @@ const READING_ORDER = [
   'deployment',
   'cli-agent',
   'cli-chat',
-  'pi-driver',
 ];
 
 const files = (await readdir(SRC)).filter((f) => f.endsWith('.mdx')).sort();

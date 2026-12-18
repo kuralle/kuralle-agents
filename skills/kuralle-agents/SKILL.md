@@ -92,7 +92,6 @@ missing. Do not document proposed behavior as shipped.
 | Reach a running agent from a terminal | [cli](https://agents.kuralle.com/guides/cli) |
 | Trace a turn, export to OTLP or Langfuse, score an eval | [observability](https://agents.kuralle.com/guides/observability) |
 | Reply on WhatsApp, Messenger, or Instagram | [engagement](https://agents.kuralle.com/guides/engagement) |
-| Swap the model/tool loop for Pi | [pi-driver](https://agents.kuralle.com/guides/pi-driver) |
 
 ## Pick an authoring mode first
 
