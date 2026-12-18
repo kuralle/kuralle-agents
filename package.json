@@ -54,7 +54,7 @@
     "knip": "^6.29.0",
     "typescript": "^5.3.0",
     "typescript-eslint": "^8.60.0",
-    "ws": "^8.21.1"
+    "ws": "8.21.1"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.0",
