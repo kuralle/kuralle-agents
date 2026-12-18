@@ -20,7 +20,7 @@ import { resolveStructuredDecide } from '../../flow/choiceMatch.js';
 import { resolveNodeTools } from './resolveNodeTools.js';
 import { currentFlowState } from '../../flow/flowState.js';
 import { createDeferredTokenSource } from './streaming/deferredTokenSource.js';
-import { AiSdkModelTurnLoop } from './AiSdkModelTurnLoop.js';
+import { ConversationLoop } from './ConversationLoop.js';
 import {
   applyModelTurnLoopState,
   createModelTurnLoopState,
@@ -43,7 +43,7 @@ export class TextDriver implements ChannelDriver {
   constructor(config: TextDriverConfig = {}) {
     this.toolDefs = config.toolDefs ?? {};
     this.maxSteps = config.maxSteps ?? 5;
-    this.modelLoop = config.modelLoop ?? new AiSdkModelTurnLoop();
+    this.modelLoop = config.modelLoop ?? new ConversationLoop();
   }
 
   async runAgentTurn(node: ResolvedNode, ctx: RunContext): Promise<TurnResult> {

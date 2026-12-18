@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { ModelMessage } from 'ai';
 import { defineAgent } from '../../src/authoring/defineAgent.js';
-import { AiSdkModelTurnLoop } from '../../src/runtime/channels/AiSdkModelTurnLoop.js';
+import { ConversationLoop } from '../../src/runtime/channels/ConversationLoop.js';
 import type { ModelTurnLoopInput, ModelTurnLoopState } from '../../src/runtime/channels/ModelTurnLoop.js';
 import { COMPACTION_SUMMARY_PREFIX } from '../../src/runtime/stripSystemRoleMessages.js';
 import {
@@ -138,7 +138,7 @@ describe('strip system-role messages from persisted run state', () => {
     expect(sanitizeRunStateMessages(second!)).toBe(false);
   });
 
-  it('AiSdkModelTurnLoop guard fires before streamText', async () => {
+  it('ConversationLoop guard fires before streamText', async () => {
     const { session, runStore, runState } = await setupHarness('guard-sess', 'guard-run');
     const ctx = await createRunContext({
       session,
@@ -164,7 +164,7 @@ describe('strip system-role messages from persisted run state', () => {
     const state: ModelTurnLoopState = { toolResults: [], toolCallsMade: [], toolMessages: [] };
 
     await expect(
-      new AiSdkModelTurnLoop().run(input, state, () => {}),
+      new ConversationLoop().run(input, state, () => {}),
     ).rejects.toThrow("Model message at index 0 has role 'system'");
   });
 });

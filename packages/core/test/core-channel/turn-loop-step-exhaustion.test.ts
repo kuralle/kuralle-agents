@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
 import { z } from 'zod';
 import { tool } from 'ai';
-import { AiSdkModelTurnLoop } from '../../src/runtime/channels/AiSdkModelTurnLoop.ts';
+import { ConversationLoop } from '../../src/runtime/channels/ConversationLoop.ts';
 import { createEventBus, createTurnHandle } from '../../src/events/TurnHandle.ts';
 import type { ModelTurnLoopInput, ModelTurnLoopState } from '../../src/runtime/channels/ModelTurnLoop.ts';
 import type { StreamPart } from '../../src/types/stream.ts';
@@ -120,7 +120,7 @@ async function runLoop(purpose: 'speaking' | 'extraction', maxSteps: number) {
     maxSteps,
   } as unknown as ModelTurnLoopInput;
 
-  await new AiSdkModelTurnLoop().run(input, state, (delta) => emitted.push(delta));
+  await new ConversationLoop().run(input, state, (delta) => emitted.push(delta));
   return { text: emitted.join(''), toolLessCalls, toolCalls: state.toolCallsMade.length };
 }
 
@@ -139,7 +139,7 @@ async function runLoop(purpose: 'speaking' | 'extraction', maxSteps: number) {
  * skipping quietly — which is the outcome to want.
  */
 
-describe('AiSdkModelTurnLoop — exhausting the step budget', () => {
+describe('ConversationLoop — exhausting the step budget', () => {
 
   it('still answers when the budget runs out mid tool chain', async () => {
     const { text, toolLessCalls, toolCalls } = await runLoop('speaking', 3);
@@ -196,7 +196,7 @@ describe('AiSdkModelTurnLoop — exhausting the step budget', () => {
     });
     const emitted: string[] = [];
     const state: ModelTurnLoopState = { toolResults: [], toolCallsMade: [], toolMessages: [] };
-    await new AiSdkModelTurnLoop().run(
+    await new ConversationLoop().run(
       {
         purpose: 'speaking',
         node: { id: 'answer', localTools: { noop: NOOP_TOOL } },
@@ -226,7 +226,7 @@ describe('AiSdkModelTurnLoop — exhausting the step budget', () => {
  * as a clean `stop` — a response truncated at the output-token ceiling ended the turn as a
  * success, with nothing recorded and no caller able to tell.
  */
-describe('AiSdkModelTurnLoop — abnormal finish reasons', () => {
+describe('ConversationLoop — abnormal finish reasons', () => {
   /** Runs a single-call turn whose model finishes with `reasonUnified` and returns what the
    *  loop observed: the emitted `turn-incomplete` parts, `state.incomplete`, call count, and
    *  spoken text. */
@@ -270,7 +270,7 @@ describe('AiSdkModelTurnLoop — abnormal finish reasons', () => {
     });
     const emitted: string[] = [];
     const state: ModelTurnLoopState = { toolResults: [], toolCallsMade: [], toolMessages: [] };
-    await new AiSdkModelTurnLoop().run(
+    await new ConversationLoop().run(
       {
         purpose: 'speaking',
         node: { id: 'answer', localTools: {} },

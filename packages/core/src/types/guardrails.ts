@@ -12,6 +12,8 @@ export interface Limits {
   maxTurns?: number;
   maxSteps?: number;
   toolMaxSteps?: number;
+  /** Per model loop. A batch exceeding the remaining budget is rejected before dispatch. */
+  maxToolCalls?: number;
   maxOscillations?: number;
   /**
    * Ceiling on parallel-safe tools executing at once within one model-emitted batch.

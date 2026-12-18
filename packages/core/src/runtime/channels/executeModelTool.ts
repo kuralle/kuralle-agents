@@ -33,6 +33,7 @@ export async function executeModelToolCall(
   localTools?: Record<string, AnyTool>,
   durableOpts?: { callsite?: string; index?: number },
 ): Promise<ModelToolCallOutcome> {
+  if (ctx.abortSignal?.aborted) return { failed: true, result: undefined, signal: ctx.abortSignal.reason };
   try {
     const localTool = localTools?.[call.toolName];
     const toolResult = await ctx.tool(call.toolName, call.input, {
@@ -284,6 +285,7 @@ export async function dispatchModelToolCalls(
   };
 
   for (let cursor = 0; cursor < toolCalls.length;) {
+    ctx.abortSignal?.throwIfAborted();
     const call = toolCalls[cursor]!;
     if (!isParallelSafeTool(resolveToolDef(call.toolName, localTools, ctx), call.input)) {
       const signal = await runOne(call);

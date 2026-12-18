@@ -142,7 +142,7 @@ export async function buildAgentToolSurface(
     workingMemoryPrompt: wiredWorkingMemory?.promptSection,
     // `search_memory` shares this channel with `memory_block` rather than a
     // new field: both are read/write surfaces over the memory subsystem, and
-    // `resolveNodeTools`/`AiSdkModelTurnLoop` already give this channel the
+    // `resolveNodeTools`/`ConversationLoop` already give this channel the
     // right exposure — available at every node scope except 'closed'.
     workingMemoryTools:
       wiredWorkingMemory || searchMemoryTool

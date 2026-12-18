@@ -6,7 +6,7 @@ import type { ReplyNode } from '../../types/flow.js';
 import type { AnyTool } from '../../types/effectTool.js';
 import { systemNoteBlocks } from '../systemNotes.js';
 import { resolveNodeTools } from './resolveNodeTools.js';
-import { AiSdkModelTurnLoop } from './AiSdkModelTurnLoop.js';
+import { ConversationLoop } from './ConversationLoop.js';
 import { resetSkillActivationsOnTurnStart } from '../../skills/skillActivation.js';
 import {
   applyModelTurnLoopState,
@@ -25,7 +25,7 @@ export async function runSilentExtraction(
   model: LanguageModel,
   maxSteps: number,
   agentToolDefs: Record<string, AnyTool> = {},
-  modelLoop: ModelTurnLoop = new AiSdkModelTurnLoop(),
+  modelLoop: ModelTurnLoop = new ConversationLoop(),
 ): Promise<TurnResult> {
   // Per node, matching runAgentTurn: extraction is its own planning unit, so it starts from
   // a clean activation slate rather than inheriting a sibling node's restriction.

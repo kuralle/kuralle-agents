@@ -399,7 +399,7 @@ export class Runtime {
       // by the second emit the recorder's current agent was already the target.
       const announcedHandoffs = new Set<string>();
       // Same shape as the handoff dedupe above, for the same reason. A failure is announced by
-      // every layer that catches it on the way up: AiSdkModelTurnLoop sees the model stream's
+      // every layer that catches it on the way up: ConversationLoop sees the model stream's
       // error part and emits before rethrowing, and speakGated's catch emits again as the throw
       // unwinds past it. Neither emitter can be deleted — each is the only announcement for
       // failures that originate in its own path — so the funnel they share drops the repeat.

@@ -717,6 +717,9 @@ export type { FlowDriftRecovery } from './runtime/durable/flowPin.js';
 export {
   TextDriver,
   AiSdkModelTurnLoop,
+  ConversationLoop,
+  type ModelStep,
+  type StepResult,
   type ChannelDriver,
   type TextDriverConfig,
   type ModelTurnLoop,

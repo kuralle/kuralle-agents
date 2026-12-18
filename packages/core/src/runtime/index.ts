@@ -18,6 +18,9 @@ export { SessionWorkingMemory } from './WorkingMemory.js';
 export {
   TextDriver,
   AiSdkModelTurnLoop,
+  ConversationLoop,
+  type ModelStep,
+  type StepResult,
   buildDecideSystem,
   type TextDriverConfig,
   type ModelTurnLoop,

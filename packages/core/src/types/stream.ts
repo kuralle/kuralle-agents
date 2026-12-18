@@ -141,7 +141,7 @@ export interface TurnEndPayload {
 }
 
 export interface TurnIncompletePayload {
-  reason: 'length' | 'content-filter' | 'error' | 'other';
+  reason: 'interrupted' | 'tool-budget' | 'length' | 'content-filter' | 'error' | 'other';
   step: number;
   hadText: boolean;
 }

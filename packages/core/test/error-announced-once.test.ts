@@ -8,7 +8,7 @@ import { MemoryStore } from '../src/session/stores/MemoryStore.js';
 /**
  * One failure must reach the log once.
  *
- * A failure is announced by every layer that catches it on the way up: AiSdkModelTurnLoop sees the
+ * A failure is announced by every layer that catches it on the way up: ConversationLoop sees the
  * model stream's error part and emits before rethrowing, and speakGated's catch emits again as the
  * throw unwinds past it. Both are legitimate — each is the only announcement for failures that
  * originate in its own path — so the emit funnel they share drops the repeat, the same way it

@@ -1,78 +1,70 @@
-import { describe, expect, it } from 'bun:test';
-import { reply } from '../../src/types/flow.js';
-import { TextDriver } from '../../src/runtime/channels/TextDriver.js';
-import type { ModelTurnLoop } from '../../src/runtime/channels/ModelTurnLoop.js';
-import { CoreToolExecutor } from '../../src/tools/effect/index.js';
-import { createRunContext } from '../../src/runtime/ctx.js';
-import { resolveReplyNode } from '../../src/flow/nodeBuilders.js';
-import type { StreamPart } from '../../src/types/stream.js';
-import { setupDurableHarness, stubModel } from '../core-durable/helpers.js';
+import { expect, it } from 'bun:test';
+import { z } from 'zod';
+import { ConversationLoop, TextDriver, createRuntime, defineAgent, defineTool, type ModelStep } from '../../src/index.js';
+import { mockV3StreamTextModel } from '../helpers/mockLanguageModelV3Results.js';
 
-describe('TextDriver model-loop SPI', () => {
-  it('keeps Kuralle turn composition around an injected inner loop', async () => {
-    const seen: string[] = [];
-    const loop: ModelTurnLoop = {
-      async run(input, state, emitToken) {
-        seen.push(input.system.map((message) => String(message.content)).join('\n'));
-        emitToken('from ');
-        emitToken('pi');
-        state.usage = {
-          inputTokens: 3,
-          outputTokens: 2,
-          totalTokens: 5,
-          contextTokens: 3,
-        };
-      },
-    };
-    const parts: StreamPart[] = [];
-    const { session, runStore, runState } = await setupDurableHarness();
-    const ctx = await createRunContext({
-      session,
-      runStore,
-      runState,
-      steps: [],
-      toolExecutor: new CoreToolExecutor({ tools: {} }),
-      model: stubModel,
-      emit: (part) => parts.push(part),
-    });
+const call = { toolName: 'lookup', toolCallId: 'first', input: {} };
+const lookup = { finishReason: 'tool-calls' as const, messages: [], calls: [call] };
+const stop = { finishReason: 'stop' as const, messages: [], calls: [] };
 
-    const result = await new TextDriver({ modelLoop: loop }).runAgentTurn(
-      resolveReplyNode(reply({ id: 'answer', instructions: 'Use the injected loop' }), {}),
-      ctx,
-    );
-
-    expect(seen[0]).toContain('Use the injected loop');
-    expect(result.text).toBe('from pi');
-    expect(result.usage?.totalTokens).toBe(5);
-    expect(parts.filter((part) => part.type === 'text-delta')).toHaveLength(2);
-    expect(parts.at(-1)?.type).toBe('turn-end');
+function desk(infer: ModelStep, execute: () => Promise<string>, maxToolCalls = 2) {
+  const agent = defineAgent({
+    id: 'desk', model: mockV3StreamTextModel('unused'), limits: { maxToolCalls },
+    globalTools: { lookup: defineTool({ name: 'lookup', description: 'Read a code', input: z.object({}), execute }) },
   });
-
-  it('propagates control-flow failures without turning them into text', async () => {
-    const failure = new Error('synthetic inner-loop failure');
-    const loop: ModelTurnLoop = {
-      async run() {
-        throw failure;
-      },
-    };
-    const parts: StreamPart[] = [];
-    const { session, runStore, runState } = await setupDurableHarness();
-    const ctx = await createRunContext({
-      session,
-      runStore,
-      runState,
-      steps: [],
-      toolExecutor: new CoreToolExecutor({ tools: {} }),
-      model: stubModel,
-      emit: (part) => parts.push(part),
-    });
-
-    await expect(
-      new TextDriver({ modelLoop: loop }).runAgentTurn(
-        resolveReplyNode(reply({ id: 'answer', instructions: 'Fail' }), {}),
-        ctx,
-      ),
-    ).rejects.toBe(failure);
-    expect(parts.some((part) => part.type === 'text-end')).toBe(false);
+  return createRuntime({
+    agents: [agent], defaultAgentId: agent.id,
+    driver: new TextDriver({ modelLoop: new ConversationLoop(infer) }),
   });
+}
+
+it('passes a journaled tool result to the next provider step', async () => {
+  let steps = 0;
+  const runtime = desk(async ({ messages }, emit) => {
+    if (++steps === 1) return lookup;
+    expect(JSON.stringify(messages.at(-1))).toContain('BLUE');
+    emit('Found');
+    return stop;
+  }, async () => 'BLUE');
+  expect((await runtime.run({ input: 'code' })).text).toBe('Found');
+  expect(steps).toBe(2);
+});
+
+it('rejects the entire batch before executing a single effect over budget', async () => {
+  let calls = 0;
+  const runtime = desk(async () => ({
+    ...lookup, calls: [call, { ...call, toolCallId: 'second' }],
+  }), async () => String(++calls), 1);
+  const handle = runtime.run({ input: 'code' });
+  const reasons = [];
+  for await (const part of handle.events) if (part.type === 'turn-incomplete') reasons.push(part.payload.reason);
+  await handle;
+  expect(reasons).toEqual(['tool-budget']);
+  expect(calls).toBe(0);
+});
+
+it('does not run the first call of a batch that also names a hidden tool', async () => {
+  let calls = 0;
+  const runtime = desk(async () => ({
+    ...lookup, calls: [call, { ...call, toolName: 'hidden', toolCallId: 'second' }],
+  }), async () => String(++calls));
+  const handle = runtime.run({ input: 'code' });
+  await expect(Promise.resolve(handle)).rejects.toThrow('unavailable');
+  expect(calls).toBe(0);
+});
+
+it('drops late text and effects from a provider that ignores cancellation', async () => {
+  const control = new AbortController();
+  let calls = 0;
+  const runtime = desk(async (_, emit) => {
+    control.abort(new Error('superseded'));
+    emit('late');
+    return lookup;
+  }, async () => String(++calls));
+  const handle = runtime.run({ input: 'code', abortSignal: control.signal });
+  const output = [];
+  for await (const part of handle.events) if (part.type === 'text-delta') output.push(part.payload.delta);
+  await Promise.resolve(handle).catch(() => {});
+  expect(output).toEqual([]);
+  expect(calls).toBe(0);
 });
