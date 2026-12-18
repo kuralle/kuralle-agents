@@ -25,7 +25,7 @@ import {
   type WindowState,
   type WindowStore,
 } from '@kuralle-agents/messaging';
-import { TurnQueue, type MessageConcurrency } from 'agents/chat';
+import type { MessageConcurrency } from 'agents/chat';
 import type { SqlExecutor } from './types.js';
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -438,6 +438,26 @@ export class AgentScheduleCoalesceScheduler implements CoalesceScheduler {
 
 export { RuntimeTurnRunner };
 
+/** One in-memory lane per conversation owner. Share it across request-scoped runners. */
+export class SerialTurnQueue implements TurnQueueLike {
+  private tail = Promise.resolve();
+
+  enqueue<T>(_requestId: string, task: () => Promise<T>) {
+    const result = this.tail.then(task);
+    // Propagate failures only to the caller of the failed turn.
+    this.tail = result.then(() => {}, () => {});
+    return result.then(value => ({ status: 'completed' as const, value }));
+  }
+
+  async waitForIdle(): Promise<void> {
+    let pending;
+    do {
+      pending = this.tail;
+      await pending;
+    } while (this.tail !== pending);
+  }
+}
+
 export class QueuedTurnRunner implements TurnRunner {
   private debounceTimer: ReturnType<typeof setTimeout> | undefined;
   private pendingDebounced: Array<{
@@ -448,7 +468,7 @@ export class QueuedTurnRunner implements TurnRunner {
 
   constructor(
     private readonly inner: TurnRunner,
-    private readonly queue: TurnQueueLike = new TurnQueue(),
+    private readonly queue: TurnQueueLike = new SerialTurnQueue(),
     private readonly messageConcurrency: MessageConcurrency = 'queue',
   ) {}
 

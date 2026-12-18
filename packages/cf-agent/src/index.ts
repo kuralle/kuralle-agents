@@ -49,6 +49,7 @@ export { shouldEmit, type StreamEventFilter } from '@kuralle-agents/core';
 export {
   AgentScheduleCoalesceScheduler,
   QueuedTurnRunner,
+  SerialTurnQueue,
   RuntimeTurnRunner,
   SqlConsentStore,
   SqlInboundLedger,

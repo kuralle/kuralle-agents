@@ -4,7 +4,6 @@ import { DurableObject } from 'cloudflare:workers';
 import { createRuntime } from '@kuralle-agents/core';
 import type { StreamPart } from '@kuralle-agents/core';
 import { createOpenAI } from '@ai-sdk/openai';
-import { TurnQueue } from 'agents/chat';
 import { createWhatsAppClient } from '@kuralle-agents/messaging-meta/whatsapp';
 import type { NormalizedMessage } from '@kuralle-agents/messaging-meta/webhooks';
 import {
@@ -26,7 +25,7 @@ import {
   type SendResult,
   type TurnResult,
 } from '@kuralle-agents/messaging';
-import { createDurableObjectInboundRuntime, createSqlExecutor } from '@kuralle-agents/cf-agent';
+import { createDurableObjectInboundRuntime, createSqlExecutor, SerialTurnQueue } from '@kuralle-agents/cf-agent';
 import {
   buildPharmacyAgent,
   isCheckoutIntent,
@@ -227,7 +226,7 @@ function okSendResult(to: string): SendResult {
  * pharmacy agent the web client uses — only the I/O channel differs.
  */
 export class PharmacyWaAgent extends DurableObject<WaEnv> {
-  private readonly turnQueue = new TurnQueue();
+  private readonly turnQueue = new SerialTurnQueue();
 
   private commerce() {
     return createPorulleClient({
