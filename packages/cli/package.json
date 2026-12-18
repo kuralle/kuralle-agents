@@ -21,7 +21,7 @@
     "@kuralle-agents/deployment": "workspace:*",
     "@kuralle-agents/hono-server": "workspace:*",
     "@kuralle-agents/trace-ui": "workspace:*",
-    "agents": "^0.20.1",
+    "agents": "^0.37.1",
     "ai": "^7.0.0",
     "commander": "^14.0.0",
     "dotenv": "^16.4.0",

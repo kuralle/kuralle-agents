@@ -18,8 +18,8 @@
     "@kuralle-agents/messaging": "workspace:*",
     "@kuralle-agents/messaging-meta": "workspace:*",
     "@ai-sdk/openai": "latest",
-    "@cloudflare/ai-chat": "^0.10.1",
-    "agents": "^0.20.1",
+    "@cloudflare/ai-chat": "^0.13.0",
+    "agents": "^0.37.1",
     "ai": "^7.0.0",
     "zod": "^4.1.8"
   },

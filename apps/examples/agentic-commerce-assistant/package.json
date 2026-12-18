@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.0",
-    "@cloudflare/ai-chat": "^0.10.1",
+    "@cloudflare/ai-chat": "^0.13.0",
     "@earendil-works/pi-ai": "0.82.1",
     "@earendil-works/pi-agent-core": "0.82.1",
     "@hono/node-server": "^2.0.12",
@@ -32,7 +32,7 @@
     "@samesake/enrich": "6.0.2",
     "@samesake/query": "6.0.1",
     "@samesake/server": "6.0.2",
-    "agents": "^0.20.1",
+    "agents": "^0.37.1",
     "drizzle-orm": "^0.45.2",
     "dotenv": "^17.4.2",
     "hono": "^4.12.19",
