@@ -1,6 +1,7 @@
 // Elapsed times are relative to runtime.run. Store spans may overlap model or tool spans.
 import { MemoryStore } from '../../../packages/core/dist/session/stores/MemoryStore.js';
 import { createOpenAI } from '@ai-sdk/openai';
+import { defaultSettingsMiddleware, wrapLanguageModel } from 'ai';
 import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import assert from 'node:assert/strict';
@@ -103,23 +104,33 @@ export function recorder(config) {
     };
   };
   const model = config.live
-    ? createOpenAI({
-        fetch: async (url, init) => {
-          const body = JSON.parse(init.body);
-          body.store = false;
-          const req = {
-            at: at(),
-            method: body.stream ? 'stream' : 'generate',
-            tools: body.tools?.map((t) => t.name) ?? [],
-            promptChars: JSON.stringify(body.input ?? '').length,
-          };
-          requests.push(req);
-          const res = await fetch(url, { ...init, body: JSON.stringify(body) });
-          req.headers = at();
-          req.status = res.status;
-          return res;
-        },
-      })('gpt-4.1-mini')
+    ? wrapLanguageModel({
+        model: createOpenAI({
+          baseURL: 'https://api.openai.com/v1',
+          fetch: async (url, init) => {
+            const body = JSON.parse(init.body);
+            assert.equal(body.model, 'gpt-6-luna');
+            assert.equal(body.reasoning?.effort, 'none');
+            assert.equal(body.store, false);
+            const req = {
+              at: at(),
+              model: body.model,
+              effort: body.reasoning.effort,
+              method: body.stream ? 'stream' : 'generate',
+              tools: body.tools?.map((t) => t.name) ?? [],
+              promptChars: JSON.stringify(body.input ?? '').length,
+            };
+            requests.push(req);
+            const res = await fetch(url, init);
+            req.headers = at();
+            req.status = res.status;
+            return res;
+          },
+        })('gpt-6-luna'),
+        middleware: defaultSettingsMiddleware({
+          settings: { providerOptions: { openai: { reasoningEffort: 'none', store: false } } },
+        }),
+      })
     : new MockLanguageModelV3({
         doStream: (opts) => take('stream', opts),
         doGenerate: (opts) => take('generate', opts),
