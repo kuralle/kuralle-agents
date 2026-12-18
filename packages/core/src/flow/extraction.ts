@@ -112,7 +112,7 @@ export async function submissionSettled(
 ): Promise<boolean> {
   const draft = { ...state };
   const result = mergeTurnExtraction(node, draft, toolResults, { sourceText });
-  if (!result.merged) return false;
+  if (!result.submitted) return false;
   const data = getCollectData(draft, node.id);
   const missing = computeMissingFields(node, data);
   if (!missing.length) return schemaSatisfied(node, draft);
@@ -214,6 +214,7 @@ export function mergeTurnExtraction(
       continue;
     }
     const raw = isPlainRecord(record.result) ? record.result : {};
+    if (isNonDataToolResult(raw)) continue;
     lastSubmitted = raw;
     const { accepted, dropped: guardedOut } = filterByProvenance(
       raw,
@@ -221,7 +222,7 @@ export function mergeTurnExtraction(
       node.verbatimFields,
     );
     dropped.push(...guardedOut);
-    if (isEmptySubmission(accepted) || isNonDataToolResult(raw)) {
+    if (isEmptySubmission(accepted)) {
       continue;
     }
     const next = mergeExtractionData(current, accepted);
@@ -236,9 +237,6 @@ export function mergeTurnExtraction(
     }
   }
 
-  if (!merged && dropped.length === 0) {
-    return { merged: false };
-  }
   return {
     merged,
     incoming: lastIncoming,

@@ -59,3 +59,10 @@ it('clarifies a negated option and answers a follow-up alongside an accepted fie
   await handle;
   expect(transcript).toBe('Contains wheat.Friday selected.');
 });
+
+it('asks once when every requested field is explicitly unknown', async () => {
+  const { runtime, calls } = profile({ first: null, last: null });
+  const result = await runtime.run({ kind: 'flow', flowName: 'profile', input: 'Hello' });
+  expect(result.text).toBe('first, last');
+  expect(calls()).toBe(1);
+});
