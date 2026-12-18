@@ -4,11 +4,11 @@ import type { ChannelDriver, TurnResult } from '../types/channel.js';
 import type { CollectNode } from '../types/flow.js';
 import type { RunContext } from '../types/run-context.js';
 import type { RunState } from '../runtime/durable/types.js';
-import { answerCollectQuestion, runCollectDigression } from './collectDigression.js';
+import { answerCollectQuestion, looksLikeOffScriptQuestion, runCollectDigression } from './collectDigression.js';
 import { persistTurnUsageFromTurn } from '../runtime/turnTokenUsage.js';
 import { hasPendingUserInput } from '../runtime/channels/inputBuffer.js';
 import { mayCheckDigression } from '../types/input.js';
-import { userInputToText, type UserInputContent } from '../runtime/userInput.js';
+import { latestUserMessageText, type UserInputContent } from '../runtime/userInput.js';
 import { resolveCollectExtractionNode } from './nodeBuilders.js';
 import {
   computeMissingFields,
@@ -120,7 +120,9 @@ export async function collectUntilComplete(
     }
 
     const missingAtTurnStart = computeMissingFields(node, getCollectData(state, node.id));
-    const userText = peekLatestUserMessage(run) ?? '';
+    const userText = latestUserMessageText(run.messages) ?? '';
+    const canDigress = options?.activeFlowName && ctx.outOfBandControl &&
+      mayCheckDigression(ctx.turnInput, options.activeFlowName, false);
     const tier0 = resolveDeterministicSlots(node, {
       userText,
       state,
@@ -147,12 +149,15 @@ export async function collectUntilComplete(
       : modelEligible;
 
     if (extractionFields.length) {
-      const submitTool = createExtractionSubmitTool(node, extractionFields, {
-        userMessage: peekLatestUserMessage(run),
-      });
+      // An aside can also supply a field. Only commit evidence from this turn
+      // unless the author explicitly distinguished literal and normalized slots.
+      const extraction = canDigress && !node.verbatimFields && looksLikeOffScriptQuestion(userText)
+        ? { ...node, verbatimFields: extractionFields }
+        : node;
+      const submitTool = createExtractionSubmitTool(node, extractionFields, { userMessage: userText });
       const resolved = await resolveCollectExtractionNode(node, extractionFields, state, submitTool);
       resolved.extractionSatisfied = (toolResults) =>
-        submissionSettled(node, state, toolResults, userText);
+        submissionSettled(extraction, state, toolResults, userText);
       // Non-speaking extraction: the model's prose is DISCARDED (never emitted or
       // appended), so a collect turn cannot author narration that contradicts flow
       // state. Falls back to runAgentTurn for drivers without runExtraction; its
@@ -162,7 +167,7 @@ export async function collectUntilComplete(
         ? driver.runExtraction(resolved, ctx)
         : driver.runAgentTurn(resolved, ctx));
       await persistTurnUsageFromTurn(ctx, turn);
-      mergeExtractionFromTurn(node, run, turn, ctx, userText);
+      mergeExtractionFromTurn(extraction, run, turn, ctx, userText);
     }
 
     const missingAfter = computeMissingFields(node, getCollectData(state, node.id));
@@ -190,8 +195,7 @@ export async function collectUntilComplete(
     if (
       options?.agent &&
       options.activeFlowName &&
-      ctx.outOfBandControl &&
-      mayCheckDigression(ctx.turnInput, options.activeFlowName, advanced)
+      canDigress && !advanced
     ) {
       const digression = await runCollectDigression({
         agent: options.agent,
@@ -263,27 +267,16 @@ function mergeExtractionFromTurn(
   ctx: RunContext,
   sourceText: string,
 ): void {
-  const { merged, incoming, submitted, dropped, slotSources } = mergeTurnExtraction(
+  const { submitted, dropped, slotSources } = mergeTurnExtraction(
     node,
     currentFlowState(run),
     turn.toolResults.map((record) => ({ name: record.name, result: record.result })),
     { sourceText },
   );
-  if (merged && incoming) {
-    emitExtractionTelemetry(node, currentFlowState(run), submitted ?? incoming, ctx.emit, {
+  if (submitted) {
+    emitExtractionTelemetry(node, currentFlowState(run), submitted, ctx.emit, {
       dropped,
       slotSources,
     });
   }
-}
-
-function peekLatestUserMessage(run: RunState): string | undefined {
-  for (let i = run.messages.length - 1; i >= 0; i -= 1) {
-    const message = run.messages[i];
-    if (message?.role === 'user') {
-      const text = userInputToText(message.content);
-      if (text) return text;
-    }
-  }
-  return undefined;
 }

@@ -136,7 +136,9 @@ export interface CollectNode extends NodeVerification {
    *  an identifier the user never gave. Declare it only for slots that are quoted rather
    *  than normalised: extraction legitimately rewrites dates, times, numbers, enums and
    *  free-text summaries, and a value that arrives from a button or list reply is never
-   *  in the turn text at all. */
+   *  in the turn text at all. On mid-flow questions with out-of-band control, the
+   *  default requires literal evidence for model submissions. An explicit list
+   *  (including []) selects exactly which fields need it on every turn. */
   verbatimFields?: readonly string[];
   onComplete: (data: unknown, state: FlowState) => Transition | Promise<Transition>;
 }

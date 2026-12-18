@@ -66,3 +66,37 @@ it('asks once when every requested field is explicitly unknown', async () => {
   expect(result.text).toBe('first, last');
   expect(calls()).toBe(1);
 });
+
+it('keeps invented values from a menu question out of the order, then accepts the real answer', async () => {
+  const submit = (id: string, item: string | null, day: string | null) => () =>
+    mockV3ToolCallStreamResult('submit_order_data', id, JSON.stringify({ item, day }));
+  const model = mockV3MultiStepStreamModel([
+    submit('start', null, null),
+    submit('guess', 'todays_special', 'friday'),
+    () => mockV3StreamResult(''),
+    () => mockV3StreamResult('Cardamom buns.'),
+    submit('item', 'cardamom bun', null),
+    submit('day', null, 'saturday'),
+  ]);
+  const end = reply({ id: 'end', instructions: '', response: state => String(state.draft), next: () => ({ end: 'ok' }) });
+  const start = collect({
+    id: 'order', schema: z.object({ item: z.string(), day: z.enum(['friday', 'saturday']) }),
+    ask: missing => missing.join(', '),
+    onComplete(data, state) { state.draft = JSON.stringify(data); return end; },
+  });
+  const flow = defineFlow({ name: 'pickup', description: 'Pickup', start, nodes: [start, end] });
+  const runtime = createRuntime({
+    agents: [defineAgent({ id: 'desk', flows: [flow], model, experimental: { outOfBandControl: true } })],
+    defaultAgentId: 'desk',
+  });
+  const sessionId = 'pickup';
+  const { runId } = await runtime.run({ sessionId, kind: 'flow', flowName: 'pickup', input: 'Order please' });
+  const aside = runtime.run({ sessionId, runId, input: "Actually what's today's special?" });
+  let transcript = '';
+  for await (const part of aside.events) if (part.type === 'text-delta') transcript += part.payload.delta;
+  await aside;
+  expect(transcript).toBe('Cardamom buns.item, day');
+  expect((await runtime.run({ sessionId, runId, input: 'A cardamom bun' })).text).toBe('day');
+  const draft = await runtime.run({ sessionId, runId, input: 'Saturday' });
+  expect(JSON.parse(draft.text)).toEqual({ item: 'cardamom bun', day: 'saturday' });
+});

@@ -9,7 +9,7 @@ import {
   createExtractionSubmitTool,
   getCollectData,
 } from '../../src/flow/extraction.js';
-import { resolveDeterministicSlots, valueHasProvenance } from '../../src/flow/slotResolution.js';
+import { resolveDeterministicSlots } from '../../src/flow/slotResolution.js';
 import { FLOW_INPUT_KEY, rehydrateFlow } from '../../src/flows/definition/index.js';
 import { TraceRecorder } from '../../src/runtime/TraceRecorder.js';
 import type { StreamPart } from '../../src/types/stream.js';
@@ -216,13 +216,30 @@ describe('tier 1 narrowed extraction schema', () => {
   });
 });
 
-describe('tier 2 provenance guard', () => {
-  it('strings need a case-insensitive substring; numbers match 500 vs 500.0; booleans pass', () => {
-    expect(valueHasProvenance('Ada', 'my name is ada')).toBe(true);
-    expect(valueHasProvenance('Ada Lovelace', 'my cat is named Whiskers')).toBe(false);
-    expect(valueHasProvenance(500, 'charge 500.0 please')).toBe(true);
-    expect(valueHasProvenance(501, 'charge 500.0 please')).toBe(false);
-    expect(valueHasProvenance(true, 'anything')).toBe(true);
+describe('literal fields', () => {
+  for (const userText of ['', 'price', 'fri']) {
+    it(`rejects unsupported item and weekday values in ${JSON.stringify(userText)}`, async () => {
+      const node = collect({
+        id: 'intake', schema: z.object({ item: z.string(), day: z.string() }),
+        verbatimFields: ['item', 'day'],
+        resolvers: [{ kind: 'enum_check', field: 'day', values: ['friday'] }],
+        onComplete: () => ({ end: 'done' }),
+      });
+      const driver = spyDriver({ submit: { item: 'rice', day: 'friday' } });
+      const { result, runState } = await runCollect({ node, userText, driver });
+      expect(result.kind).toBe('awaitingUser');
+      expect(getCollectData(runState.state, 'intake')).toEqual({});
+    });
+  }
+
+  it('accepts a complete word after a partial match and a numerically equal amount', async () => {
+    const node = collect({
+      id: 'intake', schema: z.object({ item: z.string(), amount: z.number() }),
+      verbatimFields: ['item', 'amount'], onComplete: () => ({ end: 'done' }),
+    });
+    const driver = spyDriver({ submit: { item: 'rice', amount: 500 } });
+    const { result } = await runCollect({ node, userText: 'Price for RICE, 500.0', driver });
+    expect(result.kind).toBe('ended');
   });
 });
 

@@ -1,3 +1,4 @@
+import { latestUserMessageText } from '../runtime/userInput.js';
 import type { ModelMessage } from 'ai';
 import type { AgentConfig } from '../types/agentConfig.js';
 import type { ChannelDriver } from '../types/channel.js';
@@ -88,7 +89,7 @@ export async function runCollectDigression(
   options: CollectDigressionOptions,
 ): Promise<CollectDigressionResult> {
   const { agent, node, activeFlowName, run, driver, ctx } = options;
-  const offScriptInput = peekLatestUserMessage(run);
+  const offScriptInput = latestUserMessageText(run.messages);
   if (!offScriptInput) {
     return { kind: 'none' };
   }
@@ -184,14 +185,4 @@ export async function answerCollectQuestion(
   }
 
   return { kind: 'answeredThenResume' };
-}
-
-function peekLatestUserMessage(run: RunState): string | undefined {
-  for (let i = run.messages.length - 1; i >= 0; i -= 1) {
-    const message = run.messages[i];
-    if (message?.role === 'user' && typeof message.content === 'string') {
-      return message.content;
-    }
-  }
-  return undefined;
 }

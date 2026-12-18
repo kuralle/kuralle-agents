@@ -34,6 +34,8 @@ export function resolveDeterministicSlots(
       continue;
     }
     if (outcome.kind === 'hit') {
+      if (spec.kind !== 'jsonpath' && node.verbatimFields?.includes(spec.field) &&
+          !valueHasProvenance(outcome.value, args.userText)) continue;
       resolved[spec.field] = outcome.value;
       slotSources[spec.field] = 'deterministic';
       missing.delete(spec.field);
@@ -48,28 +50,13 @@ export function resolveDeterministicSlots(
   return { resolved, ambiguous, slotSources };
 }
 
-/**
- * Drop model-extracted values that cannot be found in the source turn.
- *
- * The guard applies ONLY to fields the node declares in `verbatimFields`. It compares the
- * extracted value against the raw turn text, so it can only judge slots the user is
- * expected to quote — an account id, an order number, a name. Extraction otherwise
- * normalises: "next Friday" becomes an ISO date, "four" becomes 4, a spoken complaint
- * becomes a written summary, and a list-reply payload never appears in the turn text at
- * all. Guarding those by containment drops correct values, and a dropped required field
- * stalls the collect node until it exhausts maxTurns. Declaring the guarded fields keeps
- * the anti-fabrication property where lexical evidence means something.
- *
- * No source text (undefined or blank) skips the guard — scripted merges with empty
- * history still accept values.
- */
 export function filterByProvenance(
   incoming: Record<string, unknown>,
   sourceText: string | undefined,
   guardedFields: readonly string[] | undefined,
 ): { accepted: Record<string, unknown>; dropped: string[] } {
   const guarded = guardedFields && guardedFields.length > 0 ? new Set(guardedFields) : undefined;
-  if (!guarded || sourceText === undefined || sourceText.trim() === '') {
+  if (!guarded) {
     return { accepted: incoming, dropped: [] };
   }
   const accepted: Record<string, unknown> = {};
@@ -78,7 +65,7 @@ export function filterByProvenance(
     if (!fieldPopulated(value)) {
       continue;
     }
-    if (!guarded.has(key) || valueHasProvenance(value, sourceText)) {
+    if (!guarded.has(key) || valueHasProvenance(value, sourceText ?? '')) {
       accepted[key] = value;
     } else {
       dropped.push(key);
@@ -87,21 +74,27 @@ export function filterByProvenance(
   return { accepted, dropped };
 }
 
-export function valueHasProvenance(value: unknown, sourceText: string): boolean {
-  if (typeof value === 'boolean') {
-    return true;
-  }
+function valueHasProvenance(value: unknown, sourceText: string): boolean {
+  if (!sourceText.trim()) return false;
   if (typeof value === 'number' && Number.isFinite(value)) {
     return extractNumbers(sourceText).some((n) => n === value);
   }
-  if (typeof value === 'string') {
-    const needle = value.trim().toLowerCase();
+  if (typeof value === 'string' || typeof value === 'boolean') {
+    const needle = String(value).trim().toLowerCase();
     if (!needle) {
       return false;
     }
-    return sourceText.toLowerCase().includes(needle);
+    const text = sourceText.toLowerCase();
+    // A shorter word inside another word (e.g. 'rice' in 'price') is not a quote.
+    const word = /[\p{L}\p{N}_]/u;
+    for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) {
+      if (word.test(needle[0]!) && word.test(text[i - 1] ?? '')) continue;
+      if (word.test(needle.at(-1)!) && word.test(text[i + needle.length] ?? '')) continue;
+      return true;
+    }
+    return false;
   }
-  return true;
+  return false;
 }
 
 type ResolverOutcome =

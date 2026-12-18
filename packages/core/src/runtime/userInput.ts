@@ -1,5 +1,6 @@
 import {
   experimental_transcribe as transcribe,
+  type ModelMessage,
   type UserContent,
   type TranscriptionModel,
   type FilePart,
@@ -93,6 +94,15 @@ export function userInputToText(input: UserInputContent): string {
     .map((p) => p.text)
     .join(' ')
     .trim();
+}
+
+/** A media-only reply must never inherit text from an earlier user turn. */
+export function latestUserMessageText(messages: readonly ModelMessage[]): string | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message?.role === 'user') return userInputToText(message.content);
+  }
+  return undefined;
 }
 
 /** Whether the input carries any non-text (file/image/audio) parts. */

@@ -188,8 +188,6 @@ function submitToolName(nodeId: string): string {
 }
 
 export interface MergeTurnExtractionResult {
-  merged: boolean;
-  incoming?: Record<string, unknown>;
   submitted?: Record<string, unknown>;
   dropped?: string[];
   slotSources?: Record<string, SlotSource>;
@@ -202,8 +200,6 @@ export function mergeTurnExtraction(
   opts?: { sourceText?: string },
 ): MergeTurnExtractionResult {
   const submitName = submitToolName(node.id);
-  let merged = false;
-  let lastIncoming: Record<string, unknown> | undefined;
   let lastSubmitted: Record<string, unknown> | undefined;
   const dropped: string[] = [];
   const slotSources: Record<string, SlotSource> = {};
@@ -228,8 +224,6 @@ export function mergeTurnExtraction(
     const next = mergeExtractionData(current, accepted);
     setCollectData(state, node.id, next);
     Object.assign(current, next);
-    merged = true;
-    lastIncoming = accepted;
     for (const key of Object.keys(accepted)) {
       if (fieldPopulated(accepted[key])) {
         slotSources[key] = 'model';
@@ -238,8 +232,6 @@ export function mergeTurnExtraction(
   }
 
   return {
-    merged,
-    incoming: lastIncoming,
     submitted: lastSubmitted,
     ...(dropped.length > 0 ? { dropped } : {}),
     ...(Object.keys(slotSources).length > 0 ? { slotSources } : {}),

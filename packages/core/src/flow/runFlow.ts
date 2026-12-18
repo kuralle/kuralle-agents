@@ -20,7 +20,7 @@ import {
   stampActiveFlow,
 } from '../runtime/durable/flowPin.js';
 import { hasPendingUserInput, setPendingUserInput } from '../runtime/channels/inputBuffer.js';
-import { userInputToText, type UserInputContent } from '../runtime/userInput.js';
+import { latestUserMessageText, userInputToText, type UserInputContent } from '../runtime/userInput.js';
 import { collectUntilComplete } from './collectUntilComplete.js';
 import {
   isActionNode,
@@ -123,17 +123,6 @@ function appendUserMessage(run: RunState, input: UserInputContent): void {
   run.messages = [...run.messages, message];
 }
 
-function latestUserText(run: RunState): string {
-  for (let i = run.messages.length - 1; i >= 0; i -= 1) {
-    const message = run.messages[i];
-    if (message?.role === 'user') {
-      const text = userInputToText(message.content);
-      if (text) return text;
-    }
-  }
-  return '';
-}
-
 async function dispatchConfirmGate(
   node: DecideNode,
   run: RunState,
@@ -153,7 +142,7 @@ async function dispatchConfirmGate(
     input = userInputToText(signal.input);
     appendUserMessage(run, signal.input);
   } else {
-    input = latestUserText(run);
+    input = latestUserMessageText(run.messages) ?? '';
     rawInput = input;
   }
 

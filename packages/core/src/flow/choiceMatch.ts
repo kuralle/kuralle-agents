@@ -1,4 +1,4 @@
-import type { ModelMessage } from 'ai';
+import { latestUserMessageText } from '../runtime/userInput.js';
 import { z } from 'zod';
 import type { DecideNode } from '../types/flow.js';
 import type { ChoiceOption } from '../types/selection.js';
@@ -44,27 +44,6 @@ export function buildChoiceEnumSchema(choices: ChoiceOption[]): z.ZodObject<{ ch
   }
   const members = [ids[0]!, ...ids.slice(1), CHOICE_NONE];
   return z.object({ choice: z.enum(members) });
-}
-
-export function latestUserMessageText(messages: ModelMessage[]): string | undefined {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const message = messages[i];
-    if (message?.role === 'user') {
-      if (typeof message.content === 'string') {
-        return message.content;
-      }
-      if (Array.isArray(message.content)) {
-        const text = message.content
-          .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
-          .map((part) => part.text)
-          .join('');
-        if (text) {
-          return text;
-        }
-      }
-    }
-  }
-  return undefined;
 }
 
 export function matchChoiceFromInput(input: string, choices: ChoiceOption[]): string | undefined {
