@@ -65,55 +65,6 @@ function collectEmit() {
 }
 
 describe('runExtractors', () => {
-  it('issues one generateObject whose schema keeps every slug required-but-nullable', async () => {
-    const { model, calls } = mockGenerateObject(async () => ({
-      object: {
-        'favorite-color': 'blue',
-        'home-city': 'Paris',
-        'job-title': 'engineer',
-      },
-    }));
-
-    const extractors = [
-      defineExtractor({
-        name: 'Favorite Color',
-        instructions: 'Extract favorite color.',
-        schema: z.string(),
-      }),
-      defineExtractor({
-        name: 'Home City',
-        instructions: 'Extract home city.',
-        schema: z.string(),
-      }),
-      defineExtractor({
-        name: 'Job Title',
-        instructions: 'Extract job title.',
-        schema: z.string(),
-      }),
-    ];
-
-    const store = new InMemoryExtractedValueStore();
-    const { emit } = collectEmit();
-    const result = await runExtractors({
-      extractors,
-      store,
-      model,
-      messages: [{ role: 'user', content: 'I live in Paris and work as an engineer.' }],
-      ctx: { ...baseCtx, emit },
-    });
-
-    expect(calls).toHaveLength(1);
-    const json = calls[0]!.jsonSchema!;
-    for (const slug of ['favorite-color', 'home-city', 'job-title']) {
-      expect(json.properties![slug]).toBeDefined();
-      expect(json.required).toContain(slug);
-      const prop = json.properties![slug] as { anyOf?: Array<{ type: string }> };
-      expect(prop.anyOf?.some((entry) => entry.type === 'null')).toBe(true);
-    }
-    expect(result.failures).toHaveLength(0);
-    expect(Object.keys(result.values).sort()).toEqual(['favorite-color', 'home-city', 'job-title']);
-  });
-
   it('includes prior values in the prompt only for includePrevious extractors', async () => {
     const store = new InMemoryExtractedValueStore();
     await store.save(
@@ -462,10 +413,10 @@ describe('runExtractors partial-success guard', () => {
     expect(seen[0]!.stable).not.toContain('SECRET-PRIOR');
   });
 
-  it('emits a JSON Schema with every slug in `required`, which OpenAI demands', async () => {
+  it('requires every slug on the wire and accepts nulls without storing them', async () => {
     const { model, calls } = mockGenerateObject(async () => ({ object: { alpha: null, beta: null } }));
     const { emit } = collectEmit();
-    await runExtractors({
+    const result = await runExtractors({
       extractors: [
         defineExtractor({ name: 'Alpha', instructions: 'a', schema: z.string() }),
         defineExtractor({ name: 'Beta', instructions: 'b', schema: z.object({ n: z.number() }) }),
@@ -476,6 +427,9 @@ describe('runExtractors partial-success guard', () => {
       ctx: { ...baseCtx, emit },
     });
 
+    expect(result.failures).toEqual([]);
+    expect(result.values).toEqual({});
+    expect(calls).toHaveLength(1);
     const json = calls[0]!.jsonSchema!;
     expect(Object.keys(json.properties ?? {}).sort()).toEqual(['alpha', 'beta']);
     expect((json.required ?? []).sort()).toEqual(['alpha', 'beta']);
