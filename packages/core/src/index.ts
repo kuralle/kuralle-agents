@@ -771,3 +771,5 @@ export {
   ALLOW,
 } from './runtime/policies/toolPolicy.js';
 export type { Policy, PolicyDecision, PolicyRequest } from './runtime/policies/toolPolicy.js';
+
+export { TurnCoordinator } from './runtime/TurnCoordinator.js';

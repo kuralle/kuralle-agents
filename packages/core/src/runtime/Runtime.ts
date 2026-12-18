@@ -78,7 +78,8 @@ import { extractionSucceeded } from '../memory/extract/runExtraction.js';
 import { runExtractors } from '../memory/extract/runExtractors.js';
 import type { ExtractedValueStore } from '../memory/extract/store.js';
 import type { Extractor } from '../memory/extract/types.js';
-import { SessionMutex, RunMutex } from './SessionMutex.js';
+import { TurnCoordinator } from './TurnCoordinator.js';
+import { SessionMutex } from './SessionMutex.js';
 import { compactMessages, type CompactionConfig } from './compaction.js';
 import {
   readLastPromptTokens,
@@ -143,6 +144,7 @@ export interface TracingConfig {
 }
 
 export interface HarnessConfig {
+  coordinator?: TurnCoordinator;
   agents: AgentConfig[];
   defaultAgentId: string;
   /** Default channel driver for every run. `RunOptions.driver` overrides it per call. */
@@ -272,6 +274,8 @@ export interface RunOptions {
   signalDelivery?: SignalDelivery;
   /** Stable key for this inbound user message; duplicate webhook retries are ignored (H2). */
   idempotencyKey?: string;
+  /** ID of a pending conversation input to interrupt. Supply a fresh idempotencyKey for this correction. */
+  supersedes?: string;
   abortSignal?: AbortSignal;
   /** Immutable release identity already authorized and pinned by the deployment host. */
   deployment?: DeploymentTraceContext;
@@ -297,10 +301,7 @@ export class Runtime {
   private readonly maxHandoffs: number;
   private readonly terminalHandoffTargets: Set<string>;
   private readonly hooks?: Hooks;
-  private readonly activeTurnAborts = new Map<string, AbortController>();
-  private readonly sessionAbortKeys = new Map<string, Set<string>>();
-  private readonly sessionMutex = new SessionMutex();
-  private readonly runMutex = new RunMutex();
+  private readonly coordinator: TurnCoordinator;
   private readonly traceStore?: TraceStore;
   private readonly traceSinks: TraceSink[];
   private readonly pendingTraceWrites = new Set<Promise<void>>();
@@ -312,6 +313,7 @@ export class Runtime {
   private readonly flowCatalogMutex = new SessionMutex();
 
   constructor(private readonly config: HarnessConfig) {
+    this.coordinator = config.coordinator ?? new TurnCoordinator();
     this.agentsById = indexAgents(config.agents);
     for (const agent of this.agentsById.values()) {
       this.flowCatalogs.set(agent.id, new LiveFlowCatalog(agent.flows ?? []));
@@ -361,12 +363,11 @@ export class Runtime {
       : undefined;
     const bus = createEventBus();
     const abortController = new AbortController();
-    const pendingAbortKey = `pending:${randomUUID()}`;
-    this.registerTurnAbort(sessionId, pendingAbortKey, abortController);
     const cancel = () => abortController.abort(opts.abortSignal?.reason);
     if (opts.abortSignal?.aborted) cancel();
     else opts.abortSignal?.addEventListener('abort', cancel, { once: true });
 
+    const unregister = this.coordinator.register(sessionId, opts, abortController);
     let settleRunId!: (id: string) => void;
     let failRunId!: (error: unknown) => void;
     let runIdSettled = false;
@@ -407,6 +408,7 @@ export class Runtime {
       // with no API key showed the provider's message twice.
       const announcedErrors = new Set<string>();
       const emit = (part: StreamPart) => {
+        if (abortController.signal.aborted && part.channel === 'client' && part.type !== 'done') return;
         if (part.type === 'error') {
           if (announcedErrors.has(part.payload.error)) return;
           announcedErrors.add(part.payload.error);
@@ -905,11 +907,12 @@ export class Runtime {
 
         // Post-turn maintenance: text already streamed, so the summarizer call
         // is off the user's latency path; the NEXT turn starts compact.
+        abortController.signal.throwIfAborted();
         if (!blocked) await this.applyCompaction(runCtx, activeAgent, emit, false);
         }
       } catch (error) {
         await runHookSafely('onError', () => this.hooks?.onError?.(runCtx, error as Error));
-        if (isDegradableRuntimeError(error)) {
+        if (!abortController.signal.aborted && isDegradableRuntimeError(error)) {
           const message = error instanceof Error ? error.message : String(error);
           emit({ channel: 'client', type: 'error', payload: { error: message } });
           const degradedId = crypto.randomUUID();
@@ -950,7 +953,7 @@ export class Runtime {
           outcomeReason: loopResult.kind === 'ended' ? loopResult.reason : undefined,
           outcomeGates: runCtx.runState.verification?.verdicts,
           extraction:
-            !blocked && extractionConfig && extractors?.length && extractionModel
+            !abortController.signal.aborted && !blocked && extractionConfig && extractors?.length && extractionModel
               ? {
                   config: extractionConfig,
                   turnMessageBaseline,
@@ -974,7 +977,7 @@ export class Runtime {
                 }
               : undefined,
         });
-        if (!blocked && this.config.trackGoals) {
+        if (!abortController.signal.aborted && !blocked && this.config.trackGoals) {
           const controlModel =
             this.agentsById.get(runCtx.runState.activeAgentId)?.controlModel ??
             runCtx.controlModel;
@@ -1003,14 +1006,14 @@ export class Runtime {
       });
       const releaseSession =
         target.lockKind === 'conversation'
-          ? await this.sessionMutex.acquire(sessionId)
+          ? await this.coordinator.sessions.acquire(sessionId)
           : undefined;
       const addressedRunId =
         opts.runId ??
         opts.signalDelivery?.runId ??
         (opts.signalDelivery ? target.runId : undefined);
       const releaseAddressedRun = addressedRunId
-        ? await this.runMutex.acquire(addressedRunId)
+        ? await this.coordinator.runs.acquire(addressedRunId)
         : undefined;
       try {
         abortController.signal.throwIfAborted();
@@ -1047,11 +1050,9 @@ export class Runtime {
           ttlMs: DEFAULT_RUN_LEASE_TTL_MS,
         });
         settleRunId(opened.runState.runId);
-        this.unregisterTurnAbort(sessionId, pendingAbortKey);
-        this.registerTurnAbort(sessionId, opened.runState.runId, abortController);
         const releaseMintedRun =
           releaseAddressedRun === undefined
-            ? await this.runMutex.acquire(opened.runState.runId)
+            ? await this.coordinator.runs.acquire(opened.runState.runId)
             : undefined;
         try {
           if (opened.duplicate) {
@@ -1060,7 +1061,6 @@ export class Runtime {
           }
           return await execute(opened);
         } finally {
-          this.unregisterTurnAbort(sessionId, opened.runState.runId);
           releaseMintedRun?.();
         }
       } finally {
@@ -1080,7 +1080,7 @@ export class Runtime {
           throw error;
         } finally {
           opts.abortSignal?.removeEventListener('abort', cancel);
-          this.unregisterTurnAbort(sessionId, pendingAbortKey);
+          unregister();
         }
       },
       runId: runIdPromise,
@@ -1242,26 +1242,7 @@ export class Runtime {
   }
 
   abortSession(sessionId: string, reason?: string): void {
-    const keys = this.sessionAbortKeys.get(sessionId);
-    if (!keys) return;
-    for (const key of [...keys]) {
-      this.activeTurnAborts.get(key)?.abort(reason);
-    }
-  }
-
-  private registerTurnAbort(sessionId: string, key: string, controller: AbortController): void {
-    this.activeTurnAborts.set(key, controller);
-    const keys = this.sessionAbortKeys.get(sessionId) ?? new Set<string>();
-    keys.add(key);
-    this.sessionAbortKeys.set(sessionId, keys);
-  }
-
-  private unregisterTurnAbort(sessionId: string, key: string): void {
-    this.activeTurnAborts.delete(key);
-    const keys = this.sessionAbortKeys.get(sessionId);
-    if (!keys) return;
-    keys.delete(key);
-    if (keys.size === 0) this.sessionAbortKeys.delete(sessionId);
+    this.coordinator.abortSession(sessionId, reason);
   }
 
   async replayAuditLog(
