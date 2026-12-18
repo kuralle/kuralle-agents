@@ -1,0 +1,38 @@
+# Evidence for a portable conversation loop
+
+18 December 2026 · Design review of Kuralle `552c94d` · [Original measurements and blueprint](./LUNA-LOOP.md)
+
+**Kuralle should decide whether a turn needs another model request.** A provider can report a finish reason, a tool can request approval, and a host can deliver a wake. Only the conversation engine sees all three plus the current flow and its outstanding fields. The comparisons below explain the design choices. They are not performance measurements or claims about shipped features.
+
+## Who should continue the turn?
+
+| Source | What the implementation does | Decision for Kuralle |
+| --- | --- | --- |
+| [Pi agent loop](https://github.com/earendil-works/pi/blob/main/packages/agent/src/agent-loop.ts) | Checks steering input after preparation and tool execution. It polls follow-ups when the inner loop would otherwise finish. | Retain the distinction when removing Pi. A correction can change the next step. A follow-up gets a new turn after the current turn settles. Check again after slow preparation to avoid starting obsolete inference. |
+| [Vercel ToolLoopAgent](https://github.com/vercel/ai/blob/main/packages/ai/src/agent/tool-loop-agent.ts) and [loop control](https://ai-sdk.dev/docs/agents/loop-control) | The agent configures its own stop condition and delegates streaming to the generation layer. | Use one streaming model step per decision. Keep tool execution behind Kuralle policy and journaling. A completed extraction or handoff ends the step chain immediately. |
+| [TanStack AI chat implementation](https://github.com/TanStack/ai/blob/main/packages/ai/src/activities/chat/index.ts) | Combines a model-iteration limit with a finish-reason check. Server tools default to parallel execution. | Budget inference separately from tool effects. Preserve the existing opt-in parallelism for independent tools. Account for each requested call, even when several arrive in one response. |
+| [LangGraph interrupts](https://github.com/langchain-ai/docs/blob/main/src/oss/langgraph/interrupts.mdx) | Resuming an interrupt can re-enter a node and repeat earlier side effects. | Persist the exact pending operation, argument digest and approval ID before yielding. Duplicate delivery must not execute it twice. Reject a decision if its arguments or owning run changed. |
+
+A useful ordering test starts a read, injects a correction before the read returns, then releases the old response. Assert that no obsolete delta, tool dispatch or final reply follows the correction. Repeat with an irreversible write already in flight. Record its outcome even if its response must be hidden. This distinction matters because cancellation can leave partial effects, as illustrated by [Node's abortable file writes](https://nodejs.org/docs/latest-v22.x/api/fs.html#fspromiseswritefilefile-data-options).
+
+## One journal across two hosts
+
+[Cloudflare's runtime](https://developers.cloudflare.com/agents/runtime/) composes routing and lifecycle capabilities on a Durable Object. Its [Flue deployment](https://blog.cloudflare.com/agents-platform-flue-sdk/) uses fiber checkpoints to let the harness decide how to resume. [Durable Object alarms](https://developers.cloudflare.com/durable-objects/api/alarms/) can run more than once. An alarm or fiber recovery callback should therefore carry an identifier and cursor back to Kuralle. The journal decides which work remains. Existing chat deployments can retain their transport and message storage.
+
+A Node worker can receive the same wake from a job queue. At the baseline, [the lease wrapper](../../packages/core/src/runtime/durable/runLease.ts) refreshed a timestamp on state writes. A timestamp alone cannot prevent a stalled former owner from writing after a takeover. A store can use a conditional update on the expected revision and ownership token, then check which row was actually changed with [PostgreSQL RETURNING](https://www.postgresql.org/docs/current/sql-update.html). Exercise takeover with two independently running workers.
+
+[Architecture Patterns with Python, chapter 6](https://www.cosmicpython.com/book/chapter_06_uow.html) describes a unit of work as the boundary of an atomic local update. A remote payment cannot share that transaction. In [Kuralle's execution context](../../packages/core/src/runtime/ctx.ts) at the baseline, an existing running step could invoke its tool again. The dangerous interval begins after the remote service commits and ends when Kuralle saves its result.
+
+* [Amazon's Builders' Library](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/) explains why identical arguments can represent two intentional requests. Identify the logical operation once, scope it by caller and run, and preserve its key across retries. Keep the argument digest to detect changed intent.
+* [Stripe's API](https://docs.stripe.com/api/idempotent_requests) illustrates why a remote key's retention period matters. After a crash, replay a completed record locally. Reconcile an uncertain mutation against the remote service, or retry with the original key only within the provider's guarantee. If neither is possible, pause for review.
+* The decisive fault-injection case kills the host after the external service accepts a write and before local finalization. Restart, deliver the same wake twice and count actual remote commits. Then submit the same arguments as a new intentional request. The expected counts are one and then two.
+
+## Testing local extraction without selecting easy successes
+
+Kuralle's [slot resolvers](../../packages/core/src/flow/slotResolution.ts) operate on configured fields. A structured payload lookup, a bounded number and a finite choice have different evidence requirements. A number in a sentence can be a price, a quantity or a date. An enum mention can be a question. The [selective prediction literature](https://papers.neurips.cc/paper/2017/hash/4a8423d5e91fda00bb7e46540e2b0cf1-Abstract.html) motivates measuring both the error rate among accepted predictions and the fraction of cases receiving a prediction.
+
+A reproducible external check can use Google's [Schema-Guided Dialogue release](https://github.com/google-research-datasets/dstc8-schema-guided-dialogue). Freeze the corpus revision and split before tuning. Derive candidate values only from declared categorical slots. Evaluate every eligible user frame, including frames where none of those fields was supplied. Compare each assignment to the change in the service's labeled state. Report repeated values separately when a user reconfirms existing state. A state change can also come from context, so this is a proxy for extraction. Giving the resolver the correct service and pending fields assumes routing has already succeeded.
+
+Publish per-domain counts of correct, wrong, unsupported and abstained assignments. Show precision among assignments, recall of labeled changes, and the share of full turns that could safely skip inference. Define zero denominators as unavailable. Measure actual avoided calls in a separate runtime replay. An individual field hit can still leave other fields unresolved. Add negations, corrections, unrelated numbers and mixed question/answer turns as a separate adversarial suite. Never count a silent abstention as successful task completion.
+
+[Anthropic's evaluation guide](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) recommends checking real outcomes and consistency across trials. For this loop, compare the saved state, authorized effects, emitted answer, first visible text and request count on the same inputs. A shorter trace with a fabricated order is a failure.
