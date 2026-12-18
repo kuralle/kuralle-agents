@@ -81,7 +81,7 @@ export default function PharmacyChat() {
           <p>One agent definition. Durable Cloudflare state. A hosted Next.js surface. Skills arrive only when the job calls for them.</p>
         </div>
         <dl className="substrates">
-          <div><dt>Runtime</dt><dd>Pi + Kuralle</dd></div>
+          <div><dt>Runtime</dt><dd>Kuralle</dd></div>
           <div><dt>Conversation</dt><dd>Durable Object</dd></div>
           <div><dt>Workspace</dt><dd>SQLite + mounts</dd></div>
           <div><dt>Skills</dt><dd>Filesystem packages</dd></div>

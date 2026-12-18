@@ -3,7 +3,7 @@ export const KNOWLEDGE_DOCUMENTS = [
     id: 'kuralle-runtime',
     title: 'Kuralle runtime boundary',
     category: 'runtime',
-    content: 'Kuralle separates durable orchestration from the channel driver. Sessions, approvals, tools, traces, routing, and replay belong to the runtime; Pi or Core\'s built-in AI SDK loop can drive the same agent definition.',
+    content: 'Kuralle separates durable orchestration from the channel driver. Sessions, approvals, tools, traces, routing, and replay belong to the runtime.',
   },
   {
     id: 'durable-approvals',

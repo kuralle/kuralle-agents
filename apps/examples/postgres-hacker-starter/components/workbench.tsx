@@ -125,7 +125,7 @@ export function Workbench() {
           </div>
 
           <section className="grid grid-cols-2 border-b-2 border-foreground text-[10px] uppercase tracking-[0.12em]">
-            <div className="border-r border-foreground p-3"><span className="block text-muted-foreground">Driver</span><strong>{bootstrap?.driver === 'ai-sdk' ? 'AI SDK' : 'PI'}</strong></div>
+            <div className="border-r border-foreground p-3"><span className="block text-muted-foreground">Driver</span><strong>{bootstrap?.driver ?? '…'}</strong></div>
             <div className="p-3"><span className="block text-muted-foreground">Store</span><strong>Postgres</strong></div>
           </section>
 

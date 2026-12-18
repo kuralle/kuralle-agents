@@ -16,4 +16,4 @@ All draft claims must be grounded in named files below `/sources`. Style lint re
 
 ## Runtime
 
-The example runs in Kuralle’s terminal UI. Pi is the default model driver. Setting `KURALLE_DRIVER=ai-sdk` selects Core's built-in AI SDK driver without changing the agent definition, tools, workspace, approvals, or skills.
+The example runs in Kuralle’s terminal UI.
