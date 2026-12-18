@@ -1,5 +1,7 @@
 # Choosing a Kuralle conversation path
 
+[December 18 Luna results, extraction fix and portable loop design](../LUNA-LOOP.md)
+
 **Historical baseline.** [See the runtime changes and paired measurements](./CHANGES.md). To reproduce the original behavior and example flags, use commit `e10be21`.
 
 December 17, 2026 · core `8005ee5` · Bun 1.3.10 · AI SDK 7.0.74
