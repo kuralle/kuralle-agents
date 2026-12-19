@@ -49,6 +49,14 @@ function eventFromData(data: string): StreamPart | undefined {
     const parsed = JSON.parse(data) as WireEvent;
     if (isStreamPart(parsed)) return parsed;
     if (typeof parsed.type !== 'string') return undefined;
+    if (parsed.type === 'data-kuralle-control') {
+      const data = parsed.data as { event?: string } | undefined;
+      if (data?.event === 'paused' || data?.event === 'interrupted') {
+        const { event, ...payload } = data;
+        return partFromWire(event, payload);
+      }
+      return undefined;
+    }
     return partFromWire(parsed.type, parsed.payload ?? flatChunkFields(parsed));
   } catch {
     return undefined;
@@ -102,6 +110,7 @@ export function consumeCloudflareBody(
 ): void {
   const part = eventFromData(source);
   if (!part) {
+    if (!sseState.buffer && source.trimStart().startsWith('{')) return;
     consumeSse(source, sseState, onPart);
     return;
   }

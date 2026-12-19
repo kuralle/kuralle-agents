@@ -20,7 +20,7 @@ import {
   readNdjsonEventStream,
   sessionRouteBase,
 } from './shared.js';
-import { consumeCloudflareBody, flushSseBuffer } from './frame-parser.js';
+import { consumeCloudflareBody, flushSseBuffer, parseJsonTurnResponse } from './frame-parser.js';
 
 const DEFAULT_TIMEOUT_MS = 90_000;
 
@@ -46,17 +46,6 @@ function httpOrigin(target: CloudflareTarget): string {
   return base.toString().replace(/\/$/, '');
 }
 
-function assistantText(messages: unknown): { text: string; count?: number } {
-  if (!Array.isArray(messages)) return { text: '' };
-  const assistant = [...messages].reverse().find((message) => (
-    typeof message === 'object' && message !== null && (message as { role?: unknown }).role === 'assistant'
-  )) as { parts?: Array<{ type?: string; text?: string }> } | undefined;
-  return {
-    text: assistant?.parts?.filter((part) => part.type === 'text').map((part) => part.text || '').join('') || '',
-    count: messages.length,
-  };
-}
-
 export class CloudflareSession implements Session {
   readonly id: string;
   private readonly attachCursor: AttachCursor;
@@ -71,12 +60,37 @@ export class CloudflareSession implements Session {
   }
 
   async send(message: string | UserInputContent, opts?: SendOptions): Promise<TurnResponse> {
-    const text = typeof message === 'string' ? message : '';
-    return this.runWebSocketTurn(text, opts);
+    const parts = typeof message === 'string' ? [{ type: 'text', text: message }] : message.map(part => {
+      if (part.type === 'text') return part;
+      const data = part.type === 'file' ? part.data : part.image;
+      if (typeof data !== 'string' && !(data instanceof URL)) throw new Error('Use a URL for file inputs.');
+      return { type: 'file', url: String(data), mediaType: part.mediaType, filename: part.type === 'file' ? part.filename : undefined };
+    });
+    return this.runWebSocketTurn(parts, opts);
   }
 
-  async respond(_responses: InputResponse[], _opts?: SendOptions): Promise<TurnResponse> {
-    throw new Error('respond() is not supported on the Cloudflare transport yet.');
+  async respond(responses: InputResponse[], opts?: SendOptions): Promise<TurnResponse> {
+    if (responses.length !== 1) throw new Error('A single pending request must be answered per turn.');
+    const { requestId, decision, signalName, reason, payload } = responses[0]!;
+    const target = this.target;
+    const sessionId = this.id;
+    async function* execute(): AsyncGenerator<LoggedEvent> {
+      const url = new URL(websocketOrigin(target, sessionId).pathname + '/resume', httpOrigin(target));
+      const response = await fetch(url, {
+        method: 'POST', headers: { ...authHeaders(target.auth), 'content-type': 'application/json' },
+        signal: opts?.abortSignal ?? AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+        body: JSON.stringify({
+          requestId, signalId: opts?.idempotencyKey ?? randomUUID(),
+          name: decision === undefined ? signalName ?? '__signal' : '__approval',
+          decision, reason, payload,
+        }),
+      });
+      if (!response.ok) throw new Error(`Cloudflare resume failed (${response.status})`);
+      const sequencer = new EventSequencer();
+      for (const part of parseJsonTurnResponse(await response.json() as { response?: string })) yield sequencer.logged(part);
+      yield sequencer.logged({ channel: 'client', type: 'done', payload: { sessionId } });
+    }
+    return createTurnResponse(execute(), sessionId);
   }
 
   async cancel(reason?: string): Promise<void> {
@@ -139,98 +153,70 @@ export class CloudflareSession implements Session {
     return response.json() as Promise<{ events: LoggedEvent[]; cursor: Cursor }>;
   }
 
-  private runWebSocketTurn(message: string, opts?: SendOptions): Promise<TurnResponse> {
-    const target = this.target;
-    const sessionId = this.id;
-    const timeoutMs = DEFAULT_TIMEOUT_MS;
-
+  private runWebSocketTurn(parts: unknown[], opts?: SendOptions): TurnResponse {
+    const { target, id: sessionId } = this;
     async function* execute(): AsyncGenerator<LoggedEvent> {
-      const sequencer = new EventSequencer();
-      const base = websocketOrigin(target, sessionId);
-      const parts: StreamPart[] = [];
-      const sseState = { buffer: '' };
-      let persisted: { text: string; count?: number } | undefined;
-      let done = false;
-
-      await new Promise<void>((resolve, reject) => {
-        const ws = new WebSocket(base);
-        const requestId = randomUUID();
-        const userMessage = {
-          id: randomUUID(), role: 'user', parts: [{ type: 'text', text: message }],
-        };
-        let settled = false;
-
-        const finish = () => {
-          if (settled || !done) return;
-          settled = true;
-          clearTimeout(timeout);
-          ws.close();
-          resolve();
-        };
-        const timeout = setTimeout(() => {
-          if (settled) return;
-          settled = true;
-          ws.terminate();
-          reject(new Error(`Cloudflare hosted chat timed out after ${timeoutMs}ms.`));
-        }, timeoutMs);
-
-        ws.once('open', () => {
-          ws.send(JSON.stringify({
-            type: 'cf_agent_use_chat_request',
-            id: requestId,
-            init: {
-              method: 'POST',
-              body: JSON.stringify({
-                id: requestId,
-                messages: [userMessage],
-                trigger: 'submit-message',
-              }),
-            },
-          }));
-        });
-        ws.on('message', (raw) => {
-          let frame: Record<string, unknown>;
-          try { frame = JSON.parse(String(raw)) as Record<string, unknown>; } catch { return; }
-          const type = String(frame.type || '').toLowerCase();
-          if (type === 'cf_agent_use_chat_response') {
-            if (typeof frame.body === 'string' && frame.body) {
-              consumeCloudflareBody(frame.body, sseState, (part) => parts.push(part));
+      const signal = opts?.abortSignal;
+      signal?.throwIfAborted();
+      const requestId = randomUUID();
+      const sequencer = new EventSequencer(requestId);
+      const state = { buffer: '' };
+      const ws = new WebSocket(websocketOrigin(target, sessionId));
+      const stream = new ReadableStream<LoggedEvent>({
+        start(controller) {
+          let closed = false;
+          const finish = (error?: unknown) => {
+            if (closed) return;
+            closed = true;
+            clearTimeout(timer);
+            signal?.removeEventListener('abort', abort);
+            if (error) controller.error(error);
+            else controller.close();
+            ws.close();
+          };
+          const abort = () => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ id: requestId, type: 'cf_agent_chat_request_cancel' }));
             }
+            finish(signal?.reason ?? new Error('Cloudflare turn cancelled'));
+          };
+          const timer = setTimeout(abort, DEFAULT_TIMEOUT_MS);
+          signal?.addEventListener('abort', abort, { once: true });
+          const emit = (part: StreamPart) => controller.enqueue(sequencer.logged(part));
+          ws.once('open', () => {
+            if (closed) return;
+            ws.send(JSON.stringify({
+              type: 'cf_agent_use_chat_request', id: requestId,
+              init: { method: 'POST', body: JSON.stringify({
+                id: requestId, trigger: 'submit-message',
+                messages: [{ id: opts?.idempotencyKey ?? randomUUID(), role: 'user', parts }],
+              }) },
+            }));
+          });
+          ws.on('message', raw => {
+            if (closed) return;
+            let frame: Record<string, unknown>;
+            try { frame = JSON.parse(String(raw)); } catch { return; }
+            if (frame?.type !== 'cf_agent_use_chat_response' || frame.id !== requestId) return;
+            if (frame.error || frame.outcome === 'recovering') return finish(new Error('Cloudflare turn did not complete'));
+            if (typeof frame.body === 'string' && frame.body) consumeCloudflareBody(frame.body, state, emit);
             if (frame.done === true) {
-              flushSseBuffer(sseState, (part) => parts.push(part));
-              done = true;
-              setTimeout(finish, 120);
+              flushSseBuffer(state, emit);
+              emit({ channel: 'client', type: 'done', payload: { sessionId } });
+              finish();
             }
-          } else if (type === 'cf_agent_chat_messages') {
-            persisted = assistantText(frame.messages);
-            if (done) finish();
-          }
-        });
-        ws.once('error', (error) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timeout);
-          reject(error);
-        });
-        ws.once('close', () => {
-          if (!settled && done) finish();
-        });
+          });
+          ws.once('error', finish);
+          ws.once('close', () => finish(new Error('Cloudflare connection closed before completion')));
+        },
       });
-
-      if (persisted?.text) {
-        const id = 'persisted';
-        yield sequencer.logged({ channel: 'client', type: 'text-start', payload: { id } });
-        yield sequencer.logged({ channel: 'client', type: 'text-delta', payload: { id, delta: persisted.text } });
-        yield sequencer.logged({ channel: 'client', type: 'text-end', payload: { id } });
-      } else {
-        for (const part of parts) {
-          yield sequencer.logged(part);
-        }
+      try {
+        for await (const event of stream) yield event;
+      } finally {
+        ws.close();
       }
-      yield sequencer.logged({ channel: 'client', type: 'done', payload: { sessionId } });
     }
-
-    return Promise.resolve(createTurnResponse(execute(), sessionId));
+    return createTurnResponse(execute(), sessionId);
   }
 }
 
