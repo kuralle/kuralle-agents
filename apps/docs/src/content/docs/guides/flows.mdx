@@ -75,7 +75,31 @@ const getDate = collect({
 
 A collect node **never speaks model-authored text**. The extraction turn is non-speaking; the user-facing question is the deterministic `ask(missing, state)` — or, when `ask` is omitted, a safe default built from the missing field names. That is a structural backstop: the model cannot narrate a downstream outcome ("order placed", "payment taken") from inside a collect. The optional `instructions(missing, state)` is extraction-only guidance for the non-speaking turn and is never shown to the user. `onComplete` is called when all required fields are collected and returns the next node.
 
-`resolvers` declares deterministic tier-0 resolution for individual fields (`enum_check`, `range`, `jsonpath`): a field resolved deterministically is excluded from the model's extraction schema that turn, so the model can never guess it.
+A collect node tries configured `resolvers` for missing fields before it calls the model. A unique match removes that field from the extraction schema. A miss leaves the field for the model. Competing matches leave it for clarification. When the last field resolves locally, a deterministic reply can finish the turn without inference.
+
+```ts
+const delivery = collect({
+  id: 'delivery',
+  schema: z.object({ day: z.enum(['friday', 'saturday']) }),
+  resolvers: [{
+    field: 'day', kind: 'enum_check', values: ['friday', 'saturday'],
+    aliases: {
+      friday: ['viernes', 'வெள்ளி', 'සිකුරාදා'],
+      saturday: ['sábado', 'சனி', 'සෙනසුරාදා'],
+    },
+  }],
+  ask: () => '¿Viernes o sábado?',
+  onComplete: () => ({ end: 'scheduled' }),
+});
+```
+
+`enum_check` compares a complete answer after whitespace trimming, NFC normalization and case folding. Supply a BCP 47 `locale` for language-specific casing. Translations are declared by the application. Use `verbatimFields` only when the canonical value itself must appear in the message.
+
+`range` expects a complete number, supports Unicode decimal digits and uses a period for a decimal point. `jsonpath` reads the supplied input or state. Validate the source of that data before using it for consequential actions.
+
+**Migration.** Earlier releases could accept a prefix or a single mention inside a sentence. Specify `match: 'mention'` on an enum or range to opt into sentence matching. A mention can be a question or a negation. The English negation heuristic cannot resolve arbitrary languages. Prefer the complete-answer default for a direct question, and use model extraction for free-form messages.
+
+A `confirmGate` can supply `answers: { affirm: ['sí', 'はい'], decline: ['no', 'いいえ'] }`. This replaces its built-in vocabulary. A question, a conflicting translation or an unknown reply takes the ambiguous branch. Tool approval still requires an authorized signal.
 
 `verbatimFields` names the fields the user must supply in their own words — an account id, an order number, a name. A model-extracted value for one of those is dropped when the user's turn does not contain it, so the model cannot invent an identifier nobody gave it. Guard only the fields that are quoted rather than normalised. Extraction is meant to rewrite what the user said — `next Friday` becomes an ISO date, `forty dollars` becomes `40`, a spoken complaint becomes a written summary — and a value picked from a list or button reply never appears in the turn text at all. Guarding those drops correct answers, and a dropped required field keeps the node re-asking until `maxTurns` runs out.
 

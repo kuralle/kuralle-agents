@@ -26,7 +26,7 @@ const echo = defineTool({
 
 ## Wiring a tool to an agent
 
-Pass your effect tools as a single `tools` record on the agent. The runtime makes them model-visible (deriving the AI SDK `ToolSet` for you) *and* registers the executors so calls — whether the model issues them or a flow node calls them by name — route through the effect log for exactly-once replay.
+Pass your effect tools as a single `tools` record on the agent. The runtime makes them model-visible (deriving the AI SDK `ToolSet` for you) *and* registers the executors so calls — whether the model issues them or a flow node calls them by name — route through the effect log for replay of completed calls.
 
 ```typescript
 import { defineAgent } from '@kuralle-agents/core';
@@ -59,13 +59,15 @@ buildToolSet({ echo, lookup_order })
 //   inputSchema — the shape the model needs to know a tool exists and how to call it.
 ```
 
-It copies each tool's `name`, `description`, and `input` schema into the `ToolSet`. It deliberately does **not** copy `execute` — the AI SDK entry is schema-only; the actual execution runs through the runtime, which routes every model-issued call through the durable effect log for exactly-once replay.
+It copies each tool's `name`, `description`, and `input` schema into the `ToolSet`. It deliberately does **not** copy `execute` — the AI SDK entry is schema-only; the actual execution runs through the runtime, which routes every model-issued call through the durable effect log for replay of completed calls.
 
 ## Durable execution
 
-Every tool call is keyed in an append-only effect log. The runtime checks that key before calling `execute` — if the call already ran, it returns the logged result without calling `execute` again.
+Kuralle journals an intent before calling a tool. A completed call reuses the saved result unless the tool has `replay: false`. Tools receive the journal key as `ctx.effectKey`, including after approval. Forward it to a remote API that supports idempotency.
 
-This means a payment tool won't charge twice if the turn fails mid-execution, and a booking tool won't double-book a slot.
+If the worker stops between the remote commit and local finalization, the journal may contain only the intent. Kuralle raises `UncertainEffectError` for an unfinished tool. Use the error's `effectKey` to check the remote service, then reconcile that step in the run store. Automatic retry requires `retryPending: true` on an operation that is safe to repeat, such as a read or a request deduplicated by the remote service. An explicit journal key alone cannot provide that guarantee.
+
+Set `interruptible: false` on writes that must settle after a correction. The configured tool timeout still applies. A transport timeout or failed remote API call can also leave a write uncertain, so use the service's reconciliation mechanism.
 
 ## Parallel execution
 

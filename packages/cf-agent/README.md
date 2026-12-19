@@ -114,3 +114,35 @@ Chat, scheduled wakes and resumed approvals share the Kuralle runtime configurat
 - [`@kuralle-agents/core`](https://www.npmjs.com/package/@kuralle-agents/core) — runtime and agent primitives.
 - [`@kuralle-agents/hono-server`](https://www.npmjs.com/package/@kuralle-agents/hono-server) — HTTP/SSE router for Node.js or Bun.
 - [Cloudflare Agents SDK](https://developers.cloudflare.com/agents/)
+
+## Plain Durable Object host
+
+Use `createDurableRuntime` when your own host already handles routing and transport. The example assumes the outer Worker authenticates each caller and routes a tenant and thread to one named Durable Object. The Durable Object ID supplies the session key. The [Workers integration test](vitest/workerd-parity.test.ts) exercises the same lifecycle boundary.
+
+```ts
+import { DurableObject } from 'cloudflare:workers';
+import { Lifecycle } from 'agents/lifecycle';
+import { createDurableRuntime, createSqlExecutor } from '@kuralle-agents/cf-agent';
+import { support } from './support.js';
+
+export class Thread extends DurableObject {
+  readonly lifecycle = Lifecycle.install(this);
+  private readonly thread = this.ctx.id.toString();
+  private readonly runtime = createDurableRuntime(
+    createSqlExecutor(this.ctx.storage.sql), this.thread,
+    { agents: [support], defaultAgentId: support.id },
+  );
+
+  async onRequest(request: Request) {
+    const runtime = await this.runtime;
+    return runtime.run({
+      sessionId: this.thread,
+      input: await request.text(),
+      idempotencyKey: request.headers.get('idempotency-key') ?? undefined,
+      abortSignal: request.signal,
+    }).toUIMessageStreamResponse({ sessionId: this.thread });
+  }
+}
+```
+
+This host uses the SQL journal for history. A chat deployment using `KuralleAgent` keeps AIChatAgent's history and socket resume. A bare host must register its own alarms, recovery callbacks or other capabilities with Cloudflare as needed. For a Node process use the same agent with `createRuntime` from core and provide persistent stores if sessions must survive process restarts.
