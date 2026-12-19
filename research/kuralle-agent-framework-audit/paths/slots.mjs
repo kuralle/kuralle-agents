@@ -9,7 +9,7 @@ const read = name => JSON.parse(readFileSync(join(dir, name), 'utf8'));
 const services = new Map(read('schema.json').map(service => [
   service.service_name,
   service.slots.filter(s => s.is_categorical).map(s => ({
-    kind: 'enum_check', field: s.name, values: s.possible_values,
+    kind: 'enum_check', match: process.argv[3] ?? 'answer', field: s.name, values: s.possible_values,
   })),
 ]));
 const stats = new Map();

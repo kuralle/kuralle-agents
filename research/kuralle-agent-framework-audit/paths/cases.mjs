@@ -727,7 +727,7 @@ export async function runCase(name, config) {
           schema: z.object(fields),
           required: Object.keys(fields),
           resolvers: local
-            ? [{ kind: 'enum_check', field: 'day', values: ['friday', 'saturday'] }]
+            ? [{ kind: 'enum_check', match: 'mention', field: 'day', values: ['friday', 'saturday'] }]
             : undefined,
           instructions: () => 'Call submit_order_data with all known fields and null for unknown ones.',
           ask: () => ask,

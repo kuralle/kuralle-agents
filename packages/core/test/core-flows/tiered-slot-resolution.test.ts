@@ -118,7 +118,7 @@ describe('tier 0 deterministic resolvers', () => {
       id: 'intake',
       schema: z.object({ origin: z.string(), destination: z.string() }),
       required: ['origin', 'destination'],
-      resolvers: ['origin', 'destination'].map(field => ({ field, kind: 'enum_check' as const, values })),
+      resolvers: ['origin', 'destination'].map(field => ({ field, kind: 'enum_check' as const, match: 'mention' as const, values })),
       onComplete: () => ({ end: 'done' }),
     });
     const driver = spyDriver({});
@@ -138,7 +138,7 @@ describe('tier 0 deterministic resolvers', () => {
       id: 'intake',
       schema: z.object({ partySize: z.number() }),
       required: ['partySize'],
-      resolvers: [{ field: 'partySize', kind: 'range', min: 1, max: 20 }],
+      resolvers: [{ field: 'partySize', kind: 'range', match: 'mention', min: 1, max: 20 }],
       onComplete: () => ({ end: 'done' }),
     });
 
@@ -212,7 +212,7 @@ describe('literal fields', () => {
       const node = collect({
         id: 'intake', schema: z.object({ item: z.string(), day: z.string() }),
         verbatimFields: ['item', 'day'],
-        resolvers: [{ kind: 'enum_check', field: 'day', values: ['friday'] }],
+        resolvers: [{ kind: 'enum_check', match: 'mention', field: 'day', values: ['friday'] }],
         onComplete: () => ({ end: 'done' }),
       });
       const driver = spyDriver({ submit: { item: 'rice', day: 'friday' } });
@@ -247,8 +247,8 @@ describe('tiered collect fixtures', () => {
       }),
       required: ['urgency', 'partySize', 'email'],
       resolvers: [
-        { field: 'urgency', kind: 'enum_check', values: [...URGENCY] },
-        { field: 'partySize', kind: 'range', min: 1, max: 20 },
+        { field: 'urgency', kind: 'enum_check', match: 'mention', values: [...URGENCY] },
+        { field: 'partySize', kind: 'range', match: 'mention', min: 1, max: 20 },
         { field: 'email', kind: 'jsonpath', path: 'input.email' },
       ],
       onComplete: () => ({ end: 'done' }),
@@ -367,7 +367,7 @@ describe('tiered collect fixtures', () => {
       id: 'intake',
       schema: z.object({ urgency: z.enum(URGENCY) }),
       required: ['urgency'],
-      resolvers: [{ field: 'urgency', kind: 'enum_check', values: [...URGENCY] }],
+      resolvers: [{ field: 'urgency', kind: 'enum_check', match: 'mention', values: [...URGENCY] }],
       onComplete: () => ({ end: 'done' }),
     });
     const parts: StreamPart[] = [];
@@ -411,5 +411,68 @@ describe('tiered collect fixtures', () => {
     if (node?.kind === 'collect') {
       expect(node.resolvers).toEqual([{ field: 'urgency', kind: 'enum_check', values: ['urgent'] }]);
     }
+  });
+});
+
+describe('multilingual answers', () => {
+  const node = collect({
+    id: 'intake',
+    schema: z.object({ day: z.enum(['friday', 'sunday']) }),
+    resolvers: [{
+      field: 'day', kind: 'enum_check', values: ['friday', 'sunday'],
+      aliases: { friday: ['viernes', 'vendredi', 'வெள்ளி', '金曜日', 'සිකුරාදා', 'الجمعة', 'sexta-feira', '休み'], sunday: ['休み'] },
+    }],
+    onComplete: () => ({ end: 'done' }),
+  });
+  for (const userText of ['VIERNES', 'සිකුරාදා', 'vendredi', 'வெள்ளி', '金曜日', 'الجمعة', 'sexta-feira']) {
+    it(`maps ${userText} to the declared value without inference`, async () => {
+      const driver = spyDriver({});
+      const { runState } = await runCollect({ node, userText, driver });
+      expect(getCollectData(runState.state, 'intake')).toEqual({ day: 'friday' });
+      expect(driver.extractionCalls).toBe(0);
+    });
+  }
+  for (const userText of ['pas vendredi', 'viernes no', '金曜日ではない', 'வெள்ளி இல்லை', 'الجمعة؟', 'Friday වෙනුවට Sunday']) {
+    it(`leaves ${userText} to the model`, async () => {
+      const driver = spyDriver({});
+      const { runState } = await runCollect({ node, userText, driver });
+      expect(driver.extractionCalls).toBe(1);
+      expect(getCollectData(runState.state, 'intake')).toEqual({});
+    });
+  }
+  it('compares equivalent Unicode spelling and respects Turkish casing', async () => {
+    const city = collect({
+      id: 'intake', schema: z.object({ city: z.string() }),
+      resolvers: [{ field: 'city', kind: 'enum_check', locale: 'tr', values: ['İzmir', 'São Paulo'] }],
+      onComplete: () => ({ end: 'done' }),
+    });
+    for (const [userText, expected] of [['İZMİR', 'İzmir'], ['Sa\u0303o Paulo', 'São Paulo']] as const) {
+      const driver = spyDriver({});
+      const { runState } = await runCollect({ node: city, userText, driver });
+      expect(getCollectData(runState.state, 'intake')).toEqual({ city: expected });
+      expect(driver.extractionCalls).toBe(0);
+    }
+  });
+  it('asks for clarification on a shared translation', async () => {
+    const driver = spyDriver({});
+    const { runState } = await runCollect({ node, userText: '休み', driver });
+    expect(getCollectData(runState.state, 'intake')).toEqual({});
+    expect(driver.extractionCalls).toBe(0);
+  });
+  it('supports non-ASCII decimal digits without pulling a number out of a sentence', async () => {
+    const count = collect({
+      id: 'intake', schema: z.object({ size: z.number() }),
+      resolvers: [{ field: 'size', kind: 'range', min: 1, max: 20 }],
+      onComplete: () => ({ end: 'done' }),
+    });
+    for (const userText of ['١٢', '१२', '১২', '１２']) {
+      const driver = spyDriver({});
+      const { runState } = await runCollect({ node: count, driver, userText });
+      expect(getCollectData(runState.state, 'intake')).toEqual({ size: 12 });
+      expect(driver.extractionCalls).toBe(0);
+    }
+    const driver = spyDriver({});
+    await runCollect({ node: count, driver, userText: 'الساعة ١٢' });
+    expect(driver.extractionCalls).toBe(1);
   });
 });

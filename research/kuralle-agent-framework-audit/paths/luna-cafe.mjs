@@ -35,7 +35,7 @@ function createCafe({ model, sessionStore, resolveDays, requireEvidence, onTool 
     required: ['item', 'day'],
     maxTurns: 6,
     verbatimFields: requireEvidence ? ['item', 'day'] : undefined,
-    resolvers: resolveDays ? [{ kind: 'enum_check', field: 'day', values: weekdays }] : undefined,
+    resolvers: resolveDays ? [{ kind: 'enum_check', match: 'mention', field: 'day', values: weekdays }] : undefined,
     ask: (missing) =>
       missing.length === 2
         ? 'What would you like and which day?'

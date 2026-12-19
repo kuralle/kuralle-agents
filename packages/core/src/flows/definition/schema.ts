@@ -44,6 +44,9 @@ const collectResolverSpecSchema = z.discriminatedUnion('kind', [
     .object({
       field: z.string().min(1),
       kind: z.literal('enum_check'),
+      aliases: z.record(z.string(), z.array(z.string().min(1))).optional(),
+      locale: z.string().min(1).optional(),
+      match: z.enum(['answer', 'mention']).optional(),
       values: z.array(z.string().min(1)).min(1),
     })
     .strict(),
@@ -51,6 +54,7 @@ const collectResolverSpecSchema = z.discriminatedUnion('kind', [
     .object({
       field: z.string().min(1),
       kind: z.literal('range'),
+      match: z.enum(['answer', 'mention']).optional(),
       min: z.number().optional(),
       max: z.number().optional(),
     })

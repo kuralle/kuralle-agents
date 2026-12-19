@@ -21,20 +21,22 @@ export function resolveDeterministicSlots(
   }
 
   const evidence = new Map<string, string>();
+  const userText = args.userText.normalize('NFC').trim();
   const negated = /\b(?:not|never|except|without|no)\b|n['’]t\b/i.test(args.userText);
   for (const spec of node.resolvers) {
     const { field } = spec;
     if (!missing.has(field)) continue;
-    const outcome = applyResolver(spec, args.userText, args.state);
+    const outcome = applyResolver(spec, userText, args.state);
     if (outcome.kind === 'miss') continue;
     missing.delete(field);
-    if (outcome.kind === 'ambiguous' || (spec.kind !== 'jsonpath' && negated)) {
+    if (outcome.kind === 'ambiguous' || (spec.kind !== 'jsonpath' && spec.match === 'mention' && negated)) {
       ambiguous.push(field);
       continue;
     }
-    if (spec.kind !== 'jsonpath') {
+    if (outcome.evidence !== undefined) {
+      if (node.verbatimFields?.includes(field) && !valueHasProvenance(outcome.value, userText)) continue;
       // A single "Boston" cannot establish both ends of a trip.
-      const key = String(outcome.value).trim().toLowerCase();
+      const key = outcome.evidence;
       const prior = evidence.get(key);
       if (prior !== undefined) {
         if (Object.hasOwn(resolved, prior)) {
@@ -84,13 +86,13 @@ function valueHasProvenance(value: unknown, sourceText: string): boolean {
     return extractNumbers(sourceText).some((n) => n === value);
   }
   if (typeof value === 'string' || typeof value === 'boolean') {
-    const needle = String(value).trim().toLowerCase();
+    const needle = String(value).trim().normalize('NFC').toLowerCase();
     if (!needle) {
       return false;
     }
-    const text = sourceText.toLowerCase();
+    const text = sourceText.normalize('NFC').toLowerCase();
     // A shorter word inside another word (e.g. 'rice' in 'price') is not a quote.
-    const word = /[\p{L}\p{N}_]/u;
+    const word = /[\p{L}\p{N}\p{M}_]/u;
     for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) {
       if (word.test(needle[0]!) && word.test(text[i - 1] ?? '')) continue;
       if (word.test(needle.at(-1)!) && word.test(text[i + needle.length] ?? '')) continue;
@@ -102,37 +104,60 @@ function valueHasProvenance(value: unknown, sourceText: string): boolean {
 }
 
 type ResolverOutcome =
-  | { kind: 'hit'; value: unknown }
+  | { kind: 'hit'; value: unknown; evidence?: string }
   | { kind: 'ambiguous' }
   | { kind: 'miss' };
 
 function applyResolver(spec: CollectResolverSpec, userText: string, state: FlowState): ResolverOutcome {
   switch (spec.kind) {
     case 'enum_check':
-      return matchEnum(userText, spec.values);
+      return matchEnum(userText, spec);
     case 'range':
-      return matchRange(userText, spec.min, spec.max);
+      return matchRange(userText, spec);
     case 'jsonpath':
       return matchJsonPath(spec.path, state);
   }
 }
 
-function matchEnum(userText: string, values: string[]): ResolverOutcome {
-  const hits = values.filter(value => valueHasProvenance(value, userText));
-  if (!hits.length) return { kind: 'miss' };
-  if (hits.length > 1) return { kind: 'ambiguous' };
-  return { kind: 'hit', value: hits[0] };
+function matchEnum(text: string, spec: Extract<CollectResolverSpec, { kind: 'enum_check' }>): ResolverOutcome {
+  const fold = (s: string) => spec.locale ? s.toLocaleLowerCase(spec.locale) : s.toLowerCase();
+  const answer = fold(text);
+  let hit: ResolverOutcome = { kind: 'miss' };
+  for (const value of spec.values) {
+    const forms = spec.aliases && Object.hasOwn(spec.aliases, value) ? [value, ...spec.aliases[value]!] : [value];
+    for (const form of forms) {
+      const needle = fold(form.normalize('NFC').trim());
+      if (!needle || (spec.match === 'mention' ? !valueHasProvenance(needle, answer) : answer !== needle)) continue;
+      if (hit.kind === 'hit' && hit.value !== value) return { kind: 'ambiguous' };
+      hit = { kind: 'hit', value, evidence: needle };
+    }
+  }
+  return hit;
 }
 
-function matchRange(userText: string, min?: number, max?: number): ResolverOutcome {
-  const numbers = extractNumbers(userText);
+function matchRange(text: string, spec: Extract<CollectResolverSpec, { kind: 'range' }>): ResolverOutcome {
+  const { min, max } = spec;
+  const normalized = decimalDigits(text);
+  if (spec.match !== 'mention' && !/^-?\d+(?:\.\d+)?$/.test(normalized)) return { kind: 'miss' };
+  const numbers = extractNumbers(text);
   if (!numbers.some(n => (min === undefined || n >= min) && (max === undefined || n <= max))) {
     return { kind: 'miss' };
   }
-  if (numbers.length !== 1 || /[\p{L}_]\d|\d[\p{L}_]/u.test(userText)) {
+  if (numbers.length !== 1 || /[\p{L}_]\d|\d[\p{L}_]/u.test(normalized)) {
     return { kind: 'ambiguous' };
   }
-  return { kind: 'hit', value: numbers[0] };
+  return { kind: 'hit', value: numbers[0], evidence: String(numbers[0]) };
+}
+
+// Unicode decimal digits occur in consecutive groups of ten, including adjacent sets.
+function decimalDigits(text: string): string {
+  return text.replace(/\p{Nd}/gu, digit => {
+    if (digit <= '9') return digit;
+    const code = digit.codePointAt(0)!;
+    let start = code;
+    while (/\p{Nd}/u.test(String.fromCodePoint(start - 1))) start--;
+    return String((code - start) % 10);
+  });
 }
 
 function matchJsonPath(path: string, state: FlowState): ResolverOutcome {
@@ -149,7 +174,7 @@ function matchJsonPath(path: string, state: FlowState): ResolverOutcome {
 const NUMBER_RE = /-?\d+(?:,\d{3})*(?:\.\d+)?/g;
 
 export function extractNumbers(text: string): number[] {
-  const matches = text.match(NUMBER_RE);
+  const matches = decimalDigits(text).match(NUMBER_RE);
   if (!matches) {
     return [];
   }

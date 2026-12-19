@@ -44,7 +44,7 @@ it('clarifies a negated option and answers a follow-up alongside an accepted fie
   const end = reply({ id: 'end', instructions: '', response: () => 'Friday selected.', next: () => ({ end: 'ok' }) });
   const start = collect({
     id: 'order', schema: z.object({ day: z.literal('friday') }),
-    resolvers: [{ kind: 'enum_check', field: 'day', values: ['friday'] }],
+    resolvers: [{ kind: 'enum_check', match: 'mention', field: 'day', values: ['friday'] }],
     ask: () => 'Which day?', onComplete: () => end,
   });
   const flow = defineFlow({ name: 'order', description: 'Order', start, nodes: [start, end] });

@@ -31,8 +31,16 @@ export interface ConfirmGateRef {
 }
 
 export type CollectResolverSpec =
-  | { field: string; kind: 'enum_check'; values: string[] }
-  | { field: string; kind: 'range'; min?: number; max?: number }
+  | {
+      field: string;
+      kind: 'enum_check';
+      values: string[];
+      /** Accepted answer forms keyed by the canonical value. */
+      aliases?: Record<string, string[]>;
+      locale?: string;
+      match?: 'answer' | 'mention';
+    }
+  | { field: string; kind: 'range'; min?: number; max?: number; match?: 'answer' | 'mention' }
   | { field: string; kind: 'jsonpath'; path: string };
 
 export type SlotSource = 'deterministic' | 'model';
