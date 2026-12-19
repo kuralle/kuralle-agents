@@ -80,42 +80,24 @@ npx tsx examples/flows/patient-intake.ts
 
 1. Start in `@kuralle-agents/core` for primitives or runtime changes.
 2. Update types in `packages/core/src/types/`.
-3. Update `Runtime`, `FlowManager`, or drivers as needed.
-4. Add an example in `packages/core/examples/`.
-5. If config-driven, update `@kuralle-agents/config` loader (`runtimeLoader.ts`).
-6. Update `skills/kuralle-agents/` and any relevant guides.
-7. Rebuild the package and run examples to verify.
+3. Update the runtime and flow code in `packages/core/src/runtime/` and `packages/core/src/flow/` as needed.
+4. Add an example in `packages/core/examples/` and run it.
+5. Update `apps/docs/`, the package README, and `skills/kuralle-agents/`.
+6. Run `bun run docs:sync-guides`. It regenerates `packages/core/guides/`, which you should not edit by hand.
 
 ---
 
-## Builder CLI
+## Agent CLI
+
+`@kuralle-agents/cli` provides the `kuralle` command. It sends turns, runs simulations, reads traces, and builds file-authored agents:
 
 ```bash
-cd packages/builder
-npm run build
-
-# Build a pack from an .kuralle folder
-node dist/cli.js build-pack <input-dir> [output-dir] --runtime hono|cf|docker
-
-# Build starter packs
-node dist/cli.js build-pack starters/basic ./my-agent
-node dist/cli.js build-pack starters/support ./my-support --runtime cf
+kuralle send --agent ./agent.ts "Hello"
+kuralle trace --help
+kuralle build --help
 ```
 
-Full guide: `packages/builder/guide/README.md`
-
----
-
-## Config CLI
-
-```bash
-kuralle validate --config ./kuralle.jsonc
-kuralle debug
-kuralle list agents|flows|tools|skills
-kuralle copy <starter>
-```
-
-Full guide: `packages/config/guide/README.md`
+Full guide: [Use the CLI from scripts and agents](apps/docs/src/content/docs/guides/cli-agent.mdx)
 
 ---
 

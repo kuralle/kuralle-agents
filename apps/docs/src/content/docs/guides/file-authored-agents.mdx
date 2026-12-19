@@ -20,7 +20,7 @@ agent/
   instructions.md          # required
   agent.json               # serializable identity, model, and limit fields
   tools/**/*.ts
-  flows/**/*.flow.json     # or *.ts
+  flows/*.flow.json        # top level only; flows/**/*.ts may nest
   policies.ts
   skills/<name>/SKILL.md
   skills/<name>/references/**
@@ -79,7 +79,7 @@ From the repository root:
 bun packages/cli/src/cli.ts build \
   --agent apps/examples/file-agent-chat/agent \
   --target node \
-  --default-model openai/gpt-4.1-mini \
+  --default-model openai/gpt-6-luna \
   --host apps/examples/file-agent-chat/deployment.node.ts \
   --out apps/examples/file-agent-chat/.kuralle
 ```
@@ -158,7 +158,7 @@ conversation.
 
 ```bash
 kuralle build --agent ./agent --target cloudflare \
-  --default-model openai/gpt-4.1-mini \
+  --default-model openai/gpt-6-luna \
   --host ./deployment.cloudflare.ts \
   --d1-id "$D1_DATABASE_ID" --d1-name my-agent-control \
   --r2-bucket my-agent-blobs --out .kuralle

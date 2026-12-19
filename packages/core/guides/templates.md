@@ -31,7 +31,7 @@ With no arguments, the CLI asks where to create the project and which template t
 
 > **How it works**
 >
-> Templates live in the public [`kuralle/starter`](https://github.com/kuralle/starter) repo. The CLI downloads the one you pick with [`@bluwy/giget-core`](https://github.com/bluwy/giget-core) — the same downloader `create-hono` uses — pinned to the `vMAJOR.MINOR` tag that matches your CLI version, so you always get a compatible, up-to-date template. Browse or contribute templates there.
+> Templates live in the public [`kuralle/starter`](https://github.com/kuralle/starter) repo. The CLI downloads the one you pick with [`@bluwy/giget-core`](https://github.com/bluwy/giget-core) — the same downloader `create-hono` uses — pinned to a fixed revision. Each template sets its own dependency versions. The Next.js template currently uses Kuralle 0.6 and AI SDK 6, so check the generated `package.json` before you follow the current guides. Browse or contribute templates there.
 
 ## Templates
 

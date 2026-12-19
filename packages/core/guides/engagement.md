@@ -66,7 +66,7 @@ const triage = withChoices(
     id: 'triage',
     instructions: 'How can we help?',
     schema: z.object({ choice: z.string() }),
-    decide: (id) => (id === 'billing' ? billingNode : supportNode),
+    decide: ({ choice }) => (choice === 'billing' ? billingNode : supportNode),
   }),
   [
     { id: 'billing', label: 'Billing' },
@@ -75,9 +75,13 @@ const triage = withChoices(
 );
 ```
 
+The customer sees the menu when the flow is waiting for a choice, not when their message already picked one. A `decide` node shows it again each time it waits, and input that matches no option keeps the flow on the same node. A `collect` node shows its options once, after the question.
+
+With a custom `responseMapper`, send menus through `renderChoices`, or include `choices` in the interactive payload. Interactive messages you build yourself are sent as they are.
+
 ## Consent, handoff, broadcasts
 
-- **`sessionConsentStore`** + **`consentGate`** — opt-in/out; STOP halts proactive sends.
+- **`sessionConsentStore`** + **`consentGate`** — opt-in and opt-out. While a customer is not opted in, the gate defers **every** outbound message, replies included. Customers start opted out, so call `consent.optIn(customerId)` when they agree, or pass `{ defaultOptedIn: true }`. An inbound `STOP` opts the customer out.
 - **`sessionOwnershipStore`** + **`ownershipGate`** — while `owner(thread) === 'human'`, the bot does not send and inbound does not run flows.
 - **`broadcasts`** — pass **`broadcastPipeline`** into `engagement()` to enable `broadcasts.send()`; policies do not expose clients, so you construct the pipeline for the target platform explicitly.
 
@@ -89,12 +93,12 @@ const triage = withChoices(
 
 ## Dev loop — simulate before you deploy
 
-`createSimulator({ runtime, bridge, channels, windowStore })` drives the **real** router + engagement through fake recording clients — multi-turn conversations across channels with no live model and no live Meta. Use it as the `kuralle dev` inner loop and in deterministic tests (`send()` / `window()` / `sends()`).
+`createSimulator({ runtime, bridge, channels, windowStore })` drives the **real** router + engagement through fake recording clients — multi-turn conversations across channels with no live model and no live Meta. Use it while you develop and in deterministic tests (`send()` / `window()` / `sends()`).
 
 ## Install
 
 ```bash
-npm install @kuralle-agents/engagement @kuralle-agents/messaging @kuralle-agents/messaging-meta @kuralle-agents/core ai zod
+npm install @kuralle-agents/engagement @kuralle-agents/messaging @kuralle-agents/messaging-meta @kuralle-agents/core ai@^7 zod@^4.1.8
 ```
 
 Package README: [`packages/engagement/README.md`](https://github.com/kuralle/kuralle-agents/blob/main/packages/engagement/README.md).

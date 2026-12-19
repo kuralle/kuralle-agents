@@ -14,7 +14,7 @@ const echo = defineTool({
 const agent = defineAgent({
   id: 'support',
   instructions: 'Use the echo tool when asked.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { echo },
 });
 

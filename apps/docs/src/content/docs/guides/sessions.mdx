@@ -6,7 +6,7 @@ description: Persist conversation history and per-agent state across restarts.
 import { Aside, Code } from '@astrojs/starlight/components';
 import redisStoreExample from '../../../examples/sessions/redis-store.ts?raw';
 
-Kuralle uses a `SessionStore` to persist conversation history and per-agent state. Every `runtime.run()` call retrieves the session, appends the new turn, and saves it back.
+A `SessionStore` saves conversation history and agent state. Each `runtime.run()` call loads the session and saves progress as the turn runs, so a restarted process can continue from the last saved point.
 
 ## Default: MemoryStore
 
@@ -83,13 +83,39 @@ Flow state — active flow, current node, collected fields — lives on the dura
 The `SessionStore` interface is exported from `@kuralle-agents/core`. Implement it to back sessions with any storage system:
 
 ```typescript
-import type { SessionStore } from '@kuralle-agents/core';
+import { StaleWriteError, type Session, type SessionStore } from '@kuralle-agents/core';
 
-class MyStore implements SessionStore {
-  // get, save, delete, list — the full interface
+export class MapSessionStore implements SessionStore {
+  private readonly rows = new Map<string, Session>();
+
+  async get(id: string): Promise<Session | null> {
+    const row = this.rows.get(id);
+    return row ? structuredClone(row) : null;
+  }
+
+  async save(session: Session): Promise<Session> {
+    const stored = this.rows.get(session.id)?.version ?? 0;
+    const expected = session.version ?? 0;
+    if (stored !== expected) throw new StaleWriteError(session.id, expected, stored);
+
+    const committed = { ...structuredClone(session), version: stored + 1 };
+    this.rows.set(session.id, committed);
+    return structuredClone(committed);
+  }
+
+  async delete(id: string): Promise<void> {
+    this.rows.delete(id);
+  }
+
+  async list(userId?: string): Promise<Session[]> {
+    const rows = [...this.rows.values()];
+    return structuredClone(userId ? rows.filter((row) => row.userId === userId) : rows);
+  }
 }
 ```
 
+In a database, make the version check and the write one atomic operation. Return the saved session from `save` so Kuralle can make its next versioned write without reading the session again. Stores that return nothing still work.
+
 <Aside type="note">
-  For multi-process deployments, a durable store (Redis or Postgres) is required so sessions survive restarts and are visible across all instances.
+  With more than one server process, use Redis or Postgres and send each session to one process at a time. Version checks protect saved state, but they do not stop two processes from calling the same remote service. See [Choose storage and route sessions](/guides/durable-execution#choose-storage-and-route-sessions).
 </Aside>

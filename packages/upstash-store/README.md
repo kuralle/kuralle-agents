@@ -5,10 +5,8 @@ Upstash Vector store adapter for Kuralle RAG pipelines.
 ## Install
 
 ```bash
-npm install @kuralle-agents/upstash-store @upstash/vector
+npm install @kuralle-agents/upstash-store @kuralle-agents/rag
 ```
-
-Peer: `@kuralle-agents/rag`.
 
 ## What it does
 
@@ -21,19 +19,16 @@ Peer: `@kuralle-agents/rag`.
 ## Usage
 
 ```ts
-import { Index } from '@upstash/vector';
 import { UpstashVectorStore } from '@kuralle-agents/upstash-store';
 import { AiSdkEmbedder, VectorRetriever } from '@kuralle-agents/rag';
 import { openai } from '@ai-sdk/openai';
 
-const index = new Index({
-  url: process.env.UPSTASH_VECTOR_REST_URL,
+const vectorStore = new UpstashVectorStore({
+  url: process.env.UPSTASH_VECTOR_REST_URL!,
   token: process.env.UPSTASH_VECTOR_REST_TOKEN,
 });
-
-const vectorStore = new UpstashVectorStore({ index });
 const embedder = new AiSdkEmbedder({ model: openai.embedding('text-embedding-3-small') });
-const retriever = new VectorRetriever({ store: vectorStore, embedder, indexName: 'docs', topK: 5 });
+const retriever = new VectorRetriever({ vectorStore, embedder, indexName: 'docs', topK: 5 });
 ```
 
 Use `createVectorRetrievalTool` from `@kuralle-agents/tools` to attach this retriever as an agent tool.

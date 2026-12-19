@@ -29,9 +29,10 @@ npm create kuralle-agents@latest my-app --template nextjs-chatbot
 ```
 
 `create-kuralle-agents` downloads a template from the public
-[`kuralle/starter`](https://github.com/kuralle/starter) repository, pinned to the
-`vMAJOR.MINOR` tag matching the CLI version. `nextjs-chatbot` is the first
-template: a Next.js chat app with streaming UI, thread history, and a Kuralle
+[`kuralle/starter`](https://github.com/kuralle/starter) repository, pinned to a
+fixed revision. The templates currently use Kuralle 0.6 and AI SDK 6, so check
+the generated `package.json` before you follow current guides. `nextjs-chatbot`
+is a Next.js chat app with streaming UI, thread history, and a Kuralle
 `SessionStore` that uses Postgres when `POSTGRES_URL` is set.
 
 Choose it to start a new project. The output is mode 1 with the wiring done.
@@ -55,7 +56,7 @@ agent/
 
 ```bash
 kuralle build --agent ./agent --target node \
-  --default-model openai/gpt-4.1-mini --host ./deployment.node.ts --out ./.kuralle
+  --default-model openai/gpt-6-luna --host ./deployment.node.ts --out ./.kuralle
 kuralle start --app ./.kuralle/node/server.mjs
 ```
 

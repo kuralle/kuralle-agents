@@ -75,6 +75,8 @@ defineTool({
   replay?: boolean,
   parallelSafe?: boolean | ((args) => boolean),
   idempotencyKey?: (args) => string,
+  retryPending?: boolean,                // re-run after an interrupted call; only when repeating is safe
+  onError?: (error, args) => Promise<R> | R,
 })
 ```
 
@@ -105,10 +107,11 @@ Produce them with these helpers rather than hand-rolling the shape. The
 
 ### Durability
 
-A finished effect-log step replays without re-executing. A crash between execute
-and finalize re-runs the effect, so an external side effect must honour the
-idempotency key. The guarantee is exactly-once modulo idempotency, not
-exactly-once.
+A finished step replays without re-executing. A call interrupted between execute
+and finalize throws `UncertainEffectError` and blocks the session until you record
+its outcome with `finalizeStep`. Set `retryPending: true` only when repeating the
+call is safe. Pass `ctx.effectKey` to external services that accept one. See
+[recover an uncertain tool call](https://agents.kuralle.com/guides/durable-execution#recover-an-uncertain-tool-call).
 
 ## `defineFlow` and node builders
 
@@ -117,7 +120,7 @@ exactly-once.
 ```typescript
 defineFlow({
   name: string,
-  description?: string,
+  description: string,
   start: Node,      // entered on the first turn
   nodes: Node[],    // every node in the flow
 })
@@ -128,16 +131,17 @@ list: an inline node object used as a transition target
 (`inline-transition-target`), and a `start` missing from `nodes`. An inline
 target has no stable identity for a parked run to resume against.
 
-Verified against 0.23.2, the check does **not** reach inside function bodies. A
-target returned from `onComplete: () => saveOrder` where `saveOrder` is absent
-from `nodes` passes definition time and fails at the transition, and so does a
-node nothing routes to. Register every node, and prefer `{ goto: 'nodeId' }`
-when you want the id checked.
+The check does **not** reach inside function bodies. A node object or
+`{ goto: 'id' }` returned from `next`, `onComplete`, `run` or `decide` is checked
+only when that transition runs. Only static targets (`confirmGate` and
+`confidenceGate.onLow`) are checked at definition time. A node that nothing
+routes to fails with `unreachable-node`, unless a function transition makes the
+routes unknowable. Register every node.
 
 | Builder | Job |
 |---|---|
 | `reply(node)` | Speak, then transition. `next` is optional; omit it to stay. |
-| `collect(node)` | Fill a schema over one or more turns. Never speaks model text. |
+| `collect(node)` | Fill a schema over one or more turns. The question is the deterministic `ask`; the model speaks only to answer a side question. |
 | `action(node)` | Run a side effect with no user-facing reply, then transition. |
 | `decide(node)` | Ask the model for a structured decision, then branch. Requires `schema` and `decide`. |
 | `confirmGate(node)` | A `decide` node preset for confirm / decline / ambiguous. |
@@ -298,7 +302,7 @@ Do not confuse `TurnHandle` with `RunHandle` — `RunHandle` is the run descript
 | `error` | The turn failed | `payload` |
 | `done` | Turn ended — successfully or not | `payload.sessionId` |
 
-A failed turn emits `model-call-start → error → model-call-end → error → done`.
+A failed turn emits `model-call-start → error → model-call-end → done`.
 The `for await` loop drains that and completes without throwing, so handling
 only `text-delta` and `done` prints a session id on a turn that entirely failed.
 `await handle` is the error boundary — a failed turn throws there and nowhere

@@ -30,7 +30,7 @@ Build your first Kuralle agent in minutes.
    });
    ```
 
-4. Define an agent and wire the tool. Pass your effect tools as a single `tools` record — the runtime makes them model-visible *and* runs each call through the durable effect log.
+4. Define an agent and wire the tool. Pass your effect tools as a single `tools` record — the runtime shows them to the model and records each call in its journal.
 
    ```typescript
    import { openai } from '@ai-sdk/openai';
@@ -39,7 +39,7 @@ Build your first Kuralle agent in minutes.
    const agent = defineAgent({
      id: 'support',
      instructions: 'Helpful support agent. Use the echo tool when asked.',
-     model: openai('gpt-4o-mini'),
+     model: openai('gpt-6-luna'),
      tools: { echo },
    });
    ```
@@ -85,7 +85,7 @@ const agent = defineAgent({
   id: 'support',
   name: 'Support Agent',
   instructions: 'Helpful support agent. Use the echo tool when asked.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { echo },
 });
 
@@ -171,19 +171,22 @@ async function chat(input: string) {
 
 The runtime auto-assigns a session ID on the first turn and persists conversation history. By default it uses an in-process `MemoryStore`; swap for Redis or Postgres in production.
 
-## Web UI with `useChat` (no bridge)
+## Web UI with `useChat`
 
-As of 0.5.0, `@kuralle-agents/hono-server` returns a native AI SDK `UIMessageStream` from `POST /api/chat/sse` by default. Point `useChat` at that endpoint — no hand-rolled `StreamPart` → `UIMessageChunk` bridge.
+`@kuralle-agents/hono-server` returns an AI SDK `UIMessageStream` from `POST /api/chat/sse`, so `useChat` can read it directly. Install `@ai-sdk/react@^4` in your React app and point the transport at that endpoint:
 
 ```tsx
 'use client';
 
 import { useChat } from '@ai-sdk/react';
+import { DefaultChatTransport } from 'ai';
 import type { KuralleUIMessage } from '@kuralle-agents/core';
+
+const transport = new DefaultChatTransport<KuralleUIMessage>({ api: '/api/chat/sse' });
 
 export function Chat() {
   const { messages, sendMessage } = useChat<KuralleUIMessage>({
-    api: '/api/chat/sse',
+    transport,
     onData: (part) => {
       // transient flow/node telemetry — delivered live, not stored in message.parts
       if (part.type === 'data-kuralle-flow') console.log(part.data);
@@ -218,6 +221,6 @@ For non-UI consumers that need raw `StreamPart` JSON-SSE (curl, Studio), append 
 
 - [Agents](./agents.md) — how `defineAgent` derives behavior from the fields you set.
 - [Flows](./flows.md) — multi-step procedures as typed node graphs.
-- [Tools](./tools.md) — tool wiring, durable execution, and the effect log.
+- [Tools](./tools.md) — tool settings, limits, and recovery.
 - [Sessions & State](./sessions.md) — durable session backends for production.
 - [Deployment](./deployment.md) — serve agents with `createKuralleChatRouter`.

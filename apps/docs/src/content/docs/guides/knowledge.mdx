@@ -37,8 +37,24 @@ const retriever = new FusionRetriever({
 });
 ```
 
-Attach any retriever to an agent with `createVectorRetrievalTool` from
-`@kuralle-agents/tools`. The tool descriptions ship with tier guidance — the
+Attach any retriever to an agent with `createVectorRetrievalTool`. It returns an
+AI SDK tool, so wrap it before you add it to `tools`:
+
+```ts
+import { defineAgent, wrapAiSdkTool } from '@kuralle-agents/core';
+import { createVectorRetrievalTool } from '@kuralle-agents/tools';
+
+const agent = defineAgent({
+  id: 'support',
+  model,
+  instructions: 'Answer from the documentation.',
+  tools: {
+    search_docs: wrapAiSdkTool('search_docs', createVectorRetrievalTool({ retriever })),
+  },
+});
+```
+
+The tool descriptions ship with tier guidance — the
 model is steered to `grep`/`find` for exact terms before paying for semantic
 search.
 
@@ -90,12 +106,15 @@ const pipeline = new RagPipeline({
 ```
 
 - **Embedder lock** — the manifest records the model identity that built the
-  index. Ingesting or querying with a different model — *even one with the
-  same dimension* — throws instead of silently corrupting relevance.
+  index. Ingesting or querying **through `RagPipeline`** with a different model
+  throws, *even if the dimension matches*. `FusionRetriever` and
+  `VectorRetriever` query the store directly and do not check the manifest, so
+  give them the same embedder.
 - **Hash-skip** — unchanged documents (SHA-256) are skipped: a stable corpus
   re-ingests with **zero embed calls**.
 - **Stale-chunk cleanup** — changed documents have their old chunks removed
-  from the vector store and keyword index.
+  from the vector store and keyword index. Stores without delete support,
+  including Vectorize, keep the old vectors. Only the keyword index is cleaned.
 
 <Aside type="caution">
 Mixing embedding models in one index is the silent killer of RAG relevance:
@@ -120,7 +139,7 @@ const workersai = createWorkersAI({ binding: env.AI });
 const embedder = new AiSdkEmbedder({
   model: workersai.textEmbeddingModel('@cf/baai/bge-m3'),
 });
-const vectorStore = new CloudflareVectorizeStore({ index: env.VECTORIZE });
+const vectorStore = new CloudflareVectorizeStore({ binding: env.VECTORIZE });
 ```
 
 ## KnowledgeFs: the knowledge base as a filesystem

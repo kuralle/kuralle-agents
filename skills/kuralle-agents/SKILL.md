@@ -33,11 +33,11 @@ skill goes stale between releases. Use this source order:
    | URL | Size | Contents |
    |---|---|---|
    | `/llms.txt` | ~1 KB | Index of the sets below |
-   | `/_llms-txt/guides.txt` | ~270 KB | **All 27 guides.** The one to fetch. |
+   | `/_llms-txt/guides.txt` | ~330 KB | **All 27 guides.** The one to fetch. |
    | `/_llms-txt/examples.txt` | ~19 KB | Runnable examples and integration labs |
-   | `/_llms-txt/api-reference.txt` | ~840 KB | Generated API reference |
-   | `/llms-small.txt` | ~1.1 MB | Abridged whole site |
-   | `/llms-full.txt` | ~1.3 MB | Whole site |
+   | `/_llms-txt/api-reference.txt` | ~1 MB | Generated API reference |
+   | `/llms-small.txt` | ~1.4 MB | Abridged whole site |
+   | `/llms-full.txt` | ~1.5 MB | Whole site |
 
    Prefer `/_llms-txt/guides.txt` over `llms-full.txt`: same guide content, a
    fifth of the tokens, none of the generated API dump. For a single page,
@@ -89,7 +89,7 @@ missing. Do not document proposed behavior as shipped.
 | Render buttons, approval prompts, or safety notices in a UI | [references/clients.md](references/clients.md) |
 | Embed a chat widget on any page | [references/clients.md](references/clients.md) |
 | Ship to Node, Bun, Cloudflare, or Vercel | [deployment](https://agents.kuralle.com/guides/deployment) |
-| Reach a running agent from a terminal | [cli](https://agents.kuralle.com/guides/cli) |
+| Reach a running agent from a terminal | [cli-agent](https://agents.kuralle.com/guides/cli-agent), [cli-chat](https://agents.kuralle.com/guides/cli-chat) |
 | Trace a turn, export to OTLP or Langfuse, score an eval | [observability](https://agents.kuralle.com/guides/observability) |
 | Reply on WhatsApp, Messenger, or Instagram | [engagement](https://agents.kuralle.com/guides/engagement) |
 
@@ -127,7 +127,7 @@ const lookupOrder = defineTool({
 const agent = defineAgent({
   id: 'support',
   instructions: 'You are a support agent. Look up orders when asked.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { lookupOrder },
 });
 
@@ -186,9 +186,9 @@ take" false negative.
 
 **A bare model string does not reach the provider it names.** `ai@7` resolves
 any string through `globalThis.AI_SDK_DEFAULT_PROVIDER ?? gateway`. So
-`model: 'openai/gpt-4.1-mini'` goes to the Vercel AI Gateway and fails on
+`model: 'openai/gpt-6-luna'` goes to the Vercel AI Gateway and fails on
 billing even when `OPENAI_API_KEY` is valid. Pass a configured provider
-instance: `createOpenAI({ apiKey })('gpt-4.1-mini')`.
+instance: `createOpenAI({ apiKey })('gpt-6-luna')`.
 
 **`handle.events` is a property.** Writing `handle.events()` throws.
 

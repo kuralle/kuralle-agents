@@ -1,6 +1,6 @@
 ---
 title: Tool Policy
-description: Decide whether each tool call runs, asks a human, or is refused — enforced at the gate, not in the prompt.
+description: Decide in code whether each tool call runs, asks a person, or is refused.
 ---
 
 import { Aside, Code } from '@astrojs/starlight/components';
@@ -43,12 +43,16 @@ One method, deliberately. Everything a policy needs is in the request and the on
 That last one is the clearest case. A `dispatch_vendor` call at $180 and the same call at $320 are the same tool and need different answers. A boolean on the tool definition has nowhere to put that.
 
 <Aside type="tip" title="Nothing changes until you opt in">
-The default policy returns `ask` for a tool marked `needsApproval` and `allow` for everything else — exactly the behaviour every existing agent already has. `needsApproval` is now sugar over `Policy`, not a separate mechanism.
+The default policy returns `ask` for a tool marked `needsApproval` and `allow` for everything else.
 </Aside>
 
 ## Setting a policy
 
 Set it on the runtime as a default, or on an agent to override it. Per-agent is what a delegated worker needs — a read-only explorer and a writing executor are the same runtime with different policies.
+
+<Aside type="caution" title="Your policy replaces the default">
+Tools marked `needsApproval` stop asking unless your policy handles them. Combine it with the default: `composePolicies(needsApprovalPolicy, myPolicy)`. An agent's policy also replaces the runtime's policy. The two are not combined.
+</Aside>
 
 <Code code={toolPolicyExample} lang="typescript" title="tool-policy.ts" />
 
@@ -69,11 +73,13 @@ Observed live against `gpt-4.1-mini` with the `explorer` agent above:
 
 The tool's `execute` never ran.
 
+This applies to calls the model makes. In a flow `action` node, a denied `ctx.tool()` throws `ToolApprovalDeniedError`. See [When approval is denied](/guides/durable-execution#when-approval-is-denied).
+
 ## Built-in policies
 
 - **`needsApprovalPolicy`** — the default. Asks for `needsApproval` tools, allows the rest.
 - **`readOnlyPolicy(mutatingTools)`** — denies the named tools, and honours `needsApproval` on everything else.
-- **`composePolicies(...policies)`** — first non-allow decision wins, in order.
+- **`composePolicies(...policies)`** — checks every policy. Any `deny` wins, even after an earlier `ask`. Otherwise the call asks if any policy asks, using the title from the first one that does.
 
 `composePolicies` is constrained so composition can only ever be **more** restrictive: a `deny` from any policy wins, and no later policy can turn it back into an allow. That is the property that makes composing policies safe to reason about.
 

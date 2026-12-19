@@ -22,7 +22,7 @@ const declined = reply({
 });
 
 // An `action` node runs no model turn. It pauses for human approval — a durable
-// signal that survives a process restart — then runs the refund tool exactly once.
+// signal that survives a process restart — then runs the refund tool.
 const issueRefund = action({
   id: 'issue_refund',
   run: async (state, ctx) => {
@@ -40,8 +40,9 @@ const issueRefund = action({
       return declined;
     }
 
-    // Recorded in the effect log. If the run resumes after this point, the
-    // recorded result is replayed instead of charging the customer twice.
+    // Once this call finishes, a resumed run reuses its saved result. If the
+    // process stops mid-call, the run throws UncertainEffectError instead of
+    // refunding again.
     const receipt = await ctx.tool('processRefund', { amount });
     return { goto: confirmed.id, data: { receipt } };
   },
@@ -58,7 +59,7 @@ const collectAmount = collect({
 export const refundAgent = defineAgent({
   id: 'refunds',
   instructions: 'You process customer refund requests.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { processRefund },
   flows: [
     defineFlow({

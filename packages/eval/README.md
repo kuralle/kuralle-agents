@@ -14,6 +14,8 @@ No peers required.
 
 Load stored `.jsonl` transcripts, replay the event stream, and assert structural contracts — event order, tool-call integrity, flow end behavior — without depending on exact LLM wording.
 
+Each line is `{ sessionId, agentId, timestamp, part: { type, toolName?, toolCallId? } }`. Kuralle does not write this format; map the events from `handle.events` yourself. `SessionEventLog` files are a different format.
+
 **Key exports:**
 
 - **`TranscriptReplay`** — fluent assertion API over a loaded transcript.
@@ -42,15 +44,18 @@ replay
 Commit golden transcripts as `.jsonl` files and run the suite in CI:
 
 ```ts
-import { loadGoldenManifest, runGoldenSuite } from '@kuralle-agents/eval';
+import { runGoldenSuite } from '@kuralle-agents/eval';
 
-const manifest = await loadGoldenManifest('./fixtures/golden.manifest.json');
-const results = await runGoldenSuite(manifest);
+const results = await runGoldenSuite('./fixtures/golden.manifest.json');
+if (results.failed > 0) {
+  console.error(results.failures);
+  process.exit(1);
+}
 ```
 
 Typical workflow:
 
-1. Run production-like examples; store transcript files.
+1. Run production-like examples; map their events to the line format above and store the files.
 2. Commit selected golden transcripts under `fixtures/`.
 3. In CI, load with `TranscriptReplay` and assert structural contracts.
 
@@ -58,4 +63,4 @@ Tests stay stable even when model wording changes.
 
 ## Related
 
-- [`@kuralle-agents/core`](https://www.npmjs.com/package/@kuralle-agents/core) — runtime that produces the transcript events this package replays.
+- [`@kuralle-agents/core`](https://www.npmjs.com/package/@kuralle-agents/core) — the agent runtime.

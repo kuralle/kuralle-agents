@@ -61,7 +61,7 @@ const deploymentStore = new PostgresDeploymentStore({
 
 ## Bring your own schema or ORM adapter
 
-Implement the eleven methods on `DeploymentStore` when existing model names, columns, tenancy rules,
+Implement every method on `DeploymentStore` when existing model names, columns, tenancy rules,
 or transaction boundaries cannot match the canonical tables. Persist these logical records:
 
 - `AgentEntity`: mutable catalogue identity and active-version pointer.
@@ -73,8 +73,9 @@ or transaction boundaries cannot match the canonical tables. Persist these logic
 
 The store is a semantic port, not a generic CRUD repository. In particular, `assignThread` must be
 one transaction (or equivalent atomic primitive): return the existing pin or create exactly one pin
-from the active release. A cross-tenant lookup must fail closed rather than return `null` if the same
-thread identifier belongs to another tenant.
+from the active release. Key every lookup by tenant and id. When another tenant holds the same
+thread id, `getThreadPin` must return `null`, exactly as for an unknown id. An error would reveal that
+the id exists.
 
 ## Cloudflare Agent runtime with Hono and Neon
 

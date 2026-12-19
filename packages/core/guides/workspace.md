@@ -46,6 +46,7 @@ sees one tool named `workspace` with these ops:
 | `find` | Glob match under a root |
 | `write` | Write a file (throws `EROFS` when read-only) |
 | `edit` | Find/replace within a file |
+| `stat` / `mkdir` / `mv` / `rm` | Inspect, create, move, and delete paths (changes throw `EROFS` when read-only) |
 
 Output is **capped** — reads truncate at 2000 lines / 50KB (use `offset`/`limit`), grep at 200 hits,
 each line at 500 chars — and truncation is flagged with `truncated: true`. `edit` throws on an
@@ -85,8 +86,8 @@ pointing `fsSkillStore` at individual paths when you want manifest validation an
 isolation across skills and MCP.
 
 ```typescript
-import { defineAgent } from '@kuralle-agents/core';
-import { InMemoryFs, fsSkillStore } from '@kuralle-agents/fs';
+import { defineAgent, fsSkillStore } from '@kuralle-agents/core';
+import { InMemoryFs } from '@kuralle-agents/fs';
 
 const fs = new InMemoryFs({
   '/.agents/skills/refunds/SKILL.md':
@@ -135,7 +136,7 @@ const agent = defineAgent({
 > **Caution**
 >
 > A shell is **never auto-exposed** to the model — opt in per node or via `agent.tools`. `bash` returns
-> a recoverable exit-124 result on timeout rather than throwing. `virtualShell` runs `just-bash` and is
+> a timeout as a result rather than throwing: exit 124 when the shell reports a timeout, exit 1 from `nodeShell`. `virtualShell` runs `just-bash` and is
 > **not** on the root export (it isn't workerd-clean); the Cloudflare-edge shell is `cloudflareShell`.
 
 > **Tip**
@@ -263,7 +264,7 @@ const fs = new CompositeFileSystem({
 ## See also
 
 - [Skills](./skills.md) — the progressive-disclosure model that `fsSkillStore` feeds.
-- [Durable Execution](./durable-execution.md) — fs and shell tools execute fresh (`replay: false`)
-  rather than replaying a cached result; a persistent `SqlFileSystem` keeps the fs and the journal in sync.
+- [Durable Execution](./durable-execution.md) — `bash` executes fresh (`replay: false`), and `workspace`
+  calls replay from the journal; a persistent `SqlFileSystem` keeps the fs and the journal in sync.
 - [Tools](./tools.md) — how the `workspace` and `bash` tools fit the durable tool model.
 - [Examples](https://agents.kuralle.com/examples/) — complete workspace systems and focused persistence labs.

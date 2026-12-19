@@ -1,7 +1,7 @@
 import { openai } from '@ai-sdk/openai';
 import { defineAgent, createRuntime } from '@kuralle-agents/core';
 
-const model = openai('gpt-4o-mini');
+const model = openai('gpt-6-luna');
 
 const supportAgent = defineAgent({
   id: 'support',

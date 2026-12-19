@@ -10,7 +10,8 @@ OpenTUI chat surface is a separate package: [`@kuralle-agents/tui`](../tui).
 npm install -g @kuralle-agents/cli
 ```
 
-The CLI accepts the global options `--agent <path.ts>` and `--model <id>`. `--agent` may point to a
+The CLI accepts the global options `--agent <path.ts>`, `--model <id>`, and `--env-file <path>`
+(default `./.env`). `--agent` may point to a
 `Runtime`, a `defineAgent` export, or a `buildRuntime` factory. `--model` supplies the model for a
 bare agent export with no model of its own.
 
@@ -46,7 +47,7 @@ The status discriminator is `completed`, `waiting`, `input-required`, `escalated
 
 | Code | Meaning |
 | ---: | --- |
-| `0` | completed or waiting |
+| `0` | completed, waiting, or escalated |
 | `1` | failed turn |
 | `2` | usage error |
 | `3` | input-required or auth-required |
@@ -90,14 +91,16 @@ after every turn. Node’s default file store writes extracted values under
 
 ```bash
 kuralle --agent ./agent.ts history --session support-42 --store "$STORE"
-kuralle --agent ./agent.ts cancel --session support-42 --store "$STORE"
+kuralle cancel --session support-42 --agent-name support --token "$TOKEN"   # hosted connection
 ```
 
 `history` prints the session `TurnView`. `cancel` prints `cancelled` or `no_active_turn` as JSON.
+To stop a local turn, interrupt the `kuralle send` process.
 
 ## Hosted and deployable runtimes
 
-Save a non-secret hosted target for later commands:
+Save a hosted target for `memory`, `history`, and `cancel`. These three then use it unless you pass
+`--local`. `send` always runs a local agent; use `kuralle-tui` for hosted chat.
 
 > **Match the deployment's version.** From 0.24.0 a hosted turn is read from the
 > deployment's session event log, over `?format=events`. A server older than
@@ -110,8 +113,8 @@ kuralle connection
 kuralle disconnect
 ```
 
-Credentials are never written to the connection file. Supply a bearer token through
-`KURALLE_TOKEN` (or the hosted command’s token option).
+Credentials are not saved. Pass `--token <token>` to `memory`, `history`, or `cancel`.
+(`kuralle-tui` reads `KURALLE_TOKEN`.)
 
 The remaining commands are `sim`, `trace`, `build`, and `start` for simulation, trace inspection,
 artifact creation, and starting a built Node server artifact. `kuralle chat` no longer starts an
@@ -126,5 +129,5 @@ See the complete [Agent CLI guide](https://agents.kuralle.com/guides/cli-agent) 
 | --- | --- |
 | `kuralle chat` | `kuralle-tui` |
 | prose stdout | JSON |
-| `--approve` / `--deny` / `--signal` | `--respond` |
+| `--approve` / `--deny` | `--respond` (signals still use `--resume --signal <name> --payload <json>`) |
 | `--auto` | piped `--resume` |

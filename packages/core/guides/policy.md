@@ -1,6 +1,6 @@
 # Tool Policy
 
-Decide whether each tool call runs, asks a human, or is refused — enforced at the gate, not in the prompt.
+Decide in code whether each tool call runs, asks a person, or is refused.
 
 A `Policy` decides what happens when an agent tries to call a tool: it **runs**, it **asks** a human first, or it is **refused**.
 
@@ -40,11 +40,15 @@ That last one is the clearest case. A `dispatch_vendor` call at $180 and the sam
 
 > **Nothing changes until you opt in**
 >
-> The default policy returns `ask` for a tool marked `needsApproval` and `allow` for everything else — exactly the behaviour every existing agent already has. `needsApproval` is now sugar over `Policy`, not a separate mechanism.
+> The default policy returns `ask` for a tool marked `needsApproval` and `allow` for everything else.
 
 ## Setting a policy
 
 Set it on the runtime as a default, or on an agent to override it. Per-agent is what a delegated worker needs — a read-only explorer and a writing executor are the same runtime with different policies.
+
+> **Your policy replaces the default**
+>
+> Tools marked `needsApproval` stop asking unless your policy handles them. Combine it with the default: `composePolicies(needsApprovalPolicy, myPolicy)`. An agent's policy also replaces the runtime's policy. The two are not combined.
 
 `tool-policy.ts`:
 
@@ -57,6 +61,7 @@ import {
   createRuntime,
   defineAgent,
   defineTool,
+  needsApprovalPolicy,
   readOnlyPolicy,
   type Policy,
 } from '@kuralle-agents/core';
@@ -100,7 +105,7 @@ const spendCap: Policy = {
 // the gate is what stops it, not the prompt.
 export const explorer = defineAgent({
   id: 'explorer',
-  model: openai('gpt-4.1-mini'),
+  model: openai('gpt-6-luna'),
   instructions: 'Inspect the codebase and answer questions.',
   globalTools: { read_file, write_file },
   policy: readOnlyPolicy(['write_file']),
@@ -108,7 +113,7 @@ export const explorer = defineAgent({
 
 export const dispatcher = defineAgent({
   id: 'dispatcher',
-  model: openai('gpt-4.1-mini'),
+  model: openai('gpt-6-luna'),
   instructions: 'Handle maintenance requests.',
   globalTools: { read_file, dispatch_vendor },
   // Composition can only ever be MORE restrictive: a `deny` from either policy wins, and
@@ -119,8 +124,9 @@ export const dispatcher = defineAgent({
 export const runtime = createRuntime({
   agents: [explorer, dispatcher],
   defaultAgentId: 'dispatcher',
-  // Runtime default for any agent that does not set its own.
-  policy: { decide: () => ALLOW },
+  // Used by any agent that does not set its own. This is already the default;
+  // a custom policy here must keep it, or `needsApproval` tools stop asking.
+  policy: needsApprovalPolicy,
 });
 ```
 
@@ -141,11 +147,13 @@ Observed live against `gpt-4.1-mini` with the `explorer` agent above:
 
 The tool's `execute` never ran.
 
+This applies to calls the model makes. In a flow `action` node, a denied `ctx.tool()` throws `ToolApprovalDeniedError`. See [When approval is denied](./durable-execution.md#when-approval-is-denied).
+
 ## Built-in policies
 
 - **`needsApprovalPolicy`** — the default. Asks for `needsApproval` tools, allows the rest.
 - **`readOnlyPolicy(mutatingTools)`** — denies the named tools, and honours `needsApproval` on everything else.
-- **`composePolicies(...policies)`** — first non-allow decision wins, in order.
+- **`composePolicies(...policies)`** — checks every policy. Any `deny` wins, even after an earlier `ask`. Otherwise the call asks if any policy asks, using the title from the first one that does.
 
 `composePolicies` is constrained so composition can only ever be **more** restrictive: a `deny` from any policy wins, and no later policy can turn it back into an allow. That is the property that makes composing policies safe to reason about.
 

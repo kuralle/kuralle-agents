@@ -138,7 +138,7 @@ Window keys expire automatically (`win:<threadId>` → expiry epoch-ms). Broadca
 - **Fake platform clients** (record sends; no live Meta) — mirror `packages/messaging/test/unhappy-paths.test.ts` `createMockPlatform`. Assert observable `SendOutcome`s / recorded sends, not model wording.
 - **Assert the framework mechanics** (model-independent): free-form extraction lands in `state`; a closed-window send converts to the expected template (mock selector) or defers; interactive choices render per channel and route by stable id; `consentGate`/STOP block; broadcast/drip idempotent.
 
-### Local simulator (`createSimulator` / `kuralle dev` inner loop)
+### Local simulator (`createSimulator` / local development inner loop)
 
 `createSimulator` from `@kuralle-agents/engagement` drives the **real** `engagement()` + `createMessagingRouter` stack with fake recording platform clients (no live Meta). Use it in example `run.ts` scripts and in unit tests for deterministic multi-turn transcripts.
 

@@ -7,8 +7,11 @@ Embeddable chat widget that adds a `<kuralle-widget>` Web Component to any web p
 Include the built embed script on your page:
 
 ```html
-<script src="/path/to/widget.js"></script>
+<link rel="stylesheet" href="/path/to/widget.css">
+<script type="module" src="/path/to/widget.js"></script>
 ```
+
+Both files are in `node_modules/@kuralle-agents/widget/dist/`.
 
 Or install for programmatic use:
 

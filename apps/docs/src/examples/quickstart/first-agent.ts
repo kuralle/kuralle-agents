@@ -13,7 +13,7 @@ const agent = defineAgent({
   id: 'support',
   name: 'Support Agent',
   instructions: 'Helpful support agent. Use the echo tool when asked.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { echo },
 });
 

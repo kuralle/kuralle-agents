@@ -77,7 +77,7 @@ You can mix them:
 skills: [
   '/.agents/skills/shared',        // filesystem, shared org-wide policies
   packagedBundle,                  // packaged directory, baked in at build time
-  defineSkill({ name: 'override', /* … */ instructions: '...' }), // wins on a name collision
+  defineSkill({ name: 'override', description: '...', instructions: '...' }), // wins on a name collision
 ]
 ```
 
@@ -130,7 +130,8 @@ the same [agentskills.io](https://agentskills.io) layout Claude and other agents
 them with `fsSkillStore`:
 
 ```typescript
-import { InMemoryFs, fsSkillStore } from '@kuralle-agents/fs';
+import { defineAgent, fsSkillStore } from '@kuralle-agents/core';
+import { InMemoryFs } from '@kuralle-agents/fs';
 
 const fs = new InMemoryFs({
   '/.agents/skills/refunds/SKILL.md': '---\nname: refunds\ndescription: Handle refunds.\n---\n\n# Refunds\n...',
@@ -246,8 +247,8 @@ see the *same* tool succeed when the agent never calls `load_skill` at all.
 
 ## The dynamic catalog
 
-Skills can be added to or withdrawn from a running session (see `LiveSkillCatalog` in
-`@kuralle-agents/core`) — for example, unlocking a skill after a qualification step completes.
+Skills can be added to or withdrawn from a running session (with `ctx.addSkill(skill)` and
+`ctx.removeSkill(name)` on `RunContext`; both do nothing when the agent has no skills) — for example, unlocking a skill after a qualification step completes.
 When the roster changes mid-session, Kuralle does **not** rewrite the `## Available skills` block
 in the system prompt. Instead it appends a one-off note to the transcript naming what became
 available or was withdrawn, then restates the current full roster.
@@ -272,6 +273,7 @@ const lint_copy = defineTool({
   description: 'Lint a draft against the house banned-words list.',
   input: z.object({ draft: z.string() }),
   execute: async ({ draft }, ctx) => {
+    if (!ctx) throw new Error('lint_copy needs a tool context');
     const raw = await ctx.getSkill('house-style').file('references/banned-words.json').text();
     const banned: string[] = JSON.parse(raw).banned;
     return { found: banned.filter((w) => draft.toLowerCase().includes(w)) };
@@ -323,13 +325,14 @@ hashes the ordered skill set and records that snapshot on the root turn span:
 
 ```typescript
 const trace = await runtime.getTrace(traceId);
-console.log(trace?.attributes.skillContentHash);
-console.log(trace?.attributes.skillContentHashes); // one snapshot per agent touched by the turn
+const turn = trace?.spans.find((span) => span.kind === 'turn');
+console.log(turn?.attributes.skillContentHash);
+console.log(turn?.attributes.skillContentHashes); // one snapshot per agent touched by the turn
 ```
 
 The hash identifies the exact `SKILL.md` instruction bodies available during the run. It is
 evidence for audit and cache identity; it does not embed those bodies in the trace and does not
-currently cover lazily loaded resource-file bytes.
+cover lazily loaded resource files for filesystem and inline skills. Packaged skill hashes cover every file.
 
 To hot-update filesystem skills on a persistent workspace, write the new content before the next
 turn. Discovery refreshes when the runtime wires that turn; an already-wired turn intentionally

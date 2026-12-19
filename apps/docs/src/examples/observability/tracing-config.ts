@@ -4,7 +4,7 @@ import { createRuntime, defineAgent, MemoryTraceStore } from '@kuralle-agents/co
 const agent = defineAgent({
   id: 'support',
   instructions: 'You are a helpful support agent.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
 });
 
 // A native store you configure explicitly (here, for retention control) — the

@@ -17,7 +17,8 @@ Node is not a supported runtime for `kuralle-tui`. Node 26.1+ can expose `bun:ff
 
 ## Targets
 
-With no target, the TUI opens its connect screen. Pass a hosted URL or a local agent path:
+With no target, the TUI connects to `KURALLE_SERVER` or the saved connection. If neither exists, it
+opens its connect screen. Pass a hosted URL or a local agent path:
 
 > **Match the deployment's version.** From 0.24.0 a hosted turn is read from the
 > deployment's session event log, over `?format=events`. A server older than
@@ -38,8 +39,8 @@ The interactive surface provides `/connect`, `/agent`, `/session`, `/user`, `/di
 `^m` focuses Memory. Pending tool approvals use the approval panel and disable the composer until
 the request is approved or denied.
 
-While a turn is streaming, the composer is hidden and slash commands are unavailable. Press `^c`
-to cancel the turn before entering a slash command.
+While a turn is streaming, the composer is hidden and slash commands are unavailable. Press `Esc`
+to cancel the turn before entering a slash command. `^c` quits the TUI.
 
 See the complete [Chat TUI guide](https://agents.kuralle.com/guides/cli-chat) and the
 [Agent CLI guide](https://agents.kuralle.com/guides/cli-agent).

@@ -39,20 +39,20 @@ import {
 import { openai } from '@ai-sdk/openai';
 
 const embedder = new AiSdkEmbedder({ model: openai.embedding('text-embedding-3-small') });
-const store = new InMemoryVectorStore();
+const vectorStore = new InMemoryVectorStore();
 const chunker = createMarkdownChunker();
 
-// Index documents
-const chunks = await chunker.chunk({ content: '# Docs\nKuralle is a TypeScript agent framework.' });
-await store.upsert('docs', chunks.map((c, i) => ({
-  id: `chunk-${i}`,
-  vector: await embedder.embed(c.text),
-  content: c.text,
-  metadata: {},
-})));
+// Index documents. The dimension must match the embedding model.
+await vectorStore.createIndex({ indexName: 'docs', dimension: 1536 });
+const chunks = chunker.chunk('# Docs\nKuralle is a TypeScript agent framework.');
+await vectorStore.upsert('docs', await Promise.all(chunks.map(async (chunk) => ({
+  id: chunk.id,
+  vector: await embedder.embed(chunk.text),
+  document: chunk.text,
+}))));
 
 // Retrieve
-const retriever = new VectorRetriever({ store, embedder, indexName: 'docs', topK: 5 });
+const retriever = new VectorRetriever({ vectorStore, embedder, indexName: 'docs', topK: 5 });
 const results = await retriever.retrieve('What is Kuralle?');
 ```
 

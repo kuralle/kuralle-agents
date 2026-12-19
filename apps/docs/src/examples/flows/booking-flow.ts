@@ -19,7 +19,7 @@ const getDate = collect({
 const agent = defineAgent({
   id: 'booking',
   instructions: 'You are a booking agent.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   flows: [
     defineFlow({
       name: 'booking',

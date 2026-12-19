@@ -27,7 +27,7 @@ import { openai } from '@ai-sdk/openai';
 
 const vectorStore = new LanceDBVectorStore({ uri: './lancedb-data' });
 const embedder = new AiSdkEmbedder({ model: openai.embedding('text-embedding-3-small') });
-const retriever = new VectorRetriever({ store: vectorStore, embedder, indexName: 'docs', topK: 5 });
+const retriever = new VectorRetriever({ vectorStore, embedder, indexName: 'docs', topK: 5 });
 ```
 
 Use `createVectorRetrievalTool` from `@kuralle-agents/tools` to attach this retriever as an agent tool.

@@ -1,10 +1,10 @@
 # Flows
 
-Model multi-step procedures as typed node graphs.
+Build multi-step procedures from typed nodes that collect data, reply, run actions, and branch.
 
-A flow is a small directed graph of typed nodes. Each node owns a slice of the conversation — collecting input, giving a reply, running an action, or making a decision — and returns a transition to the next node when it's done.
+A flow is a graph of typed nodes. Each node does one job, such as collecting input, replying, running an action, or making a decision. It then returns a transition that says what happens next.
 
-Put your SOP in a flow instead of a system prompt. Code you can test beats instructions you can't.
+Use a flow for a procedure with required steps. You can test a flow, and the model cannot skip a step.
 
 > **Note**
 >
@@ -13,12 +13,27 @@ Put your SOP in a flow instead of a system prompt. Code you can test beats instr
 ## Defining a flow
 
 ```typescript
-import { defineFlow, reply, collect } from '@kuralle-agents/core';
+import { collect, defineFlow, reply } from '@kuralle-agents/core';
+import { z } from 'zod';
+
+const confirm = reply({
+  id: 'confirm',
+  instructions: 'Confirm the booking with the collected date, then end.',
+  next: () => ({ end: 'done' }),
+});
+
+const getDate = collect({
+  id: 'get_date',
+  schema: z.object({ date: z.string() }),
+  required: ['date'],
+  ask: () => 'Which date would you like?',
+  onComplete: () => confirm,
+});
 
 const flow = defineFlow({
   name: 'booking',
   description: 'Book an appointment',
-  start: getDate,          // the node to enter on the first turn
+  start: getDate,            // the node to enter first
   nodes: [getDate, confirm], // every node in the flow
 });
 ```
@@ -64,11 +79,13 @@ const getDate = collect({
   schema: z.object({ date: z.string() }),
   required: ['date'],
   ask: (missing) => `Which ${missing.join(' and ')} would you like?`,
-  onComplete: () => confirm,
+  onComplete: (data) => ({ goto: 'confirm', data: data as { date: string } }),
 });
 ```
 
-A collect node **never speaks model-authored text**. The extraction turn is non-speaking; the user-facing question is the deterministic `ask(missing, state)` — or, when `ask` is omitted, a safe default built from the missing field names. That is a structural backstop: the model cannot narrate a downstream outcome ("order placed", "payment taken") from inside a collect. The optional `instructions(missing, state)` is extraction-only guidance for the non-speaking turn and is never shown to the user. `onComplete` is called when all required fields are collected and returns the next node.
+`onComplete` receives data that has passed `schema`, but its TypeScript type is `unknown`, so cast it to the schema's type.
+
+A collect node **never speaks model-authored text**. The extraction turn is non-speaking; the user-facing question is the deterministic `ask(missing, state)` — or, when `ask` is omitted, a safe default built from the missing field names. That is a structural backstop: the model cannot narrate a downstream outcome ("order placed", "payment taken") from inside a collect. The optional `instructions(missing, state)` is extraction-only guidance for the non-speaking turn and is never shown to the user. `onComplete` receives the collected data after it passes the schema, and returns the next transition.
 
 A collect node tries configured `resolvers` for missing fields before it calls the model. A unique match removes that field from the extraction schema. A miss leaves the field for the model. Competing matches leave it for clarification. When the last field resolves locally, a deterministic reply can finish the turn without inference.
 
@@ -98,13 +115,44 @@ A `confirmGate` can supply `answers: { affirm: ['sí', 'はい'], decline: ['no'
 
 `verbatimFields` names the fields the user must supply in their own words — an account id, an order number, a name. A model-extracted value for one of those is dropped when the user's turn does not contain it, so the model cannot invent an identifier nobody gave it. Guard only the fields that are quoted rather than normalised. Extraction is meant to rewrite what the user said — `next Friday` becomes an ISO date, `forty dollars` becomes `40`, a spoken complaint becomes a written summary — and a value picked from a list or button reply never appears in the turn text at all. Guarding those drops correct answers, and a dropped required field keeps the node re-asking until `maxTurns` runs out.
 
+If you leave `verbatimFields` unset, Kuralle applies this check to one case: a message that looks like a question while the flow is already active. Set the list to choose the guarded fields on every turn. Set `verbatimFields: []` to turn the check off.
+
 ### `action`
 
-Runs a side effect (tool call, API request, state update) without a user-facing reply. The node executes and then transitions immediately.
+Runs your code without a model call or a reply, then transitions immediately. Call tools through `ctx.tool` so Kuralle records them:
+
+```typescript
+import { action } from '@kuralle-agents/core';
+
+const book = action({
+  id: 'book',
+  run: async (state, ctx) => {
+    const booking = (await ctx.tool('create_booking', { date: state.date })) as { id: string };
+    return { goto: 'confirm', data: { bookingId: booking.id } };
+  },
+});
+```
+
+`create_booking` is a tool on the agent. See [Durable Execution](./durable-execution.md) for approvals and recovery.
 
 ### `decide`
 
-Asks the model for a structured decision against a `schema` (no user-facing reply), then `decide(data, state)` returns the next transition. Use it for routing branches that depend on classifying the conversation.
+Asks the model for a structured decision against a `schema` (no user-facing reply), then `decide(data, state)` returns the next transition. Use it for branches that depend on classifying the conversation:
+
+```typescript
+import { decide } from '@kuralle-agents/core';
+import { z } from 'zod';
+
+const triage = decide({
+  id: 'triage',
+  instructions: 'Is this request about an existing booking or a new one?',
+  schema: z.object({ kind: z.enum(['existing', 'new']) }),
+  decide: (data) => {
+    const { kind } = data as { kind: 'existing' | 'new' };
+    return { goto: kind === 'existing' ? 'find_booking' : 'get_date' };
+  },
+});
+```
 
 ## Transitions
 
@@ -112,12 +160,14 @@ A node's `next` (or `onComplete`) function returns a `Transition`:
 
 | Return value | Effect |
 |---|---|
-| A node object registered in `nodes` | Move to that node on the next turn |
+| A node object registered in `nodes` | Move to that node |
 | `{ goto: 'nodeId', data? }` | Move to the node with that id, merging `data` into flow state |
 | `{ end: 'label' }` | End the flow with a label |
 | `{ handoff: 'agentId', reason? }` | Hand off to another agent |
-| `{ escalate: 'reason' }` | Escalate to a human |
+| `{ escalate: 'reason' }` | Pause the run for a human |
 | `'stay'` | Stay on the current node for another turn |
+
+The engine keeps moving through nodes in the same turn until one needs the user, pauses, or ends the flow.
 
 Targets are node objects from `nodes` or node ids — never inline node definitions or thunks. `defineFlow` rejects both at definition time, because an inline target has no stable identity for a parked run to resume against.
 
@@ -171,18 +221,21 @@ import { reply, buildToolSet, defineAgent, defineFlow } from '@kuralle-agents/co
 
 // Before — tool is loose AND on the node; the model can bypass the flow.
 defineAgent({
+  id: 'property-manager',
   tools: { notify_resident, dispatch_vendor_with_approval },
   flows: [dispatchFlow],
 });
 
 reply({
   id: 'confirm_dispatch',
+  instructions: 'Request approval for the pending dispatch.',
   tools: buildToolSet({ dispatch_vendor_with_approval }),
   // resolved set still includes notify_resident + every other agent tool
 });
 
 // After — tool belongs only to this node.
 defineAgent({
+  id: 'property-manager',
   tools: { notify_resident },
   globalTools: { lookup_unit },
   flows: [dispatchFlow],
@@ -190,6 +243,7 @@ defineAgent({
 
 reply({
   id: 'confirm_dispatch',
+  instructions: 'Request approval for the pending dispatch.',
   toolScope: 'base',
   tools: buildToolSet({ dispatch_vendor_with_approval }),
   // resolved set: approval tool + globalTools + working-memory tools
@@ -257,7 +311,7 @@ const confirmDispatch = reply({
 const agent = defineAgent({
   id: 'property-manager',
   instructions: 'Property management assistant.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   // Approval tool is NOT loose — only confirm_dispatch can see it.
   tools: { notify_resident },
   globalTools: { lookup_unit },
@@ -278,7 +332,9 @@ void agent;
 
 A flow records its current node on the durable run and resumes there on the next turn. When a node returns `'stay'` (and there's no pending input), the run is persisted and the turn ends; the next `runtime.run({ input })` re-enters the *same* node rather than restarting the flow. A `collect` node uses this to gather one field at a time over several turns.
 
-This means the flow keeps its place across turns automatically — you don't wire anything for it. For the full picture of how nodes are dispatched, how context is reshaped between them, and how a flow pauses and resumes, see the [Flow Execution Model](./flow-execution.md). To author the same graph as JSON, hot-register it on a live server, and version it behind Policy, see [Dynamic Flows](./dynamic-flows.md).
+If the user asks a question partway through, Kuralle can answer it and return to the same node. See [Questions during a flow](./flow-execution.md#questions-during-a-flow).
+
+For how nodes run, pause, and resume, see the [Flow Execution Model](./flow-execution.md). To author the same graph as JSON, hot-register it on a live server, and version it behind Policy, see [Dynamic Flows](./dynamic-flows.md).
 
 ## Example: booking flow
 
@@ -306,7 +362,7 @@ const getDate = collect({
 const agent = defineAgent({
   id: 'booking',
   instructions: 'You are a booking agent.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   flows: [
     defineFlow({
       name: 'booking',

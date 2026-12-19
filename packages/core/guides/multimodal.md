@@ -45,11 +45,16 @@ it flows straight to the provider — Kuralle doesn't invent a media type, it us
 ## What the model needs
 
 Images and documents only "work" if the model can see them. Use a **vision-capable** model
-for images (`openai('gpt-4o')`, `google('gemini-2.0-flash')`, etc.). A text-only model will
+for images (`openai('gpt-6-luna')`, `google('gemini-3.6-flash')`, etc.). A text-only model will
 ignore image parts. Audio is its own case — see [Voice notes](#voice-notes) below.
 
-Nothing about flows, tools, routing, or persistence changes. The image rides in the user
-message; the rest of your agent behaves exactly as it does for text.
+Flows, tools, routing, and persistence work as they do for text.
+
+> **Caution**
+>
+> Automatic knowledge retrieval and memory preload read only plain-text messages. When a turn
+>   includes a file, they search with the last plain-text message instead. Set
+>   `knowledge: { autoRetrieve: false }` so the model writes its own search query for these turns.
 
 ## Web: `useChat` uploads
 
@@ -62,8 +67,10 @@ back to a plain string, and file parts become `FilePart`s pointing at the upload
 ```tsx
 'use client';
 import { useChat } from '@ai-sdk/react';
+import { DefaultChatTransport } from 'ai';
 
-const { messages, sendMessage } = useChat({ api: '/api/chat/sse' });
+const transport = new DefaultChatTransport({ api: '/api/chat/sse' });
+const { messages, sendMessage } = useChat({ transport });
 
 // a message with text + an uploaded image:
 sendMessage({
@@ -158,7 +165,7 @@ const agent = defineAgent({
   instructions:
     'When the customer sends a prescription image, read each medicine and strength, then ' +
     'call check_inventory for each and report what is in stock.',
-  model: openai('gpt-4o'),            // vision-capable
+  model: openai('gpt-6-luna'),            // vision-capable
   tools: { check_inventory: checkInventory },
 });
 

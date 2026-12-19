@@ -21,8 +21,8 @@ bun add @kuralle-agents/tui
 bunx kuralle-tui
 ```
 
-With no target, `kuralle-tui` boots into a connect screen. Press Enter to use the saved hosted
-connection, or enter one of the slash commands shown by `/help`.
+With no target, `kuralle-tui` connects to `KURALLE_SERVER` or the saved connection. If neither exists,
+it opens a connect screen. Enter one of the slash commands shown by `/help`.
 
 ## Connect to a target
 
@@ -97,7 +97,7 @@ driving the CLI should use [`kuralle send --resume --respond`](./cli-agent.md#re
 ## Cancel a streaming turn
 
 While a turn is streaming, the composer is hidden. Slash commands are therefore not reachable
-mid-turn. Press `^c` to cancel first; once the turn stops, the composer and slash commands are
+mid-turn. Press `Esc` to cancel first (`^c` quits the TUI); once the turn stops, the composer and slash commands are
 available again.
 
 > **Streaming input is intentionally unavailable**

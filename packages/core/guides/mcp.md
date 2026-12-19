@@ -100,12 +100,13 @@ see [Hibernation and reconnect](#hibernation-and-reconnect).
 | `allowedHosts?` | SSRF guard for remote URLs — see below |
 | `auth?` | `(server, { session }) => Promise<{ token }>` — resolved **before** the handshake and again per call; requires `session` |
 | `session?` | The session a toolset belongs to. Required with `auth`, or with a resolver `allowedHosts` |
-| `tools?` | Discovery-time `{ allow: string[] }` or `{ block: string[] }` — hide tools from the model (mutually exclusive) |
+| `tools?` | Discovery-time `{ allow: string[] }` or `{ block: string[] }` — hide tools from the model (mutually exclusive). Use the projected name, for example `payments__create_invoice`; a bare tool name matches nothing |
 | `disclosure?` | Schema disclosure budget — see below |
 | `timeoutMs?` | Per-connection timeout (default 60_000 ms) |
 | `storage?` | Persist remote server metadata for hibernation wake (`rebuildMcpToolsFromStorage`) |
 | `onDiagnostic?` | `(Diagnostic) => void` — connection, auth, and transport failures |
 | `fetch?` | Test hook: custom `fetch` for HTTP transports |
+| `fs?` | The filesystem a plugin was loaded from. A stdio server from a plugin loaded through `NodeFileSystem` needs it to map plugin paths to host paths |
 
 The stdio fields beyond `command`/`args`/`env`/`cwd` are produced by the plugin parser, not written
 by hand: `cwdRoot` records whether `cwd` was declared against `${PLUGIN_ROOT}` or `${PLUGIN_DATA}`,
@@ -169,6 +170,7 @@ import { readOnlyPolicy } from '@kuralle-agents/core';
 
 createRuntime({
   agents: [agent],
+  defaultAgentId: agent.id,
   policy: readOnlyPolicy(['write_file', 'payments__charge_card']),
 });
 ```
@@ -398,8 +400,7 @@ is then derived from that stored catalogue — the last listing you actually ser
 rather than from whatever the server answers at upgrade time, so a server that drifted before you
 started looking is caught on the first projection.
 
-**Re-trusting.** `save()` alone cannot replace a baseline; both stores keep the first one recorded.
-Re-trusting a server is deliberately two steps, `remove(id)` then `save(row)`. There is no UI for it.
+**Re-trusting.** `save()` alone cannot replace a baseline; both stores keep the first one recorded. Call `retrustMcpServer(store, serverName)`.
 
 A cached listing dies with the row it belongs to. If the supplied config's `type` or `url` no longer
 matches what was persisted, the whole row is refused with a `connection-failure` diagnostic — a

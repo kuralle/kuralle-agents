@@ -11,12 +11,12 @@ Read all of this before running anything.
 
 ## Rules
 
-- **Never pass a bare model string.** `model: 'openai/gpt-4o-mini'` does not
+- **Never pass a bare model string.** `model: 'openai/gpt-6-luna'` does not
   reach OpenAI. `ai@7` resolves any string through
   `globalThis.AI_SDK_DEFAULT_PROVIDER ?? gateway`, so it goes to the Vercel AI
   Gateway and fails with a billing error even when `OPENAI_API_KEY` is valid —
   the provider key is never consulted. Always pass a configured provider
-  instance: `createOpenAI({ apiKey })('gpt-4o-mini')`.
+  instance: `createOpenAI({ apiKey })('gpt-6-luna')`.
 - **`handle.events` is a property, not a method.** `handle.events()` throws.
 - **A drained event loop is not a successful turn.** A failed turn emits `error`
   parts and still ends with `done`, and the `for await` loop completes without
@@ -56,13 +56,11 @@ curl -fsSL https://agents.kuralle.com/guides/agents.md | cat
 
 Fetch more as the shape demands — `/guides/flows.md` before you write a flow,
 `/guides/routing.md` before you write a router, `/guides/tools.md` for tool
-options. `https://agents.kuralle.com/_llms-txt/guides.txt` is all 27 guides in
-one fetch (~270 KB) when you want the whole picture.
+options. `https://agents.kuralle.com/_llms-txt/guides.txt` is every guide in
+one fetch when you want the whole picture.
 
-Once installed, `node_modules/@kuralle-agents/core/guides/` also holds guides on
-disk. Through 0.23.2 that directory carries an older hand-written set of eight
-files; from the next release it is the full 27, generated from the site and
-matched to the installed version. Until then, treat the site as authoritative.
+Once installed, `node_modules/@kuralle-agents/core/guides/` holds the same guides
+on disk, matched to the installed version.
 
 ## Step 2 — Decide what to build
 
@@ -88,7 +86,7 @@ record which one you took.
      added to the same `defineAgent` call later, not migrated to.
 2. **Which provider?** `@ai-sdk/openai`, `@ai-sdk/anthropic`, `@ai-sdk/google`,
    or `@ai-sdk/xai`. You need the matching API key in the environment. Default:
-   OpenAI with `gpt-4o-mini`.
+   OpenAI with `gpt-6-luna`.
 3. **Where does it run?** A script they run locally is a complete answer — do
    not add a server nobody asked for.
    - Local script → nothing extra. **Default.**
@@ -105,7 +103,7 @@ Restate the result to yourself before writing code:
 ## Step 3 — Set up the project
 
 ```bash
-npm install @kuralle-agents/core ai zod @ai-sdk/openai
+npm install @kuralle-agents/core ai@^7 zod@^4.1.8 @ai-sdk/openai@^4
 ```
 
 `npm install` creates a `package.json` for you if the directory is empty. You do
@@ -117,14 +115,13 @@ provider line that pairs with `ai@7`. Keep `zod` on one major across the project
 — mixing zod 3 and 4 forks `ai` into duplicate copies and produces `Tool` type
 mismatches that are hard to read.
 
-> **`npm create kuralle-agents` is currently broken.** It resolves a template
-> tag from the CLI version (`v0.23`) that does not exist in `kuralle/starter`,
-> and fails with a 404. Install the packages directly as above.
+> Install the packages directly, as above. `npm create kuralle-agents` works, but
+> its Next.js template still uses Kuralle 0.6 and AI SDK 6, so the current guides
+> do not match it.
 
 ## Step 4 — Write the agent
 
-Start from this and change it to the user's purpose. Every line is verified
-against 0.23.2 — do not embellish it.
+Start from this and change it to the user's purpose. Do not embellish it.
 
 ```typescript
 // agent.ts
@@ -147,7 +144,7 @@ const lookupOrder = defineTool({
 const agent = defineAgent({
   id: 'support',
   instructions: 'You are a support agent. Look up orders when asked.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { lookup_order: lookupOrder },
 });
 
@@ -179,7 +176,7 @@ tsconfig. And the record key matches the tool's `name` (`lookup_order`), so
 there is never a question of which string other code refers to.
 
 `defineAgent` is the only agent primitive. Behaviour comes from which fields you
-populate — add `flows` for a procedure, `routes` plus `routing` for a
+populate — add `flows` for a procedure, `routes` for a
 dispatcher, `agents` plus `handoffs` for composition. There is no separate
 `FlowAgent` or `TriageAgent` type, and nothing to migrate when the agent grows.
 
@@ -188,10 +185,11 @@ the runtime's model gate reads `agent.model ?? defaultModel` — it does not fal
 back to `routing.model`. Pass `defaultModel` to `createRuntime`, or every turn
 throws before it classifies.
 
-Tools are durable. Every call runs through an append-only effect log, so a
-retried turn replays a finished step instead of re-executing it. A crash between
-execute and finalize does re-run the effect, so anything with an external side
-effect must honour the idempotency key.
+Tools are durable. Every call is recorded, so a retried turn reuses a finished
+result instead of running the tool again. If a call is interrupted before its
+result is saved, the run throws `UncertainEffectError` until you record what
+happened. Pass `ctx.effectKey` to any external service that accepts one.
+Read `/guides/durable-execution.md` before you ship a tool with side effects.
 
 ## Step 5 — Run it and confirm
 

@@ -47,7 +47,7 @@ import { defineAgent, createRuntime } from '@kuralle-agents/core';
 const agent = defineAgent({
   id: 'pharmacy',
   instructions: 'You are a friendly pharmacy assistant. Be concise.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
 });
 
 const runtime = createRuntime({ agents: [agent], defaultAgentId: 'pharmacy' });
@@ -79,13 +79,16 @@ The interesting events as they stream by:
 | `text-start` / `text-delta` / `text-end` | the assistant message, chunk by chunk |
 | `tool-call` / `tool-result` | a tool ran |
 | `paused` | the run suspended (waiting for a signal — we'll get here) |
-| `done` | the turn finished; carries `sessionId` |
+| `done` | the stream is over, even if the turn failed; carries `sessionId`. `await handle` throws if it failed |
 
 Keep that `sessionId` — pass it back on the next turn and the conversation continues:
 
 ```typescript
 runtime.run({ input: 'And paracetamol?', sessionId });
 ```
+
+To make retries safe, pass the message's id as `idempotencyKey`. See
+[Retry and correct user messages](./durable-execution.md#retry-and-correct-user-messages).
 
 The runtime persists history for you. By default that's an in-process `MemoryStore`; in
 production you'll swap it for Redis or Postgres — more on that in [Sessions & State](./sessions.md).
@@ -119,16 +122,17 @@ to the model as the tool result. Attach it to the agent under `tools`:
 const agent = defineAgent({
   id: 'pharmacy',
   instructions: 'You are a pharmacy assistant. Use check_inventory before quoting stock.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { check_inventory: checkInventory },
 });
 ```
 
 > **Note**
 >
-> `defineTool` makes a **durable** tool. Every effect is written to an append-only log, and
->   on a retry the runtime *replays* the log instead of re-running `execute`. A `charge_card`
->   tool won't double-charge if a turn is retried. This is why you pass `defineTool` outputs to
+> `defineTool` makes a **durable** tool. Kuralle records each call before and after it runs, and
+>   a retry reuses a finished result instead of running `execute` again. If a call is interrupted
+>   before its result is saved, the turn throws `UncertainEffectError` so you can check the outcome
+>   first. See [Recover an uncertain tool call](./durable-execution.md#recover-an-uncertain-tool-call). This is why you pass `defineTool` outputs to
 >   `tools` rather than handing the model a raw AI SDK tool. (If you do have a raw AI SDK tool,
 >   wrap it with `wrapAiSdkTool()` so it still flows through the durable journal.)
 
@@ -196,7 +200,7 @@ Taking payment is the part you cannot let the model "decide" went fine. The cust
 the chat, pays on an external page, and only *then* should the order complete. The
 conversation needs to **pause** and **resume** on a real-world event.
 
-Two ways to do this, both durable (they survive restarts and replay exactly once):
+There are two ways to do this. Both survive a restart:
 
 **1. Approve a tool before it runs.** Flag a tool `needsApproval` and the runtime suspends
 before executing it until a human decision arrives:
@@ -211,28 +215,42 @@ const refund = defineTool({
 });
 ```
 
-**2. Suspend on a named signal.** Inside an `action` node, `ctx.signal('payment')` parks the
-run until you deliver that signal:
+**2. Suspend on a named signal.** Inside an `action` node, `ctx.signal('payment', { schema })`
+pauses the run until you deliver that signal. The schema checks the payload you deliver:
 
 ```typescript
 const checkout = action({
   id: 'checkout',
   run: async (state, ctx) => {
-    const token = await ctx.uuid();                 // durable: stable across replay
-    ctx.emit(/* ...send the customer a payment link carrying `token`... */);
-    await ctx.signal('payment');                    // ⏸ run pauses here
-    return orderComplete;                           // ▶ resumes here after payment
+    await ctx.tool('send_payment_link', { orderId: state.orderId });
+    const payment = await ctx.signal('payment', {    // the run pauses here
+      schema: z.object({ paid: z.boolean() }),
+    });
+    return payment.paid ? orderComplete : paymentFailed; // and resumes here
   },
 });
 ```
 
-When the payment page is hit, you resume by handing the runtime the matching signal.
-`signalId` is the delivery's idempotency key — mint it durably inside the action (the
-`ctx.uuid()` above) and round-trip it through the payment link, so a double-clicked link
-delivers the same id and is deduplicated:
+When the payment provider calls your webhook, verify the call, look up the pending request, and
+deliver the signal. Use the provider's event id as `signalId` so a repeated webhook is ignored:
 
 ```typescript
-runtime.run({ sessionId, signalDelivery: { signalId, name: 'payment', payload: { paid: true } } });
+export async function onPaymentConfirmed(sessionId: string, eventId: string) {
+  const run = await runtime.getRun(sessionId, sessionId); // A conversation run uses the session id.
+  const pending = run?.waitingFor;
+  if (pending?.signalName !== 'payment') return; // Already handled, or not waiting.
+
+  await runtime.run({
+    sessionId,
+    signalDelivery: {
+      signalId: eventId,
+      requestId: pending.requestId,
+      name: 'payment',
+      actor: { id: 'payment-webhook', type: 'service' },
+      payload: { paid: true },
+    },
+  });
+}
 ```
 
 The run picks up exactly where it left off and continues to `orderComplete`. This is the
@@ -248,7 +266,7 @@ agent and let a router send each message to the right one.
 ```typescript
 const triage = defineAgent({
   id: 'triage',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   routes: [
     { agent: 'pharmacist', when: 'Clinical questions, dosage, interactions' },
     { agent: 'billing', when: 'Payments, refunds, invoices' },
@@ -285,7 +303,7 @@ Two different needs, two different primitives:
 const pharmacist = defineAgent({
   id: 'pharmacist',
   instructions: 'Answer clinical questions. Ground every answer in the formulary.',
-  model: openai('gpt-4o'),
+  model: openai('gpt-6-luna'),
   knowledge: { autoRetrieve: true },        // always grounded
   memory: { workingMemory: { /* blocks */ } },
 });
@@ -299,9 +317,9 @@ Those are power-ups for document-heavy and multi-step agents — see [Skills](./
 
 A pharmacy agent shouldn't leak PII or loop forever. `defineAgent` has fields for both:
 
-- `guardrails` — input/output checks (PII redaction, prompt-injection, moderation) that run
-  around each turn.
-- `limits` — step/turn ceilings so a misbehaving loop can't run away.
+- `guardrails` — input/output checks (PII redaction, prompt-injection, moderation). Input checks
+  run before routing, flow actions, and saving, so a blocked message goes no further.
+- `limits` — ceilings on steps, turns, and tool calls so a misbehaving loop can't run away.
 - `validate` / `refine` — post-turn validation (e.g. a grounding or confidence gate) and
   pre-turn refinement policies.
 
@@ -319,8 +337,9 @@ prototype. Add them as the idea moves toward production.
 
 `maxSteps` is the one worth setting deliberately. It defaults to **5**, which an agent that grounds
 itself, loads a couple of skills, writes something and checks it will exhaust before it ever
-summarises. A turn that runs out mid-chain still answers — the runtime makes one final call with no
-tools offered, so you never get a turn that ends in silence — but that wrap-up is a truncation: the
+summarises. A turn that runs out of steps still answers, because the runtime makes one final call with no
+tools offered. Going over `limits.maxToolCalls`, or reaching the model's output limit or content filter,
+ends the turn without that answer. The wrap-up is also a truncation: the
 agent writes its summary from wherever it happened to be cut off. Set the budget high enough that
 real work finishes inside it and the wrap-up stays a backstop, and treat it as a ceiling against
 runaway loops rather than a target to spend.
@@ -345,7 +364,7 @@ runtime.run({
 ```
 
 A plain string still works exactly as before — text-only callers don't change. Images go to
-a vision-capable model (`gpt-4o`, `gemini-2.x`); voice notes can be transcribed automatically
+a vision-capable model (`gpt-6-luna`, `gemini-3.x`); voice notes can be transcribed automatically
 by setting a `transcriptionModel` on the runtime. The web and messaging front doors map
 uploads into this shape for you. This is enough to know it exists — the full treatment
 (web uploads, WhatsApp media, voice notes, the one durability rule) is its own guide:
@@ -359,13 +378,13 @@ You've met `createRuntime` already. Here's the fuller shape, so you know what's 
 const runtime = createRuntime({
   agents: [triage, pharmacist, billing],
   defaultAgentId: 'triage',
-  defaultModel: openai('gpt-4o-mini'),  // fallback when an agent omits `model`
+  defaultModel: openai('gpt-6-luna'),  // fallback when an agent omits `model`
   sessionStore,                          // Memory (default) | Redis | Postgres | DO SQLite
   transcriptionModel,                    // optional: transcribe inbound voice notes
   knowledge,                             // shared KnowledgeProvider for agents that declare `knowledge`
   hooks,                                 // lifecycle hooks for logging/metrics/tracing
   compaction,                            // optional: auto-summarize long histories
-  escalation,                            // optional: human-handoff handler (see Engagement guide)
+  escalation,                            // optional: human-handoff handler
 });
 ```
 
@@ -420,7 +439,7 @@ interface Env { OPENAI_API_KEY: string }
 export class PharmacyAgent extends KuralleAgent<Env> {
   protected getAgents() {
     const openai = createOpenAI({ apiKey: this.env.OPENAI_API_KEY });
-    return [defineAgent({ id: 'pharmacy', instructions: '…', model: openai('gpt-4o-mini') })];
+    return [defineAgent({ id: 'pharmacy', instructions: '…', model: openai('gpt-6-luna') })];
   }
   protected getDefaultAgentId() { return 'pharmacy'; }
 }
@@ -429,6 +448,7 @@ export class PharmacyAgent extends KuralleAgent<Env> {
 ```jsonc
 // wrangler.jsonc
 {
+  "compatibility_flags": ["nodejs_compat"],
   "durable_objects": { "bindings": [{ "name": "PharmacyAgent", "class_name": "PharmacyAgent" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PharmacyAgent"] }]
 }
@@ -436,8 +456,8 @@ export class PharmacyAgent extends KuralleAgent<Env> {
 
 Flows, tools, routing, multimodal, and durable suspend/resume all behave identically on
 Cloudflare — same `defineAgent`, no runtime differences. (Durable HITL on CF: deliver a
-signal by POSTing to the agent's `…/resume` route, which resumes the suspended run and
-broadcasts the result.) See [Deployment](./deployment.md#cloudflare-workers).
+signal by POSTing `signalId`, `requestId`, and `name` to the agent's `…/resume` route, which
+resumes the suspended run and broadcasts the result.) See [Deployment](./deployment.md#cloudflare-workers).
 
 The [Pharmacy Workspace Agent](https://github.com/kuralle/kuralle-agents/tree/main/apps/examples/pharmacy-rx-agent) runs a complete pharmacy agent on both Vercel and a Durable Object. The focused [multichannel pharmacy playground](https://github.com/kuralle/kuralle-agents/tree/main/apps/playground/pharmacy-rx-agent) isolates prescription-image and payment-signal behavior.
 
@@ -477,8 +497,8 @@ export const POST = handle(app);
 export const GET = handle(app);
 ```
 
-WebSocket endpoints don't run on Vercel serverless functions; use the `POST /api/chat/sse`
-SSE stream (the `useChat` default) there.
+WebSocket endpoints don't run on Vercel serverless functions; use `POST /api/chat/sse`
+there, and point `useChat` at it with `new DefaultChatTransport({ api: '/api/chat/sse' })`.
 
 > **Caution**
 >

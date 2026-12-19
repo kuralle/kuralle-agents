@@ -14,9 +14,11 @@ client uses `useChat` with no bridge code — do not write a `StreamPart` →
 ```tsx
 'use client';
 import { useChat } from '@ai-sdk/react';
+import { DefaultChatTransport } from 'ai';
 import type { KuralleUIMessage } from '@kuralle-agents/core';
 
-const { messages, sendMessage } = useChat<KuralleUIMessage>({ api: '/api/chat/sse' });
+const transport = new DefaultChatTransport({ api: '/api/chat/sse' });
+const { messages, sendMessage } = useChat<KuralleUIMessage>({ transport });
 ```
 
 Type the hook with `KuralleUIMessage`. Without it the `data-kuralle-*` parts are
@@ -29,7 +31,7 @@ untyped and the compiler cannot tell you which ones exist.
 | Method | Path | Returns |
 |---|---|---|
 | `POST` | `/api/chat` | Single-turn JSON |
-| `POST` | `/api/chat/sse` | AI SDK `UIMessageStream` — the `useChat` default |
+| `POST` | `/api/chat/sse` | AI SDK `UIMessageStream` — point `useChat` here with `DefaultChatTransport` |
 | `POST` | `/api/chat/stream` | Chunked text |
 | `GET` | `/agents/chat/:sessionId` | WebSocket, widget endpoint |
 | `GET` | `/ws/:sessionId` | WebSocket, turn endpoint |
@@ -41,12 +43,24 @@ A deployment serves threads at
 `POST /v1/agents/:agentEntityId/threads/:threadId/messages`, the same wire:
 
 ```ts
-const transport = new DefaultChatTransport({
+const key = useRef('');
+const transport = useMemo(() => new DefaultChatTransport<KuralleUIMessage>({
   api: `/v1/agents/${agentId}/threads/${threadId}/messages`,
   headers: () => ({ authorization: `Bearer ${token}`, 'idempotency-key': key.current }),
-});
+  // The route takes `{ message }`, not useChat's message array.
+  prepareSendMessagesRequest: ({ messages }) => ({
+    body: { message: messages.at(-1)?.parts.filter(isTextUIPart).map((p) => p.text).join('') ?? '' },
+  }),
+}), [agentId, threadId, token]);
 const { messages, sendMessage } = useChat<KuralleUIMessage>({ id: threadId, transport });
+
+const send = (text: string) => {
+  key.current = crypto.randomUUID(); // one key per send; reuse it when you retry that send
+  return sendMessage({ text });
+};
 ```
+
+Import `DefaultChatTransport` and `isTextUIPart` from `ai`, and `useMemo` and `useRef` from `react`.
 
 The wire is negotiated, never sniffed — parse the format you asked for:
 
@@ -83,15 +97,17 @@ reach message history.
 
 | Part | Where to read it |
 |---|---|
-| `data-kuralle-node`, `-flow`, `-control`, `-flow-*` | **Transient.** `useChat({ onData })` only. Dropped from `message.parts`. |
+| `data-kuralle-node`, `-flow`, `-control`, `-custom` | **Transient.** `useChat({ onData })` only. Dropped from `message.parts`. |
 | `data-kuralle-interactive`, `-safety`, `-handoff`, `-outcome` | **Persistent.** Stays in `message.parts`. |
 
 Transient parts are written with `transient: true`. Reading flow telemetry off
 `message.parts` compiles, runs, and shows an empty panel forever.
 
 ```tsx
+const transport = useMemo(() => new DefaultChatTransport<KuralleUIMessage>({ api: '/api/chat/sse' }), []);
+
 useChat<KuralleUIMessage>({
-  api: '/api/chat/sse',
+  transport,
   onData: (part) => {
     if (part.type === 'data-kuralle-flow') setFlowState(part.data);
   },
@@ -146,7 +162,7 @@ and emits `data-kuralle-control` with an `interrupt`.
 const [pending, setPending] = useState<HitlInterrupt | null>(null);
 
 useChat<KuralleUIMessage>({
-  api: '/api/chat/sse',
+  transport, // the DefaultChatTransport from the example above
   onData: (part) => {
     if (part.type === 'data-kuralle-control' && part.data.interrupt) {
       setPending(part.data.interrupt);
@@ -204,8 +220,9 @@ does not serve `/api/chat/resume`** — posting an approval there answers 404:
 }
 ```
 
-The response is an SSE stream of the resumed turn, so treat it like any other
-turn rather than a fire-and-forget POST.
+The response streams the resumed turn, so read it to the end. A deployment
+returns the AI SDK `UIMessageStream`. The chat server's `/api/chat/resume`
+returns raw named-event `StreamPart` SSE, which `useChat` cannot parse.
 
 **The approver identity is not yours to send.** The chat server resolves the
 actor through `resolveSignalActor` and a deployment takes it from the
@@ -255,10 +272,13 @@ bridge, no custom parsing. See
 
 ## Streaming through a proxy
 
-The runtime sets `Cache-Control: no-cache, no-transform`,
-`Content-Encoding: identity`, and `X-Accel-Buffering: no` on every streamed turn.
-Leave them alone. They are what stops an intermediary buffering the whole turn
-and delivering it in one frame.
+`handle.toUIMessageStreamResponse()`, the default `/api/chat/sse` response, sets
+`Cache-Control: no-cache, no-transform`, `Content-Encoding: identity`, and
+`X-Accel-Buffering: no`. Leave them alone. They stop an intermediary buffering
+the whole turn and delivering it in one frame.
+
+`?format=raw`, `/api/chat/resume`, and the deployment route's default stream do
+not set all three. Add them yourself behind a proxy that compresses.
 
 Know this failure by sight, because it looks like a slow model rather than a
 broken proxy: the server streams correctly, the client spins for the whole turn,
@@ -272,8 +292,9 @@ browser.
 
 ## Session continuity
 
-Save `payload.sessionId` from the `done` event and pass it back on the next turn.
-The runtime assigns one on the first turn and persists history against it. The
+With `useChat`, set a stable chat `id`. The server uses it as the session id and
+returns it in `message.metadata.sessionId`. On the raw stream, save
+`payload.sessionId` from the `done` event and pass it back on the next turn. The
 default `MemoryStore` is in-process; swap it for Redis or Postgres before a
 second replica exists. See
 [sessions](https://agents.kuralle.com/guides/sessions).
@@ -302,7 +323,8 @@ programmatic form — `initWidget()`, `onMessages()`, `onConnectionChange()`,
 
 `npm create kuralle-agents@latest my-app --template nextjs-chatbot` scaffolds a
 Next.js chat app with streaming UI, thread history, and a Kuralle `SessionStore`
-that uses Postgres when `POSTGRES_URL` is set. See
+that uses Postgres when `POSTGRES_URL` is set. It currently uses Kuralle 0.6 and
+AI SDK 6, so check the generated `package.json` before you follow these notes. See
 [references/authoring-modes.md](authoring-modes.md).
 
 ## Letting end users build agents

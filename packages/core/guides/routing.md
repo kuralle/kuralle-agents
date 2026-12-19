@@ -14,22 +14,25 @@ import { defineAgent } from '@kuralle-agents/core';
 
 const triage = defineAgent({
   id: 'triage',
+  model: openai('gpt-6-luna'),
   routes: [
     { agent: 'billing', when: 'billing question or payment issue' },
     { agent: 'support', when: 'general product support or anything else' },
   ],
-  routing: { model: openai('gpt-4o-mini') },
+  routing: { model: openai('gpt-6-luna') },
 });
 ```
 
 Each `routes` entry needs a `when` description and a target — either an `agent` (a destination agent's `id`) or a `flow` (a flow on this agent). The model uses the `when` descriptions to select the right route.
 
+The runtime also needs a `model` on the agent or a `defaultModel` on `createRuntime`. `routing.model` does not replace it.
+
 ## Derived routing behavior
 
 Routing is derived from which fields you populate — there is no `routing.mode`:
 
-- **Pure dispatcher** — `routes` / `agents` / `handoffs` only, with no local answering surface (no `instructions`, `tools`, `flows`, etc.). The runtime runs a silent internal classifier and dispatches without speaking.
-- **Answering agent** — has `instructions`, `flows`, `tools`, or other local affordances. Host-control tools (`enter_flow`, `transfer_to_agent`) fold routing into the speaking turn; a **lazy** model-reasoned guard runs only when the turn produces no answer and no control tool, catching the case where the model neither answered nor routed.
+- **Pure dispatcher** — `routes` / `agents` / `handoffs` only, with no local answering surface (no `instructions`, `tools`, `flows`, etc.). The runtime runs a silent internal classifier and dispatches without speaking. With exactly one target agent and no flows, it dispatches without a model call.
+- **Answering agent** — has `instructions`, `flows`, `tools`, or other local affordances. Host-control tools (`enter_flow`, `transfer_to_agent`) fold routing into the speaking turn; a **lazy** model-reasoned guard runs only when the turn produces no answer and no control tool, catching the case where the model neither answered nor routed. If the agent has a flow marked `binding`, it classifies before speaking on every turn instead.
 
 Set `routing: { model }` to classify with a separate (e.g. cheaper) control model. For compliance text that must never stream before dispatch resolves, set `routing: { dispatch: 'strict' }`.
 
@@ -45,7 +48,7 @@ Answering agents (`allowKeep: true`) do not get this automatic fallback — an i
 
 ## Handoffs
 
-A handoff moves the conversation to another agent and carries full session context. The receiving agent picks up with the complete message history.
+A handoff moves the conversation to another agent and carries full session context. The receiving agent gets the complete message history unless the route's `filter` or the runtime's `handoffInputFilter` changes it. Its own input guards run on that history and can block the turn. One turn allows up to 5 handoffs; change this with `maxHandoffs`.
 
 ### Sticky handoffs
 
@@ -68,7 +71,9 @@ createRuntime({ agents, defaultAgentId, silentHandoff: false }); // opt into a v
 >
 > The continuation nudge is best-effort — a prompt cannot reliably override a target that is **explicitly instructed** to introduce itself (e.g. `instructions: "Start replies with 'Bill here'"`). For truly seamless handoffs, **don't instruct handoff-target agents to greet or self-introduce**; the framework guarantees no *announcement*, not that the model disobeys its own instructions. Use `silentHandoff: false` when you want the target to follow its own greeting.
 
-For tool-based handoffs — where the agent decides explicitly when to transfer — declare which agent IDs the agent can hand off to with `handoffs`, and wire a handoff tool:
+### Choose when to transfer
+
+Declare the agent IDs an agent can transfer to in `handoffs`. An answering agent then gets a built-in `transfer_to_agent` tool. Add your own tool only when you want a custom name, description, or input:
 
 ```typescript
 const transferToSpanish = defineTool({
@@ -85,14 +90,14 @@ const transferToSpanish = defineTool({
 const englishAgent = defineAgent({
   id: 'english',
   instructions: 'Friendly assistant. If the user speaks Spanish, use transfer_to_spanish.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   handoffs: ['spanish-agent'],
   agents: [spanishAgent],
   tools: { transfer_to_spanish: transferToSpanish },
 });
 ```
 
-The runtime intercepts `{ __handoff: true, targetAgentId }` in the tool result and routes the session to the target agent. Kuralle also ships a `createHandoffTool` helper that builds this transfer tool for you.
+The runtime intercepts `{ __handoff: true, targetAgentId }` in the tool result and routes the session to the target agent. The `createHandoffTool` helper builds this tool as an AI SDK tool. Wrap the result with `wrapAiSdkTool()` before you add it to `tools`.
 
 ## Example: triage router
 
@@ -102,7 +107,7 @@ The runtime intercepts `{ __handoff: true, targetAgentId }` in the tool result a
 import { openai } from '@ai-sdk/openai';
 import { defineAgent, createRuntime } from '@kuralle-agents/core';
 
-const model = openai('gpt-4o-mini');
+const model = openai('gpt-6-luna');
 
 const supportAgent = defineAgent({
   id: 'support',

@@ -32,7 +32,7 @@ That's it. When the user shares something durable ("my plan is Pro", "call me Sa
 
 > **Tip**
 >
-> Working memory is keyed by **user**, not session. Pass a stable `userId` to `runtime.run({ input, sessionId, userId })` (the hono server and cf-agent forward it from the request). Without a `userId`, `user`/`shared` blocks fall back to the owner `"anonymous"`.
+> Working memory is keyed by **user**, not session. Pass a stable `userId` to `runtime.run({ input, sessionId, userId })` (the hono server and cf-agent forward it from the request). Without a `userId`, `user` and `shared` blocks are not loaded and cannot be written, and Kuralle logs a warning once. `agent` blocks still work.
 
 ## The `workingMemory` options
 
@@ -95,14 +95,14 @@ So the agent reads memory for free and writes it on its own — no extra prompt 
 
 ## Choosing a store
 
-`store` resolves in this order: `workingMemory.store` → `HarnessConfig.defaultWorkingMemoryStore` → the Node file-store default (only if `FilePersistentMemoryStore` is imported) → an error.
+`store` resolves in this order: `workingMemory.store` → `HarnessConfig.defaultWorkingMemoryStore` → the file store (Node only) → an error.
 
 | Store | Package | Persists to | Runs on |
 | --- | --- | --- | --- |
 | `InMemoryPersistentMemoryStore` | `@kuralle-agents/core` | process memory (ephemeral) | Node + Workers |
 | `FilePersistentMemoryStore` | `@kuralle-agents/core` | `$KURALLE_MEMORY_DIR` or `~/.kuralle/memories/<scope>/<owner>/<KEY>.md` | Node |
 | `PostgresPersistentMemoryStore` | `@kuralle-agents/postgres-store` | a `working_memory_blocks` table | Node (Workers via Hyperdrive) |
-| `RedisPersistentMemoryStore` | `@kuralle-agents/redis-store` | `wm:<scope>:<owner>:<key>` keys | Node + Workers (Upstash REST) |
+| `RedisPersistentMemoryStore` | `@kuralle-agents/redis-store` | `kuralle:wm:<scope>:<owner>:<key>` keys (the prefix is configurable) | Node + Workers (Upstash REST) |
 | `SqlPersistentMemoryStore` | `@kuralle-agents/cf-agent` | the Durable Object's embedded SQLite | Cloudflare Workers |
 
 ### Compose stores
@@ -114,13 +114,12 @@ import { RoutedPersistentMemoryStore, TieredPersistentMemoryStore } from '@kural
 
 // Route by scope: per-user blocks in Postgres, per-agent in Redis.
 const routed = new RoutedPersistentMemoryStore({
-  user: postgresStore,
-  agent: redisStore,
+  routes: { user: postgresStore, agent: redisStore },
   default: postgresStore,
 });
 
 // Or a read-through cache over a durable store.
-const tiered = new TieredPersistentMemoryStore({ cache: inMemoryStore, durable: postgresStore });
+const tiered = new TieredPersistentMemoryStore(inMemoryStore, postgresStore); // (cache, durable)
 ```
 
 ## Where it runs
@@ -139,7 +138,7 @@ Pass a `FilePersistentMemoryStore` (or a Postgres/Redis store) to the agent, or 
 
 ### Cloudflare (cf-agent / Durable Objects)
 
-`@kuralle-agents/cf-agent` wires a **`SqlPersistentMemoryStore` over the Durable Object's embedded SQLite as the default working-memory store — zero config**. Just set `memory.workingMemory` on your agent; blocks persist in the DO. `userId` comes from the request body.
+`@kuralle-agents/cf-agent` wires a **`SqlPersistentMemoryStore` over the Durable Object's embedded SQLite as the default working-memory store — zero config**. Just set `memory.workingMemory` on your agent; blocks persist in the Durable Object. `userId` comes from the body sent with the WebSocket chat request. The JSON `POST …/chat` route does not read it.
 
 #### Scoping on Cloudflare
 
@@ -167,8 +166,10 @@ Working memory and extracted facts are independent — use both: working memory 
 
 ### Searching extracted memory on demand
 
-`memory.preload` only ever loads the `facts` slug. Declare more extractors and their values
-are written every turn but never reach the prompt unless the agent asks for them:
+`memory.preload` only loads the `facts` slug. Values from your other extractors are saved when
+extraction runs, but reach the prompt only when the agent asks for them. By default, extraction
+runs after about 2,000 tokens of new history. Set `memory.extraction.trigger` to `'each-turn'`
+to run it every turn.
 
 ```typescript
 import { defineAgent, factsExtractor, defineExtractor } from '@kuralle-agents/core';
@@ -198,5 +199,5 @@ your `extract` list, the same pattern `memory_block`'s `block` argument uses, so
 extractor cannot be expressed, let alone read. Matching is literal, and a query that matches
 nothing returns `{ results: [] }` — no fallback to showing everything, unlike `preload`.
 
-No extra config is needed; the tool is withheld under the same conditions the rest of
-user-scoped memory withholds under (no `userId` on the run).
+No extra config is needed. Without a `userId`, the tool leaves out `user`-scoped extractors.
+Extractors with `scope: 'agent'` stay searchable.

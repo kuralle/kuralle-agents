@@ -14,27 +14,27 @@ Then read the [documentation](../apps/docs) and the [root README](../README.md).
 
 | Package | Description |
 |---------|-------------|
-| [`@kuralle-agents/core`](kuralle-core) | Runtime, agents, flows, tools, sessions — the framework core. |
-| [`@kuralle-agents/hono-server`](kuralle-hono-server) | Hono router to host `createRuntime()` over HTTP, SSE, and WebSocket. |
-| [`@kuralle-agents/cf-agent`](kuralle-cf-agent) | Cloudflare Workers / Durable Objects integration. |
+| [`@kuralle-agents/core`](core) | Runtime, agents, flows, tools, sessions — the framework core. |
+| [`@kuralle-agents/hono-server`](hono-server) | Hono router to host `createRuntime()` over HTTP, SSE, and WebSocket. |
+| [`@kuralle-agents/cf-agent`](cf-agent) | Cloudflare Workers / Durable Objects integration. |
 
 ## Tools & RAG
 
 | Package | Description |
 |---------|-------------|
-| [`@kuralle-agents/tools`](kuralle-tools) | CAG tools (retrieve + answer) for grounded responses. |
-| [`@kuralle-agents/rag`](kuralle-rag) | RAG primitives — knowledge sources, chunkers, retrievers. |
-| [`@kuralle-agents/rag-loaders`](kuralle-rag-loaders) | Document loaders for RAG pipelines (ingestion-time only). |
+| [`@kuralle-agents/tools`](tools) | CAG tools (retrieve + answer) for grounded responses. |
+| [`@kuralle-agents/rag`](rag) | RAG primitives — knowledge sources, chunkers, retrievers. |
+| [`@kuralle-agents/rag-loaders`](rag-loaders) | Document loaders for RAG pipelines (ingestion-time only). |
 
 ## Session & vector stores
 
 | Package | Description |
 |---------|-------------|
-| [`@kuralle-agents/redis-store`](kuralle-redis-store) | Redis-backed `SessionStore` (also supports Upstash). |
-| [`@kuralle-agents/postgres-store`](kuralle-postgres-store) | PostgreSQL-backed `SessionStore`. |
-| [`@kuralle-agents/upstash-store`](kuralle-upstash-store) | Upstash Vector `VectorStore` (edge/serverless). |
-| [`@kuralle-agents/lancedb-store`](kuralle-lancedb-store) | LanceDB `VectorStore` (Node/Bun). |
-| [`@kuralle-agents/vectorize-store`](kuralle-vectorize-store) | Cloudflare Vectorize `VectorStore` (Workers). |
+| [`@kuralle-agents/redis-store`](redis-store) | Redis-backed `SessionStore` (also supports Upstash). |
+| [`@kuralle-agents/postgres-store`](postgres-store) | PostgreSQL-backed `SessionStore`. |
+| [`@kuralle-agents/upstash-store`](upstash-store) | Upstash Vector `VectorStore` (edge/serverless). |
+| [`@kuralle-agents/lancedb-store`](lancedb-store) | LanceDB `VectorStore` (Node/Bun). |
+| [`@kuralle-agents/vectorize-store`](vectorize-store) | Cloudflare Vectorize `VectorStore` (Workers). |
 
 ## Voice
 
@@ -46,18 +46,18 @@ Then read the [documentation](../apps/docs) and the [root README](../README.md).
 
 | Package | Description |
 |---------|-------------|
-| [`@kuralle-agents/messaging`](kuralle-messaging) | Messaging-platform interfaces and the Kuralle adapter. |
-| [`@kuralle-agents/messaging-meta`](kuralle-messaging-meta) | Meta platform clients — WhatsApp, Messenger, Instagram. |
-| [`@kuralle-agents/widget`](kuralle-widget) | Embeddable chat widget. |
+| [`@kuralle-agents/messaging`](messaging) | Messaging-platform interfaces and the Kuralle adapter. |
+| [`@kuralle-agents/messaging-meta`](messaging-meta) | Meta platform clients — WhatsApp, Messenger, Instagram. |
+| [`@kuralle-agents/widget`](widget) | Embeddable chat widget. |
 
 ## Tooling & SDKs
 
 | Package | Description |
 |---------|-------------|
 | [`create-kuralle-agents`](create-kuralle-agents) | Project scaffolder — `npm create kuralle-agents@latest`. |
-| [`@kuralle-agents/eval`](kuralle-eval) | Deterministic conversation replay + assertions for transcripts. |
-| [`@kuralle-agents/analytics-sdk`](kuralle-analytics-sdk) | Type-safe SDK for sending analytics events. |
-| [`@kuralle-agents/http-client`](kuralle-http-client) | Generic HTTP client — retry, rate limiting, error classification. |
+| [`@kuralle-agents/eval`](eval) | Deterministic conversation replay + assertions for transcripts. |
+| [`@kuralle-agents/analytics-sdk`](analytics-sdk) | Type-safe SDK for sending analytics events. |
+| [`@kuralle-agents/http-client`](http-client) | Generic HTTP client — retry, rate limiting, error classification. |
 
 ---
 

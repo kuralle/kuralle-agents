@@ -27,8 +27,8 @@ other's conversations.
 This is the first thing to get straight, because it shapes the whole architecture.
 
 Kuralle ships the **domain model and its invariants** as `DeploymentStore`. It does *not*
-ship a REST API for your builder. The only HTTP surface in the deployment package is
-`createDeploymentControlPlaneRouter`, which exposes exactly two **internal** endpoints —
+ship a REST API for your builder. The only control-plane HTTP surface is
+`createDeploymentControlPlaneRouter` in `@kuralle-agents/hono-server`, which exposes exactly two **internal** endpoints —
 `/v1/internal/deployment/threads/assign` and `/v1/internal/deployment/threads/pinned-version` —
 for a Cloudflare runtime to call back into your control plane. They are not a builder API,
 and they are not meant to face a browser.
@@ -216,8 +216,9 @@ usually exposes:
 
 Two of those deserve emphasis.
 
-**Tools and flows are references, not code.** The artifact records *which* capability at
-*which* version; the runtime resolves it from a registry you supply at deploy time. A
+**Tools are references, and flows are references or data, never code.** The artifact records
+*which* capability at *which* version, and the runtime resolves it from a registry you supply at
+deploy time. A flow can also be embedded as a declarative `FlowDefinition`. A
 builder cannot introduce new executable code, which is exactly the property you want when
 non-engineers are editing.
 
@@ -236,19 +237,22 @@ permanent log", and validate before it, not after.
 
 This is where most React integrations go wrong, so it gets the most detail.
 
-Every Kuralle server speaks **one wire**: an AI SDK `UIMessageStream`. That was not
+These routes speak **one wire** by default: an AI SDK `UIMessageStream`. That was not
 always true — the deployment route used to emit named-event SSE that no AI SDK client
 could read, and builders hand-rolled a parser to compensate. They no longer need to.
 
 | server | route | default frame | `useChat`? |
 | --- | --- | --- | --- |
 | `createKuralleRouter` | `POST /api/flow/sse` | AI SDK UIMessageStream | **yes** |
-| `createKuralleSseChatRouter` | `POST /api/chat/sse` | AI SDK UIMessageStream | **yes** |
+| `createKuralleChatRouter` | `POST /api/chat/sse` | AI SDK UIMessageStream | **yes** |
 | `createDeploymentRouter` | `POST /v1/agents/:id/threads/:threadId/messages` | AI SDK UIMessageStream | **yes** |
 
 Every one of them accepts `?format=raw` to get the older named-event `StreamPart` SSE
 instead. Reach for it only for a non-browser consumer that already parses `StreamPart`
 directly — a CLI, a webhook bridge, a log tap.
+
+`createKuralleSseChatRouter` is the exception. It always emits raw `StreamPart` JSON-SSE and takes
+`{ message }`, so `useChat` cannot use it.
 
 The deployment thread route also accepts `?format=events`, which returns the session
 log's own `LoggedEvent` NDJSON. That is what `@kuralle-agents/client` reads, because it
@@ -384,8 +388,10 @@ Hono-and-Neon split.
 The rule that matters: **derive the Durable Object name from tenant *and* thread**.
 
 ```ts
-// Correct — two tenants using the same thread id get two objects.
-const id = env.KURALLE_THREADS.idFromName(`${tenantId}:${threadId}`);
+import { scopedKey } from '@kuralle-agents/deployment';
+
+// Correct: scopedKey length-prefixes each part, so no two (tenant, thread) pairs share a name.
+const id = env.KURALLE_THREADS.idFromName(scopedKey(tenantId, threadId));
 
 // Wrong — a thread id is client-supplied, so this is a shared object.
 const id = env.KURALLE_THREADS.idFromName(threadId);

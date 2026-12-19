@@ -5,6 +5,7 @@ import starlight from '@astrojs/starlight';
 import { createStarlightTypeDocPlugin } from 'starlight-typedoc';
 import tailwindcss from '@tailwindcss/vite';
 import starlightLlmsTxt from 'starlight-llms-txt';
+import mermaid from 'astro-mermaid';
 
 const [coreTypeDoc, coreTypeDocSidebar] = createStarlightTypeDocPlugin();
 const [honoTypeDoc, honoTypeDocSidebar] = createStarlightTypeDocPlugin();
@@ -145,7 +146,8 @@ const sidebar = [
       { label: 'Agent Builder in React', link: '/guides/agent-builder-react' },
       { label: 'Agent Definitions in Your Database', link: '/guides/agent-definitions-database' },
       { label: 'Observability', link: '/guides/observability' },
-      { label: 'CLI & Devtools', link: '/guides/cli' },
+      { label: 'Agent CLI', link: '/guides/cli-agent' },
+      { label: 'Chat TUI', link: '/guides/cli-chat' },
     ],
   },
   {
@@ -186,9 +188,28 @@ const sidebar = [
   },
 ];
 
+/** Turn ```mermaid fences into `<pre class="mermaid">` before Expressive Code highlights them. */
+function mermaidFences() {
+  return function convert(/** @type {any} */ node) {
+    if (node.type === 'code' && node.lang === 'mermaid') {
+      node.data = {
+        hName: 'pre',
+        hProperties: { className: ['mermaid'] },
+        hChildren: [{ type: 'text', value: node.value }],
+      };
+      node.type = 'mermaid';
+    }
+    node.children?.forEach(convert);
+  };
+}
+
 export default defineConfig({
   site: 'https://agents.kuralle.com',
+  markdown: { remarkPlugins: [mermaidFences] },
   integrations: [
+    // Draws `pre.mermaid` elements in the browser. Its own fence plugin never reaches `.mdx`
+    // files on this Astro and MDX pairing, so `mermaidFences` below converts them.
+    mermaid({ autoTheme: true }),
     starlight({
       title: 'Kuralle',
       social: [

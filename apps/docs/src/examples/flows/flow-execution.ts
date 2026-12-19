@@ -44,7 +44,7 @@ const getAddress = collect({
 export const shippingAgent = defineAgent({
   id: 'shipping',
   instructions: 'You book shipments for customers.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { bookShipment },
   flows: [
     defineFlow({

@@ -6,6 +6,7 @@ import {
   createRuntime,
   defineAgent,
   defineTool,
+  needsApprovalPolicy,
   readOnlyPolicy,
   type Policy,
 } from '@kuralle-agents/core';
@@ -49,7 +50,7 @@ const spendCap: Policy = {
 // the gate is what stops it, not the prompt.
 export const explorer = defineAgent({
   id: 'explorer',
-  model: openai('gpt-4.1-mini'),
+  model: openai('gpt-6-luna'),
   instructions: 'Inspect the codebase and answer questions.',
   globalTools: { read_file, write_file },
   policy: readOnlyPolicy(['write_file']),
@@ -57,7 +58,7 @@ export const explorer = defineAgent({
 
 export const dispatcher = defineAgent({
   id: 'dispatcher',
-  model: openai('gpt-4.1-mini'),
+  model: openai('gpt-6-luna'),
   instructions: 'Handle maintenance requests.',
   globalTools: { read_file, dispatch_vendor },
   // Composition can only ever be MORE restrictive: a `deny` from either policy wins, and
@@ -68,6 +69,7 @@ export const dispatcher = defineAgent({
 export const runtime = createRuntime({
   agents: [explorer, dispatcher],
   defaultAgentId: 'dispatcher',
-  // Runtime default for any agent that does not set its own.
-  policy: { decide: () => ALLOW },
+  // Used by any agent that does not set its own. This is already the default;
+  // a custom policy here must keep it, or `needsApproval` tools stop asking.
+  policy: needsApprovalPolicy,
 });

@@ -5,62 +5,72 @@ Pre-built AI SDK tools for grounded retrieval and answering in Kuralle agents.
 ## Install
 
 ```bash
-npm install @kuralle-agents/tools
+npm install @kuralle-agents/tools @kuralle-agents/core @kuralle-agents/rag \
+  ai@^7 zod@^4.1.8 @ai-sdk/openai@^4
 ```
-
-Peers: `@kuralle-agents/core @kuralle-agents/rag ai@^7 zod@^4.1.8`.
 
 ## What it does
 
-Three tools you attach directly to a `defineAgent` call: CAG retrieve, CAG answer, and vector similarity retrieval.
+Three tools: CAG retrieve, CAG answer, and vector similarity retrieval. Each is an AI SDK tool, so wrap it with `wrapAiSdkTool(name, tool)` before you add it to `tools`.
 
 **Key exports:**
 
-- **`createCagTool`** — retrieves relevant chunks from a `KnowledgeSource` (Chunk-and-Generate retrieve step).
-- **`createCagAnswerTool`** — retrieves chunks and synthesizes a grounded answer in one tool call.
-- **`createVectorRetrievalTool`** — similarity search over a `VectorStoreCore` with optional metadata filtering.
+- **`createCagTool`** — retrieves relevant chunks from one or more `KnowledgeSource`s.
+- **`createCagAnswerTool`** — writes an answer from chunks that `createCagTool` returned.
+- **`createVectorRetrievalTool`** — searches with any `Retriever`, with optional metadata filtering.
 
 ## Usage
 
 ```ts
-import { defineAgent, createRuntime, buildToolSet } from '@kuralle-agents/core';
+import { defineAgent, wrapAiSdkTool } from '@kuralle-agents/core';
 import { createCagTool, createCagAnswerTool } from '@kuralle-agents/tools';
-import { createStaticKnowledgeSource, createMarkdownChunker } from '@kuralle-agents/rag';
+import { createLLMRetriever, createStaticKnowledgeSource } from '@kuralle-agents/rag';
 import { openai } from '@ai-sdk/openai';
 
-const source = createStaticKnowledgeSource({
+const policies = createStaticKnowledgeSource({
+  id: 'policies',
+  name: 'Store policies',
   content: '# Refund Policy\nRefunds are available within 30 days.',
-  chunker: createMarkdownChunker(),
 });
 
-const retrieveTool = createCagTool({ source, topK: 5 });
-const answerTool = createCagAnswerTool({ source, model: openai('gpt-4o-mini') });
+const retrieveTool = createCagTool({
+  sources: [policies],
+  retriever: createLLMRetriever({ model: openai('gpt-6-luna') }),
+  topK: 5,
+});
+const answerTool = createCagAnswerTool({ generatorModel: openai('gpt-6-luna') });
 
 const agent = defineAgent({
   id: 'support',
   instructions: 'Answer questions using the provided knowledge.',
-  model: openai('gpt-4o-mini'),
-  tools: { retrieve: retrieveTool, answer: answerTool },
+  model: openai('gpt-6-luna'),
+  tools: {
+    retrieve: wrapAiSdkTool('retrieve', retrieveTool),
+    answer: wrapAiSdkTool('answer', answerTool),
+  },
 });
 ```
 
 ## Vector retrieval
 
 ```ts
+import { wrapAiSdkTool } from '@kuralle-agents/core';
 import { createVectorRetrievalTool } from '@kuralle-agents/tools';
-import { InMemoryVectorStore, AiSdkEmbedder } from '@kuralle-agents/rag';
+import { AiSdkEmbedder, InMemoryVectorStore, VectorRetriever } from '@kuralle-agents/rag';
 import { openai } from '@ai-sdk/openai';
 
 const vectorStore = new InMemoryVectorStore();
 const embedder = new AiSdkEmbedder({ model: openai.embedding('text-embedding-3-small') });
 
-const vectorTool = createVectorRetrievalTool({
-  vectorStore,
-  embedder,
-  topK: 5,
-  indexName: 'docs',
-});
+const retriever = new VectorRetriever({ vectorStore, embedder, indexName: 'docs' });
+
+const searchDocs = wrapAiSdkTool(
+  'search_docs',
+  createVectorRetrievalTool({ retriever, topK: 5 }),
+);
 ```
+
+Add `search_docs: searchDocs` to the agent's `tools`. Index your documents first; see the [`@kuralle-agents/rag`](https://www.npmjs.com/package/@kuralle-agents/rag) README.
 
 ## Related
 

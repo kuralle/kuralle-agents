@@ -1,6 +1,6 @@
 # Tools
 
-Define deterministic tools with Zod-typed inputs and durable execution.
+Define typed tools, control how they run, and make remote writes safe to recover.
 
 Tools give agents the ability to call external functions. `defineTool` wraps a typed `execute` function with a Zod input schema so the model knows what to pass and what to expect back.
 
@@ -36,18 +36,18 @@ const tools = { echo };
 const agent = defineAgent({
   id: 'support',
   instructions: 'Use the echo tool when asked.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools,
 });
 ```
 
 > **Note**
 >
-> You author each tool once with `defineTool` and pass it in `tools` — no separate model-visible map. The model-facing entry is derived internally and is schema-only, so execution always runs through the runtime's effect log — never the AI SDK directly — and replays on retry.
+> You author each tool once with `defineTool` and pass it in `tools` — no separate model-visible map. The model-facing entry is derived internally and is schema-only, so every call goes through Kuralle's journal. A call that already finished returns its saved result on retry.
 
 ## What `buildToolSet` does
 
-`defineTool` returns a Kuralle **effect tool** — `{ name, description, input, execute }`, where `input` is a Standard Schema and `execute` is your durable handler. The model, however, speaks the [Vercel AI SDK](https://sdk.vercel.ai/) tool format, so the runtime derives an AI SDK `ToolSet` from your `tools` record automatically — you don't call anything to make a tool model-visible.
+`defineTool` returns a Kuralle **effect tool** — `{ name, description, input, execute }`, where `input` is a Standard Schema and `execute` is your durable handler. The model, however, speaks the [AI SDK](https://ai-sdk.dev/) tool format, so the runtime derives an AI SDK `ToolSet` from your `tools` record automatically — you don't call anything to make a tool model-visible.
 
 `buildToolSet` is that bridge, exported for the cases where you need the `ToolSet` yourself — most commonly a **flow node's** `tools` field (which takes an AI SDK `ToolSet`):
 
@@ -63,11 +63,38 @@ It copies each tool's `name`, `description`, and `input` schema into the `ToolSe
 
 ## Durable execution
 
-Kuralle journals an intent before calling a tool. A completed call reuses the saved result unless the tool has `replay: false`. Tools receive the journal key as `ctx.effectKey`, including after approval. Forward it to a remote API that supports idempotency.
+Kuralle saves the intent to call a tool before it runs, and the outcome when it finishes. A finished call returns its saved result on retry, unless the tool sets `replay: false`.
 
-If the worker stops between the remote commit and local finalization, the journal may contain only the intent. Kuralle raises `UncertainEffectError` for an unfinished tool. Use the error's `effectKey` to check the remote service, then reconcile that step in the run store. Automatic retry requires `retryPending: true` on an operation that is safe to repeat, such as a read or a request deduplicated by the remote service. An explicit journal key alone cannot provide that guarantee.
+Each call receives a stable key as `ctx.effectKey`, including after approval. Forward it to remote services that support idempotency.
 
-Set `interruptible: false` on writes that must settle after a correction. The configured tool timeout still applies. A transport timeout or failed remote API call can also leave a write uncertain, so use the service's reconciliation mechanism.
+If the process stops after the remote service accepts a write but before Kuralle saves the result, the outcome is unknown. Kuralle raises `UncertainEffectError` instead of repeating the call. Set `retryPending: true` only when repeating is safe: the tool only reads data, or the service deduplicates by `ctx.effectKey`.
+
+See [Recover an uncertain tool call](./durable-execution.md#recover-an-uncertain-tool-call) for the full procedure.
+
+Set `interruptible: false` on a write that should finish even if the user sends a correction. `timeoutMs` still applies. A timed-out request can also leave a remote write uncertain, so check the service before repeating it.
+
+## Limit tool calls
+
+Set `limits` on the agent to bound how much work one turn can do:
+
+```typescript
+const agent = defineAgent({
+  id: 'support',
+  instructions: 'Answer order questions.',
+  model: openai('gpt-6-luna'),
+  tools,
+  limits: { maxSteps: 6, maxToolCalls: 12 },
+});
+```
+
+| Limit | What it bounds | Default |
+|---|---|---|
+| `maxSteps` | Model requests that can use tools, before a final answer without tools | 5 |
+| `maxToolCalls` | Tool calls in one tool loop | No limit |
+| `maxToolConcurrency` | Parallel-safe calls running at once | 8 |
+| `maxToolResultTokens` | Size of one tool result as the model sees it | 8,000 |
+
+One step can request several tools, so set `maxToolCalls` when the number of calls matters. If a batch would go over the limit, none of its calls run and the turn emits `turn-incomplete` with the reason `tool-budget`.
 
 ## Parallel execution
 
@@ -114,18 +141,21 @@ rest threw `Stale write for session …` without ever reaching their executor. L
 `limits.maxToolConcurrency` when tools open sockets, spawn subprocesses, or hit a rate-limited API:
 
 ```typescript
-const runtime = createRuntime({
-  agents: [agent],
+const agent = defineAgent({
+  id: 'support',
+  instructions: 'Answer order questions.',
+  model: openai('gpt-6-luna'),
+  tools,
   limits: { maxToolConcurrency: 4 },
 });
 ```
 
 ## Result size
 
-A tool result is capped where it enters the transcript, so one large payload cannot be re-sent to
+A tool result is capped at about 8,000 tokens where it enters the transcript, so one large payload cannot be re-sent to
 the model on every subsequent turn. Truncation is middle-out — the end of a payload usually holds
 the error, the total and the last record — and `ctx.tool()` and the durable journal keep the full
-untruncated value. Only what the model reads is bounded.
+untruncated value. Only what the model reads is bounded. Change the cap with `limits.maxToolResultTokens`.
 
 ## Timeouts and cancellation
 
@@ -185,15 +215,15 @@ Because only the aggregate is journaled, a replayed call emits no preliminary pa
 
 ## Overriding the idempotency key
 
-Every tool call is keyed automatically — a hash of the run, its position in the effect log, and `{ name, args }`. That's a stable identity as long as `args` uniquely identifies the call. When it doesn't (for example, args include a fresh nonce), override the key with `idempotencyKey` so a retry still dedups on the field that actually identifies the operation:
+Every tool call is keyed automatically — a hash of the run, its position in the effect log, and `{ name, args }`. That's a stable identity as long as `args` uniquely identifies the call. When it doesn't (for example, args include a fresh nonce), override the key with `idempotencyKey`. Return a value that identifies one business operation. Two calls with the same key in a run count as the same call, so never use a value such as an amount that separate operations can share:
 
 ```typescript
 const chargeCard = defineTool({
   name: 'charge_card',
   description: 'Charge a customer for an amount',
-  input: z.object({ amount: z.number(), nonce: z.string() }),
-  idempotencyKey: ({ amount }) => `charge:${amount}`,
-  execute: async ({ amount }) => processCharge(amount),
+  input: z.object({ orderId: z.string(), amount: z.number(), nonce: z.string() }),
+  idempotencyKey: ({ orderId }) => `charge:${orderId}`,
+  execute: async ({ orderId, amount }, ctx) => processCharge(orderId, amount, ctx?.effectKey),
 });
 ```
 
@@ -211,7 +241,7 @@ const tools = {
 const agent = defineAgent({
   id: 'support',
   instructions: '...',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: tools,
 });
 ```
@@ -237,7 +267,7 @@ const echo = defineTool({
 const agent = defineAgent({
   id: 'support',
   instructions: 'Use the echo tool when asked.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { echo },
 });
 

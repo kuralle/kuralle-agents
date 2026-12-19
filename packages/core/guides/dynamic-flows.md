@@ -53,7 +53,11 @@ The HTTP router below is a thin wrapper over three `Runtime` methods you can cal
 import { createRuntime, MemoryFlowDefinitionsStore } from '@kuralle-agents/core';
 
 const store = new MemoryFlowDefinitionsStore();
-const runtime = createRuntime({ agents: [support], flowDefinitionsStore: store });
+const runtime = createRuntime({
+  agents: [support],
+  defaultAgentId: 'support',
+  flowDefinitionsStore: store,
+});
 
 await runtime.addDynamicFlows([definition], { agentId: 'support' }); // validate + persist + register
 await runtime.removeDynamicFlow('refund', { agentId: 'support' });   // live catalog only; store row stays active
@@ -91,7 +95,7 @@ app.route('/', createStoredFlowsRouter({
 | `POST` | `/api/stored/flows` | `stored-flows:write` |
 | `DELETE` | `/api/stored/flows/:name` | `stored-flows:write` |
 
-`GET /api/stored/flows` accepts `?status&name&authorId` as **list filters**. `authorId` is metadata, never authorization.
+`GET /api/stored/flows` accepts `?status&name&authorId` as **list filters**. `authorId` is metadata, never authorization, and only matches versions created with `store.createVersion(def, { authorId })`.
 
 `POST` body:
 
@@ -104,7 +108,15 @@ app.route('/', createStoredFlowsRouter({
 }
 ```
 
-The server flattens `[...dependencies, definition]` and makes **one** `runtime.addDynamicFlows` call — dependencies first, root last. Validation failures return **422** with the `FlowValidationIssue[]` array as JSON (repair actions included). That array is the LLM-author feedback loop; do not wrap it.
+The server flattens `[...dependencies, definition]` and makes **one** `runtime.addDynamicFlows` call — dependencies first, root last. Failures return:
+
+| Failure | Status |
+|---|---|
+| The flow cannot be registered: graph issues, an unregistered tool or agent, or flows that open each other in a circle | **422** with the `FlowValidationIssue[]` array, repair actions included. Issues in a dependency have a `dependencies.N.` path |
+| The body fails the schema | **400** with `details` |
+| The name exists and `replace` is not `true` | **409** |
+
+The 422 array is the LLM-author feedback loop; do not wrap it.
 
 A valid POST is immediately enterable on the ordinary chat path (`enter_flow` / the next user turn). Cloudflare Durable Objects expose the same four routes on the DO; a successful write bumps the thread pin-key cache so the next turn re-binds and loads the new active version.
 
@@ -114,19 +126,19 @@ Publishing is two steps inside `addDynamicFlows`: `createVersion` inserts an imm
 
 | Status | Meaning |
 |---|---|
-| `active` | The live catalog and default `GET` list |
-| `superseded` | A previous version; still readable by `versionId` |
+| `active` | Served by the live catalog; in the default `GET` list |
+| `superseded` | A previous version; also in the default `GET` list and readable by `versionId` |
 | `archived` | `DELETE /api/stored/flows/:name` — hidden from the default list, `getActive` returns null |
 
-`DELETE` archives every version of that name **and** unregisters it from the live catalog. It is idempotent: deleting an unknown name is still 200. `authorId` on create is stored metadata; it does not gate who may delete.
+`DELETE` archives every version of that name **and** unregisters it from the live catalog. It is idempotent: deleting an unknown name is still 200. `authorId` on `POST` reaches `Policy.decide` as an argument and is not stored.
 
 ## Durability: parked runs pin their digest
 
-A stored version's `definition` and `digest` never change — `setActive` and `archive` update status only. When a run **enters** a flow, it pins that version's digest. Replacing the active pointer publishes a new graph for *new* entries; a parked run keeps executing the graph it entered. The catalog retains superseded rows by `versionId` so resume can still load the definition that digest names.
+A stored version's `definition` and `digest` never change — `setActive` and `archive` update status only. When a run **enters** a flow, it pins that version's digest.
 
-That is why archive is not delete: an in-flight refund must still find the definition it started with after you ship v2.
+Replacing the active version changes the live graph at once. A run parked on the old version does not resume on the old graph: its next turn fails closed with `FlowDriftError`. Let parked runs finish before you replace a flow, or publish the new graph under a new name. Old versions stay in the store for audit.
 
-If a parked run's flow name resolves to a **different** digest on resume — a live code flow was redefined in place, or the pinned version is gone — the resume fails closed with `FlowDriftError` (`recovery: ['restart', 'abandon']`) rather than silently executing a different graph.
+The same applies to a code flow redefined in place. `FlowDriftError` carries `recovery: ['restart', 'abandon']`; nothing silently executes a different graph.
 
 See [Durable Execution](./durable-execution.md) for the effect journal and durable flow runs (`kind: 'flow'`, resume by `runId`, the crash sweeper), and [Flow Execution Model](./flow-execution.md) for how a flow pauses on `'stay'` and resumes at the same node.
 
@@ -179,9 +191,9 @@ const builder = createFlowBuilderAgent({
 });
 ```
 
-The catalogs ground the author in what actually exists; `save_flow` returns the same `FlowValidationIssue[]` (with repair actions) as the HTTP 422 path, so a wrong draft is a one-turn fix.
+The catalogs ground the author in what actually exists; for graph issues, `save_flow` returns the same `FlowValidationIssue[]` (with repair actions) as the HTTP 422 path, so a wrong draft is a one-turn fix.
 
-An authoring definition may write route conditions in natural language — `when: { nl: 'the customer is eligible' }`. `save_flow` (and `addDynamicFlows`) **compiles NL predicates to the structural DSL at save time**, keeps the original text as `whenSource`, and records compiler provenance (model, compiler version) on the stored version. A condition that will not compile fails validation as `nl-predicate-compile-failed`; nothing interprets natural language at run time.
+An authoring definition may write route conditions in natural language — `when: { nl: 'the customer is eligible' }`. Pass it to `runtime.addDynamicFlows` directly, which **compiles NL predicates to the structural DSL**, keeps the original text as `whenSource`, and records compiler provenance (model, compiler version) on the stored version. A condition that will not compile fails validation as `nl-predicate-compile-failed`; nothing interprets natural language at run time. `save_flow` and `POST /api/stored/flows` reject `{ nl }`.
 
 ## Other ways a definition arrives
 

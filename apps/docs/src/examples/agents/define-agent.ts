@@ -6,7 +6,7 @@ import { z } from 'zod';
 const chatAgent = defineAgent({
   id: 'chat',
   instructions: 'You are a helpful assistant.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
 });
 
 // Tool agent: model-visible tools + durable executors
@@ -20,7 +20,7 @@ const lookup = defineTool({
 const toolAgent = defineAgent({
   id: 'catalog',
   instructions: 'Answer product questions using the lookup tool.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { lookup },
 });
 
@@ -34,7 +34,7 @@ const done = reply({
 const flowAgent = defineAgent({
   id: 'booking',
   instructions: 'You guide users through a booking.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   flows: [
     defineFlow({
       name: 'booking',

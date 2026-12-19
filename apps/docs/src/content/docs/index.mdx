@@ -16,7 +16,7 @@ import firstAgentExample from '../../examples/quickstart/first-agent.ts?raw';
   <Fragment slot="cta">Get started</Fragment>
 </Hero>
 
-Kuralle is a TypeScript framework for agents that have to survive contact with real systems. The model can reason flexibly; typed flows own procedures, policy owns authority, and the durable journal owns consequential effects.
+Kuralle is a TypeScript framework for agents that have to survive contact with real systems. The model can reason flexibly; typed flows control procedures, policy controls what tools may do, and a journal records every tool call.
 
 Most agent frameworks give you a prompt and a tool-call loop. That's fine until the conversation has steps — collect these fields, confirm, then book. Kuralle puts those steps in a **flow**: a small graph of typed nodes with real control flow, so your procedure lives in code you can test, not in a sprawling system prompt.
 
@@ -26,7 +26,7 @@ One tagless primitive (`defineAgent`) derives its behavior from the fields you s
 
 - **Agents** — `defineAgent` with instructions and tools. Behavior is derived from what you populate, not a type flag.
 - **Flows** — node graphs (`reply`, `collect`, `action`, `decide`) where each node returns its next transition. Your SOP becomes a typed state machine you didn't have to hand-write.
-- **Tools** — `defineTool` with a Zod input schema and an async executor. Every tool effect is logged so a retried turn never double-executes.
+- **Tools** — `defineTool` with a Zod input schema and an async executor. Each call is recorded, so a retried turn reuses finished results.
 - **Routing & Handoffs** — model-reasoned routing (`routes`/`agents`, derived from agent shape — no `routing.mode`) picks the right specialist without leaking dispatch text to the user. `handoffs` transfer session context between agents.
 - **Runtime** — `createRuntime` wires agents, sessions, and streaming. `runtime.run()` returns a `TurnHandle`: stream events with `handle.events`, await the result, pipe to HTTP with `handle.toUIMessageStreamResponse()` (AI SDK native, for `useChat`), or use `handle.toResponseStream('sse')` for raw `StreamPart` JSON-SSE.
 - **Workspaces & Skills** — mount read-only knowledge and writable scratch on Node, SQL, Cloudflare Durable Objects, D1, R2, or libSQL. Procedural `SKILL.md` content discloses progressively and is content-hashed into traces.
@@ -36,7 +36,7 @@ One tagless primitive (`defineAgent`) derives its behavior from the fields you s
 
 **Procedures belong in flows, not prompts.** A booking or intake procedure becomes a handful of typed nodes you can test — not a long prompt you hope the model follows every turn.
 
-**Durable tool execution.** Every `defineTool` call is logged in an append-only effect log. Retries replay against the log — a payment tool doesn't charge twice, a booking tool doesn't double-book.
+**Durable tool execution.** Kuralle records each `defineTool` call before and after it runs. A retry reuses a finished result. If a process stops partway through a payment or booking, Kuralle reports an uncertain outcome instead of repeating it. See [Durable Execution](/guides/durable-execution).
 
 **Few primitives, composed.** `defineAgent`, `defineFlow`, `defineTool`, `createRuntime`. That's the core API. Routing, multi-agent composition, and session persistence are all derived from these.
 

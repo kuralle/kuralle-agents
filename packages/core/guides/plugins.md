@@ -41,8 +41,8 @@ declarative `FlowDefinition` graphs.
 
 `loadAgentPlugin` **validates** them and returns them on `plugin.flows`. It does not register them —
 the host decides that with `runtime.addDynamicFlows`. Pass `hostTools` when loading so an action node
-cannot name a tool the host did not register; the plugin's own `mcp.json` server names are also
-prospective tools. Omit `hostTools` and the validator skips tool-reference checks (the registry index
+cannot name a tool the host did not register. If a flow calls an MCP tool, list its `server__tool`
+name in `hostTools` too. Omit `hostTools` and the validator skips tool-reference checks (the registry index
 is gated: an absent kind is not a failure) rather than rejecting every action node. [`Policy`](./policy.md)
 still gates execution.
 
@@ -121,8 +121,10 @@ The loader applies **different blast radii** depending on what broke. That is wh
 | Bad **`plugin.json`** (missing, unreadable, schema violation) | **Reject the whole plugin** (`ok: false`) | not loaded | not loaded | not loaded |
 | Bad **`mcp.json`** (malformed, schema violation, unsafe config) | **Disable MCP for this plugin** — skills and flows still load | loaded | `[]` + diagnostics | unchanged |
 | Bad **skill folder** (invalid frontmatter, name mismatch) | **Skip that skill** — rest of `skills/` still loads | partial | unchanged | unchanged |
-| Bad **server entry** in `mcp.json` (unknown transport, SSRF, secret in env) | **Skip that server** — siblings still load | unchanged | partial + diagnostics | unchanged |
+| Bad **server entry** in `mcp.json` (unknown transport, SSRF) | **Skip that server** — siblings still load | unchanged | partial + diagnostics | unchanged |
 | Bad **flow file** (unreadable, bad JSON, envelope-schema violation, validation issues) | **Skip that flow** — siblings, skills, and MCP still load | unchanged | unchanged | partial + diagnostics |
+
+A secret-looking `env` value only adds a `secret-in-env` diagnostic; the server still loads.
 
 Diagnostics carry `{ section, rule, origin, message }` so you can log or surface them without
 guessing which layer failed. A missing `mcp.json`, `skills/`, or `flows/` directory produces **no**
@@ -196,6 +198,7 @@ you before the process starts.
 
 ```jsonc
 {
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json", // required
   "mcpServers": {
     "local": {
       "type": "stdio",

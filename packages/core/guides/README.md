@@ -9,12 +9,12 @@ Read in this order for a full picture; jump straight to a page to solve one task
 1. [Quickstart](./quickstart.md) — Build your first Kuralle agent in minutes.
 2. [Build an Agent (from idea to production)](./build-an-agent.md) — A conversational walkthrough — start with an idea, grow it into a real Kuralle agent, then deploy it to Node, Cloudflare, or Vercel.
 3. [Agents](./agents.md) — Define agents with instructions, tools, flows, and routing.
-4. [Tools](./tools.md) — Define deterministic tools with Zod-typed inputs and durable execution.
-5. [Flows](./flows.md) — Model multi-step procedures as typed node graphs.
-6. [Flow Execution Model](./flow-execution.md) — How the flow engine dispatches nodes, normalizes transitions, reshapes context, and pauses for the next turn.
+4. [Tools](./tools.md) — Define typed tools, control how they run, and make remote writes safe to recover.
+5. [Flows](./flows.md) — Build multi-step procedures from typed nodes that collect data, reply, run actions, and branch.
+6. [Flow Execution Model](./flow-execution.md) — How Kuralle runs flow nodes, handles questions and corrections, and pauses between turns.
 7. [Routing & Handoffs](./routing.md) — Route between agents and hand off conversations without leaking triage state.
-8. [Tool Policy](./policy.md) — Decide whether each tool call runs, asks a human, or is refused — enforced at the gate, not in the prompt.
-9. [Durable Execution](./durable-execution.md) — How Kuralle records effects and replays them for exactly-once tool execution and durable pause/resume.
+8. [Tool Policy](./policy.md) — Decide in code whether each tool call runs, asks a person, or is refused.
+9. [Durable Execution](./durable-execution.md) — Prevent repeated side effects, recover interrupted tool calls, and pause runs for approval.
 10. [Sessions & State](./sessions.md) — Persist conversation history and per-agent state across restarts.
 11. [Memory](./memory.md) — Give agents durable working memory that persists across sessions, plus semantic recall.
 12. [Knowledge & Retrieval](./knowledge.md) — Ground agents in your content with hybrid retrieval — vector search, a BM25 keyword tier, incremental ingestion, and a filesystem view of the knowledge base.
@@ -30,6 +30,6 @@ Read in this order for a full picture; jump straight to a page to solve one task
 22. [Build an Agent Builder in React](./agent-builder-react.md) — Build a multi-tenant agent builder UI on React — drafts, publishing, releases, live preview streaming, and deploying the result to Node or Cloudflare.
 23. [Engagement & Messaging](./engagement.md) — Window-safe omnichannel bots with WhatsApp, Instagram, and web chat on one runtime.
 24. [Observability](./observability.md) — Structured traces for every run — evals with runOnce, durable trace storage, OTLP/Langfuse export, and an embeddable trace viewer.
-25. [Deployment](./deployment.md) — Deploy Kuralle agents to Hono/Node, Cloudflare Workers, or serverless platforms.
+25. [Deployment](./deployment.md) — Serve Kuralle agents on Node.js, Bun, or Cloudflare Workers, and stream turns to web clients.
 26. [Agent CLI](./cli-agent.md) — Drive Kuralle agents from scripts and other agents with the kuralle JSON contract.
 27. [Chat TUI](./cli-chat.md) — Run the Bun-powered kuralle-tui surface for interactive human conversations.

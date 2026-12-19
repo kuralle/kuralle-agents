@@ -173,7 +173,9 @@ no setup. Swap both for real infrastructure:
 - **Auth** — replace the `TOKENS` map with your identity provider.
 
 On Cloudflare, derive the Durable Object name from **tenant and thread**
-(`idFromName(`${tenantId}:${threadId}`)`). A thread id is client-supplied and is often a
+with `idFromName(scopedKey(tenantId, threadId))`. `scopedKey` comes from
+`@kuralle-agents/deployment`; joining the parts with `:` is ambiguous, because a thread id may contain
+one. A thread id is client-supplied and is often a
 phone number — not unique across your customer base.
 
 **An email is not a valid thread id.** Ids must match

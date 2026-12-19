@@ -5,5 +5,5 @@ import { defineAgent } from '@kuralle-agents/core';
 export default defineAgent({
   id: 'support',
   instructions: 'You are a helpful support agent.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
 });

@@ -17,6 +17,6 @@ export default defineAgent({
   instructions:
     'You are Aria, a concise and friendly assistant. Use get_weather for weather questions. ' +
     'Keep replies to one or two sentences.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { get_weather: getWeather },
 });

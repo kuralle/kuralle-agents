@@ -5,10 +5,11 @@ Run Kuralle agents on Cloudflare Workers using Durable Objects — CF owns persi
 ## Install
 
 ```bash
-npm install @kuralle-agents/cf-agent agents@^0.37.1 zod@^4.1.8
+npm install @kuralle-agents/cf-agent @kuralle-agents/core agents@^0.37.1 \
+  @ai-sdk/openai@^4 ai@^7 zod@^4.1.8
 ```
 
-Peers: `agents` (Cloudflare Agents SDK), `zod`.
+`agents` is the Cloudflare Agents SDK. Replace `@ai-sdk/openai` with the provider for your model.
 
 ## What it does
 
@@ -42,9 +43,11 @@ Transient parts are broadcast to connected clients in real time but never enter 
 import { KuralleAgent } from '@kuralle-agents/cf-agent';
 import { defineAgent } from '@kuralle-agents/core';
 import { createOpenAI } from '@ai-sdk/openai';
+import { routeAgentRequest } from 'agents';
 
 interface Env {
   OPENAI_API_KEY: string;
+  SupportAgent: DurableObjectNamespace;
 }
 
 export class SupportAgent extends KuralleAgent<Env> {
@@ -54,7 +57,7 @@ export class SupportAgent extends KuralleAgent<Env> {
       defineAgent({
         id: 'support',
         instructions: 'You are a helpful support agent.',
-        model: openai('gpt-4o-mini'),
+        model: openai('gpt-6-luna'),
       }),
     ];
   }
@@ -64,14 +67,23 @@ export class SupportAgent extends KuralleAgent<Env> {
   }
 }
 
-export default SupportAgent;
+export default {
+  async fetch(request: Request, env: Env) {
+    return (await routeAgentRequest(request, env))
+      ?? new Response('Not found', { status: 404 });
+  },
+} satisfies ExportedHandler<Env>;
 ```
 
-`wrangler.toml` — declare the Durable Object:
+Clients connect to `/agents/support-agent/{instance}`. Authenticate the caller and check that they may use that instance before you route the request.
+
+Declare the Durable Object in `wrangler.toml`:
 
 ```toml
+compatibility_flags = ["nodejs_compat"]
+
 [[durable_objects.bindings]]
-name = "SUPPORT_AGENT"
+name = "SupportAgent"
 class_name = "SupportAgent"
 
 [[migrations]]

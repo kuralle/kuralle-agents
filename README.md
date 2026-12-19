@@ -15,7 +15,7 @@ One tagless primitive (`defineAgent`) derives its behavior from the fields you s
 - **Agents** — `defineAgent` with instructions and tools. Behavior is derived from what you populate, not a type flag.
 - **Flows** — node graphs (`reply`, `collect`, `action`, `decide`) where each node returns its next transition. Your SOP becomes a typed state machine you didn't have to hand-write.
 - **Dynamic + durable flows** — a flow is also data: the JSON `FlowDefinition` dialect is validated with repair actions and registered on a live runtime (`runtime.addDynamicFlows`), and `kind: 'flow'` runs journal every step so they resume after a crash. See the [dynamic flows guide](https://agents.kuralle.com/guides/dynamic-flows).
-- **Tools** — `defineTool` with a Zod input schema and an async executor. Every tool effect is logged so a retried turn never double-executes.
+- **Tools** — `defineTool` with a Zod input schema and an async executor. Kuralle records every call, so a retried turn reuses finished results.
 - **Routing / Handoffs** — model-reasoned routing (`routes`/`agents`, derived from agent shape) picks the right specialist without leaking dispatch text to the user. `handoffs` transfer session context between agents.
 - **Runtime** — Kuralle runs conversation steps, applies tool policy and resumes approved work on Node.js and Cloudflare.
 - **Observability** — every run is captured as a structured `AgentTrace`. `runtime.runOnce()` returns one complete trace for evals; tracing is on by default (`MemoryTraceStore`), durable on Redis/Postgres/Cloudflare DO-SQLite, exportable to OTLP/Langfuse, and inspectable via `kuralle trace` or the embeddable `@kuralle-agents/trace-ui` viewer.
@@ -24,7 +24,7 @@ One tagless primitive (`defineAgent`) derives its behavior from the fields you s
 
 **Procedures belong in flows, not prompts.** The form-filler example in `packages/core/examples/agents/form-filler.ts` replaces a 584-line v1 state machine with ~60 lines.
 
-**Durable tool execution.** Every `defineTool` call is logged in an append-only effect log. Retries replay against the log — a payment tool doesn't charge twice, a booking tool doesn't double-book.
+**Durable tool execution.** Kuralle records each `defineTool` call before and after it runs. A retry reuses a finished result. If a call is interrupted before its result is saved, the run stops with `UncertainEffectError` so you can check whether the payment or booking went through, instead of repeating it. See [durable execution](https://agents.kuralle.com/guides/durable-execution).
 
 **Few primitives, composed.** `defineAgent`, `defineFlow`, `defineTool`, `createRuntime`. That's the core API. Routing, multi-agent composition, and session persistence are all derived from these.
 
@@ -56,7 +56,7 @@ const agent = defineAgent({
   id: 'support',
   name: 'Support Agent',
   instructions: 'Helpful support agent. Use the echo tool when asked.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { echo }, // model-visible and wired through the durable executor
 });
 
@@ -76,7 +76,10 @@ async function chat(input: string) {
   await handle;
 }
 
-await chat('Use echo to say "hello"');
+chat('Use echo to say "hello"').catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
 ```
 
 Run it:

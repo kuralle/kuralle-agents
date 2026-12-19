@@ -15,7 +15,7 @@ import { defineAgent } from '@kuralle-agents/core';
 const agent = defineAgent({
   id: 'support',
   instructions: 'You are a helpful support agent.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
 });
 ```
 
@@ -25,7 +25,7 @@ From there, the fields you add determine the behavior:
 |---|---|
 | `tools` | A durable tool-calling agent |
 | `flows` | A structured flow agent |
-| `routes` + `routing` | A triage router |
+| `routes` | A triage router |
 | `agents` + `handoffs` | A composition wrapper |
 | `workspace` + `skills` | A file-native, progressively instructed agent |
 
@@ -66,7 +66,7 @@ A string, an `AgentPrompt`, or a function of session state, describing the agent
 
 ### `tools`
 
-`tools` is a single record of durable **effect tools** (`Record<string, AnyTool>` from `defineTool`). You author each tool once and pass the record — the runtime makes them model-visible (deriving the AI SDK `ToolSet` for you) *and* routes every model-issued call through the durable effect log for exactly-once replay:
+`tools` is a single record of durable **effect tools** (`Record<string, AnyTool>` from `defineTool`). You author each tool once and pass the record — the runtime makes them model-visible (deriving the AI SDK `ToolSet` for you) *and* records every call in a journal:
 
 ```typescript
 import { defineTool } from '@kuralle-agents/core';
@@ -76,7 +76,7 @@ const tools = { echo, lookup };
 defineAgent({
   id: 'support',
   instructions: '...',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools,   // durable, model-callable effect tools
 });
 ```
@@ -85,7 +85,13 @@ Use `globalTools` only for safe, non-consequential capabilities that should rema
 
 > **Note**
 >
-> Tool effects are logged in an append-only effect log. On retry, the runtime replays log entries rather than re-executing — a payment tool won't charge twice.
+> A finished call returns its saved result on retry. A call that was interrupted before its result was saved raises `UncertainEffectError` instead of running again. See [Recover an uncertain tool call](./durable-execution.md#recover-an-uncertain-tool-call).
+
+### `guardrails`, `refine`, and `limits`
+
+Input guardrails and `refine` run on each new message before routing, flow actions, and saving. A blocked message is neither saved nor routed.
+
+`limits` bounds the work in one turn, including model steps and tool calls. See [Limit tool calls](./tools.md#limit-tool-calls).
 
 ### `controlModel`
 
@@ -99,13 +105,13 @@ See [Workspaces](./workspace.md), [Skills](./skills.md), and the complete [Relea
 
 ### `flows`
 
-Attach one or more `Flow` objects (from `defineFlow`) to make the agent procedure-driven. The runtime enters the flow on the first turn and records the active node on the durable run.
+Attach one or more `Flow` objects (from `defineFlow`) to make the agent procedure-driven. The model enters a flow with the built-in `enter_flow` tool when a request matches the flow's `description`. A flow marked `binding` is selected before the model speaks. The run then records the active node, so the next turn continues from there.
 
 See the [Flows guide](./flows.md) for the full node model, and [Dynamic Flows](./dynamic-flows.md) to author the same graphs as JSON and hot-register them on a live runtime.
 
 ### `routes` and `routing`
 
-Add `routes` to make the agent route between specialists. Pure dispatchers (routes only, no answering surface) classify silently; answering agents use host-control tools plus a lazy guard (it classifies only on a turn that produces no answer and no control tool) so dispatch never leaks as prose.
+Add `routes` to make the agent route between specialists. Pure dispatchers (routes only, no answering surface) classify silently; answering agents route with built-in tools, so dispatch never leaks as prose.
 
 See [Routing & Handoffs](./routing.md).
 
@@ -159,7 +165,7 @@ import { z } from 'zod';
 const chatAgent = defineAgent({
   id: 'chat',
   instructions: 'You are a helpful assistant.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
 });
 
 // Tool agent: model-visible tools + durable executors
@@ -173,7 +179,7 @@ const lookup = defineTool({
 const toolAgent = defineAgent({
   id: 'catalog',
   instructions: 'Answer product questions using the lookup tool.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { lookup },
 });
 
@@ -187,7 +193,7 @@ const done = reply({
 const flowAgent = defineAgent({
   id: 'booking',
   instructions: 'You guide users through a booking.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   flows: [
     defineFlow({
       name: 'booking',

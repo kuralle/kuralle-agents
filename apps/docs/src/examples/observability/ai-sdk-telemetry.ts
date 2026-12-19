@@ -13,7 +13,7 @@ registerAiSdkOpenTelemetry({ tracer: trace.getTracer('my-app') });
 const agent = defineAgent({
   id: 'support',
   instructions: 'You are a helpful support agent.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
 });
 
 const runtime = createRuntime({

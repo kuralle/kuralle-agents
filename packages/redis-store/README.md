@@ -12,7 +12,7 @@ Peers: `@kuralle-agents/core @kuralle-agents/rag`.
 
 ## What it does
 
-Backend implementations for sessions, dynamic flow definitions, long-term memory, traces, and vector search — all backed by Redis. Works with Upstash, node-redis, ioredis, or any client that exposes compatible `get` / `set` / `del` commands.
+Backend implementations for sessions, dynamic flow definitions, long-term memory, traces, and vector search — all backed by Redis. Works with Upstash, node-redis, ioredis, or any client with compatible commands plus an `evalScript(script, keys, args)` hook, which `RedisSessionStore.save` requires.
 
 **Key exports:**
 
@@ -22,7 +22,7 @@ Backend implementations for sessions, dynamic flow definitions, long-term memory
 - **`RedisExtractedValueStore`** — durable store for extractor output (cross-session memory).
 - **`RedisPersistentMemoryStore`** — `PersistentMemoryStore` for durable USER/MEMORY markdown blocks.
 - **`RedisVectorStore`** — `VectorStoreCore` implementation for vector similarity search.
-- **`fromUpstash` / `fromNodeRedis` / `fromIORedis`** — client adapters.
+- **`fromUpstash` / `fromNodeRedis` / `fromIORedis`** — build a `RedisSessionStore` from that client.
 
 ## Session store
 
@@ -86,6 +86,7 @@ import { fromNodeRedis } from '@kuralle-agents/redis-store';
 
 const client = createClient({ url: process.env.REDIS_URL });
 await client.connect();
+
 const sessionStore = fromNodeRedis(client, { prefix: 'kuralle' });
 ```
 
@@ -99,7 +100,7 @@ const client = new Redis(process.env.REDIS_URL);
 const sessionStore = fromIORedis(client, { prefix: 'kuralle' });
 ```
 
-**Direct constructor** (any compatible client):
+**Direct constructor** (any compatible client that has `evalScript`):
 
 ```ts
 import { RedisSessionStore } from '@kuralle-agents/redis-store';
@@ -121,9 +122,10 @@ session's prompt.
 
 ```ts
 import { defineAgent, createRuntime, factsExtractor } from '@kuralle-agents/core';
-import { RedisExtractedValueStore, fromUpstash } from '@kuralle-agents/redis-store';
+import { RedisExtractedValueStore } from '@kuralle-agents/redis-store';
+import { Redis } from '@upstash/redis';
 
-const redis = fromUpstash(Redis.fromEnv());
+const redis = Redis.fromEnv();
 
 const agent = defineAgent({
   id: 'support',

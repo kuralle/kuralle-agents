@@ -189,9 +189,10 @@ import { PgVectorStore } from '@kuralle-agents/postgres-store';
 import { AiSdkEmbedder, VectorRetriever } from '@kuralle-agents/rag';
 import { openai } from '@ai-sdk/openai';
 
-const vectorStore = new PgVectorStore({ client: pool, tableName: 'kuralle_vectors' });
+const vectorStore = new PgVectorStore({ client: pool, tablePrefix: 'kuralle_vectors' });
+await vectorStore.createIndex({ indexName: 'docs', dimension: 1536 }); // creates kuralle_vectors_docs
 const embedder = new AiSdkEmbedder({ model: openai.embedding('text-embedding-3-small') });
-const retriever = new VectorRetriever({ store: vectorStore, embedder, indexName: 'docs', topK: 5 });
+const retriever = new VectorRetriever({ vectorStore, embedder, indexName: 'docs', topK: 5 });
 ```
 
 ## Related

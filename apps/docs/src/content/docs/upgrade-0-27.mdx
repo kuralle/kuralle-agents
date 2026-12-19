@@ -1,9 +1,15 @@
 ---
 title: Upgrade to Kuralle 0.27
-description: Migrate from Pi, check multilingual answers, and recover interrupted tools on Node.js and Cloudflare.
+description: Move from 0.26 to 0.27. Replace the Pi driver, check flow replies, and handle interrupted tools.
 ---
 
-Upgrade the Kuralle packages in your application together. For an OpenAI application, start with
+Upgrade all Kuralle packages in your application to the same version. Three changes can need code:
+
+- `@kuralle-agents/pi-driver` is gone. [Replace the Pi driver](#replace-the-pi-driver) if you use it.
+- Local extraction expects complete answers. [Check the replies your flows accept](#check-the-replies-your-flows-accept).
+- An interrupted tool call now throws instead of running again. [Handle interrupted tools](#handle-interrupted-tools).
+
+For an OpenAI application, install:
 
 ```bash
 npm install @kuralle-agents/core@^0.27.0 ai@^7 @ai-sdk/openai@^4 zod@^4.1.8
@@ -53,11 +59,19 @@ See the [complete collect example](/guides/flows/) and [evaluation with 52 local
 
 ## Separate corrections from retries
 
-Reuse the original input’s `idempotencyKey` on redelivery. For a correction, send a new key and set `supersedes` to the pending input’s key in the same user and session. The latest completed input can return its result again without streaming a second reply.
+Reuse the original input’s `idempotencyKey` on redelivery. For a correction, send a new key and set `supersedes` to the pending input’s key in the same user and session. The latest completed input can return its result again without streaming a second reply. See [Retry and correct user messages](/guides/durable-execution#retry-and-correct-user-messages).
 
-A remote write may succeed just before a worker stops. Forward `ctx.effectKey` to services that support idempotency. If Kuralle raises `UncertainEffectError`, use the key to look up the outcome and reconcile the journal. Set `retryPending: true` only when repeating the operation is safe. Test this by stopping a worker after the remote service accepts a write and before the result is saved.
+## Handle interrupted tools
 
-For a write that should finish after a correction, use `interruptible: false`. The tool timeout still applies. See [tool recovery](/guides/tools/).
+Before 0.27, a tool that was running when its process stopped ran again on resume. Now the run throws `UncertainEffectError`, because the remote service may already have accepted the change.
+
+1. Find each tool that changes data in another system.
+2. Forward `ctx.effectKey` to services that support idempotency, and set `retryPending: true` on those tools.
+3. Set `retryPending: true` on tools that only read data.
+4. For the remaining tools, catch `UncertainEffectError` and follow [Recover an uncertain tool call](/guides/durable-execution#recover-an-uncertain-tool-call).
+5. Test it. Stop a worker after the remote service accepts a write and before Kuralle saves the result.
+
+For a write that should finish after a correction, set `interruptible: false`. The tool timeout still applies.
 
 ## Choose the host
 

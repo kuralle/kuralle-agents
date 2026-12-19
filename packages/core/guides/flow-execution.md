@@ -1,10 +1,8 @@
 # Flow Execution Model
 
-How the flow engine dispatches nodes, normalizes transitions, reshapes context, and pauses for the next turn.
+How Kuralle runs flow nodes, handles questions and corrections, and pauses between turns.
 
-The [Flows guide](./flows.md) covers *authoring* a flow. This page covers what the engine does with it at runtime: how a node is dispatched, how its return value becomes the next move, how history is reshaped between nodes, and how a flow pauses and resumes.
-
-A flow is a [core primitive](./flows.md) — a directed graph of typed nodes. Each node returns a **transition**, and that transition is the only thing that drives control flow. Nothing the model says, and no tool result, moves the graph — only transitions do.
+Each node in a flow returns a **transition**, and the engine follows it to the next node. Model text never moves the flow by itself. This page explains what the engine does between those steps. To write a flow, start with the [Flows guide](./flows.md).
 
 ## The engine loop
 
@@ -13,7 +11,8 @@ When a flow is active, the runtime runs one loop over the graph:
 1. **Resolve the entry node** — the active node recorded on the run, or the flow's `start` on first entry. This is the resume point: a flow that suspended mid-graph re-enters at the node it left, not at the beginning.
 2. **Dispatch the node** — run it according to its kind (below) and get back a transition.
 3. **Act on the transition:**
-   - `end` / `handoff` / `escalate` → leave the flow.
+   - `end` / `handoff` → leave the flow.
+   - `escalate` → pause the run until a person resumes it, then hand off to `human`.
    - `stay` → pause for the next user turn, or consume buffered input and continue.
    - a node (`goto`) → **verify** the current node, check the **oscillation guard**, **reduce** the transition (reshape context, merge data, emit events), persist, and advance.
 4. Repeat until a terminal transition or a pause.
@@ -25,7 +24,7 @@ The loop returns one of three results to the host: the flow **ended**, it wants 
 | Kind | What runs | How the next move is chosen |
 |---|---|---|
 | `action` | Your `run(state, ctx)` — no model call | Its return value, normalized |
-| `decide` | A structured model call against the node's `schema` | `decide(data, state)` branches on the result |
+| `decide` | A structured model call against the node's `schema`. With `confirmGate`, a local check of the reply and no model call | `decide(data, state)`, or the gate's matching branch |
 | `reply` | A model turn — or the node's authored `response(state)` rendered by the engine, no model call | `next(turn, state)`, or `stay` if no `next` |
 | `collect` | The extraction loop (below) | `onComplete(data, state)` once the schema is satisfied |
 
@@ -37,21 +36,36 @@ A `reply` node with a `response` is **engine-rendered**: the text is emitted ver
 
 A `reply` node also handles **interruption**: if the turn is interrupted (barge-in), the engine waits for the user, appends their input, and re-dispatches the same node.
 
-> **Caution**
+## Questions during a flow
+
+Users often ask something else before they answer. In an agent with flows, Kuralle handles this at `collect` nodes, and at `reply` nodes that receive a new message:
+
+| The message | What Kuralle does |
+|---|---|
+| Fills a field and asks a question (`Friday. Is parking free?`) | Saves the field, answers the question, then asks only for what is still missing |
+| Belongs to another flow | Runs the other flow, then returns to the same node |
+| Asks any other question | Answers it, then asks for the missing field again |
+| Is not a question and belongs to another agent | Hands off, which leaves the current flow |
+
+Answers use the agent's `instructions`, `globalTools`, and memory tools. The agent's regular `tools` are not available, so put read-only lookups you want mid-flow in `globalTools`.
+
+The message that starts a flow is never treated as an aside.
+
+> **Note**
 >
-> There is no automatic "answer an off-topic question, then resume the flow" behavior in the engine today. A `reply` node will answer whatever the model produces for its instructions, and the flow holds its position via `stay` — but off-flow Q&A is not a configured feature. Don't rely on it as one.
+> Kuralle recognizes a question by a question mark in any supported script, or by an English question word at the start of the message.
 
 ## Transitions
 
-Every node's return value is normalized into one of five internal moves:
+The engine accepts these return values:
 
-| You return | Normalized move |
+| You return | What happens |
 |---|---|
 | a node object registered in `flow.nodes` | `goto` that node |
 | `{ goto: 'nodeId', data? }` | `goto`, merging `data` into flow state |
 | `{ end: reason }` | finish the flow |
 | `{ handoff, reason }` | hand off to another agent |
-| `{ escalate: reason }` | fire an `__escalate` signal, then hand off to `human` |
+| `{ escalate: reason }` | pause on an `__escalate` signal, then hand off to `human` when it is resumed |
 | `'stay'` | stay on this node for another user turn |
 
 Anything else throws — a malformed transition fails loudly rather than silently doing nothing. Inline node definitions and thunks (`() => node`) are not transitions: `defineFlow` rejects them at definition time (`inline-transition-target`), because a target with no registered identity cannot survive a parked run's resume.
@@ -72,7 +86,7 @@ This is how a long flow keeps the model focused per stage instead of dragging th
 
 **Verify** runs on a node *before* a `goto` out of it commits. A node's `outputSchema` (or a `verify.check` predicate) validates the merged `{ ...state, ...data }`; the `check` form can also inspect the durable step log. On failure the flow does **not** advance — it holds position and returns *awaiting user*, so the next turn can supply what's missing.
 
-**Oscillation guard** counts how many times each `from → to` edge is traversed. Exceeding the flow's `maxOscillations` (default `2`) throws — the backstop against two nodes ping-ponging forever.
+**Oscillation guard** counts how many times each `from → to` edge is used in one turn. If the count passes the flow's `maxOscillations` (default `2`), the engine emits an `error` event and stops the loop. It moves to the node with the id `escalate` if the flow has one, or ends the flow with the reason `error_degraded`.
 
 ## Post-run verification gates
 
@@ -85,17 +99,21 @@ Each gate is `severity: 'blocking'` or `'advisory'`. A failed blocking gate — 
 
 ## The `collect` extraction loop
 
-`collect` is the most involved node. Each pass:
+A `collect` node repeats these steps until its data is complete:
 
-1. If the schema's `required` fields are all populated, project that data and call `onComplete`.
-2. Otherwise, if `maxTurns` (default `10`) is exceeded, complete **only if the node is genuinely satisfied**; if required fields are still missing, `escalate` naming them. Running out of turns is not the same as finishing — calling `onComplete` with a half-filled record lets a downstream `action` act on it.
-3. Run the node's **tier-0 `resolvers`** (`enum_check`, `range`, `jsonpath`) against the fresh user text. A field resolved deterministically is recorded with `slotSources: 'deterministic'` and excluded from the model's schema this turn.
-4. Build a per-turn **extraction tool** named `submit_<nodeId>_data` for the fields that remain. Its schema is the node schema made partial and nullable (so the model can submit just-learned fields), and its description embeds the still-missing fields plus the user's latest verbatim message to anchor extraction.
-5. Run the **non-speaking** extraction turn and merge submitted fields into flow state — dropping any value for a `verbatimFields` slot that has no provenance in the user's actual message (the never-guess guard). If still incomplete and there's no buffered input, `stay` (wait for the user).
+1. **Check for completion.** If the collected data satisfies the schema, call `onComplete`. A new message is read first, so a correction such as "no, Tuesday" can replace an earlier value.
+2. **Wait if there is nothing new to read.** Send the `ask` message and end the turn.
+3. **Check the turn limit.** After `maxTurns` (default `10`), `escalate` and name the missing fields. Incomplete data never reaches `onComplete`.
+4. **Remove invalid values.** A saved value that fails the schema counts as missing, so the user is asked again.
+5. **Run local `resolvers`.** `enum_check`, `range`, and `jsonpath` fill fields without the model. If two values match, the field stays open and the user is asked to clarify.
+6. **Extract with the model.** The model submits the remaining fields through a tool named `submit_<nodeId>_data`. This turn never speaks to the user. Values that fail the [`verbatimFields` check](./flows.md#collect) are dropped.
+7. **Answer any question in the message**, as described in [Questions during a flow](#questions-during-a-flow).
 
-The extraction turn produces no user-facing text. When the node pauses on missing fields, the engine emits the node's deterministic `ask(missing, state)` — or a safe default built from the field names — so a collect can never narrate a downstream outcome. `instructions` on a collect node only steers the non-speaking extraction.
+If local resolvers fill every field and the next reply uses `response`, the turn makes no model call.
 
-Collected fields are stored under an internal `__collect_<nodeId>` key, and the turn counter under `__collectTurns_<nodeId>` — namespaced so they don't collide with your domain state. `onComplete` receives only the projected required fields.
+The user only sees the node's `ask(missing, state)` text, or a default built from the field names. `instructions` on a `collect` node guides extraction and is never shown.
+
+`onComplete` receives everything the schema returns, including optional fields that were collected.
 
 ## Pause and resume
 
@@ -161,7 +179,7 @@ const getAddress = collect({
 export const shippingAgent = defineAgent({
   id: 'shipping',
   instructions: 'You book shipments for customers.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { bookShipment },
   flows: [
     defineFlow({

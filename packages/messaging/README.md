@@ -5,7 +5,8 @@ Core interfaces and Hono router adapter for connecting messaging platforms to th
 ## Install
 
 ```bash
-npm install @kuralle-agents/messaging
+npm install @kuralle-agents/messaging @kuralle-agents/messaging-meta \
+  @kuralle-agents/core hono @ai-sdk/openai@^4 ai@^7 zod@^4.1.8
 ```
 
 ## What it does
@@ -47,24 +48,33 @@ const router = createMessagingRouter({
 
 Defaults when `inboundCoalescing` is set: `debounceMs` **3000**, `maxWaitMs` **10000**, `maxMessages` **10**. Interactive selections (button/list taps) flush immediately — they are complete by construction. Each flushed batch becomes **one** `runtime.run` with a merged `UserInputContent` parts array in arrival order (image-then-caption → `[FilePart, TextPart]`).
 
-Omit `inboundCoalescing` entirely for today's behavior (one message → one turn).
+Without `inboundCoalescing`, each message is its own turn.
 
-**Durable Objects:** v1 keeps the coalescer buffer in-memory on the router instance. In a DO deployment the DO *is* the thread, so the timer lives with the conversation. Process eviction can lose at most one un-flushed buffer; upgrade to `storage.setAlarm` for eviction-proof debounce (not implemented in v1).
+The buffer is held in memory. If the process stops or a Durable Object is evicted before the buffer is flushed, those messages are lost.
 
-Mid-turn messages queued while a turn is in flight are merged at admission in `@kuralle-agents/core` (`consumeAllPendingUserInput`) — pair both layers for burst UX on WhatsApp.
+Mid-turn messages queued while a turn is in flight are merged at admission in `@kuralle-agents/core` (`consumeAllPendingUserInput`) — use both for bursts on WhatsApp.
 
-- Error classes: `MessagingError`, `RateLimitError` (with `retryAfterMs`), `WindowClosedError` (with `suggestedTemplates`), `AuthenticationError`, `PermissionError`, `RecipientError`, `TemplateError`, `MediaError`, `WebhookVerificationError`.
+### Error classes
+
+ `MessagingError`, `RateLimitError` (with `retryAfterMs`), `WindowClosedError` (with `suggestedTemplates`), `AuthenticationError`, `PermissionError`, `RecipientError`, `TemplateError`, `MediaError`, `WebhookVerificationError`.
 
 ## Usage
 
 ```typescript
 import { Hono } from 'hono';
+import { openai } from '@ai-sdk/openai';
 import { createRuntime, defineAgent } from '@kuralle-agents/core';
 import { createMessagingRouter } from '@kuralle-agents/messaging';
 import { createWhatsAppClient } from '@kuralle-agents/messaging-meta/whatsapp';
 
 const runtime = createRuntime({
-  agents: [defineAgent({ id: 'support', instructions: 'You are a support agent.' })],
+  agents: [
+    defineAgent({
+      id: 'support',
+      instructions: 'You are a support agent.',
+      model: openai('gpt-6-luna'),
+    }),
+  ],
   defaultAgentId: 'support',
 });
 

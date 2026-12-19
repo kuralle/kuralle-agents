@@ -36,9 +36,9 @@ routing, and durable tool execution. Monorepo on Bun workspaces, built on the Ve
   hooks. Flow state (`activeFlow` / `activeNode`) lives on the run state.
 - **Tools** — `defineTool({ name, description, input: <zod>, execute })` creates a durable
   effect tool. `buildToolSet(...)` exposes it to the model while the durable executor runs it
-  against an effect log → **exactly-once-modulo-idempotency**: a finished step replays without
-  re-executing; a crash between execute and finalize re-runs the effect, so external side
-  effects must honour the idempotency key.
+  against an effect log: a finished step replays without re-executing. A call interrupted
+  between execute and finalize throws `UncertainEffectError` and is not re-run until its
+  outcome is recorded (or the tool sets `retryPending`).
 - **Skills** — `AgentConfig.skills`: reusable `SKILL.md`-shaped procedural knowledge, disclosed
   progressively (name+description always in prompt; full body on `load_skill`; bundled resources
   on `read_skill_resource`). Four supply modes: inline `defineSkill`, a packaged directory

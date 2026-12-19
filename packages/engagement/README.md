@@ -56,7 +56,7 @@ const router = createMessagingRouter({
 
 `bridge.outbound` is built in order (gates only when the store is provided):
 
-1. **`consentGate`** — blocks sends when the customer has opted out
+1. **`consentGate`** — defers every send, replies included, until the customer has opted in. Customers start opted out; call `consent.optIn(customerId)` or pass `{ defaultOptedIn: true }`
 2. **`ownershipGate`** — suppresses bot sends while a thread is human-owned
 3. **`closedWindowRecovery`** — applies each policy’s `ClosedWindowStrategy` (templates, message tags, or defer)
 4. **`interactiveRenderer`** — turns `{ type: 'interactive' }` stream parts into channel-native payloads

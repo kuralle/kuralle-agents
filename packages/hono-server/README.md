@@ -14,7 +14,7 @@ Install the matching version of `@kuralle-agents/core` with AI SDK 7 and Zod 4.1
 
 `createKuralleChatRouter` mounts a complete set of endpoints onto a Hono app — HTTP chat, SSE streaming, WebSocket widget, session management, audit, CSAT, and a manual compression trigger — wired to any `RuntimeLike` instance.
 
-**As of 0.5.0, `POST /api/chat/sse` defaults to an AI SDK `UIMessageStream`** — a `useChat` client works with zero bridge code. Raw `StreamPart` JSON-SSE is opt-in via `?format=raw`.
+`POST /api/chat/sse` returns an AI SDK `UIMessageStream`, so a `useChat` client can read it directly. For raw `StreamPart` JSON-SSE, add `?format=raw`.
 
 **Key exports:**
 
@@ -31,11 +31,14 @@ Install the matching version of `@kuralle-agents/core` with AI SDK 7 and Zod 4.1
 'use client';
 
 import { useChat } from '@ai-sdk/react';
+import { DefaultChatTransport } from 'ai';
 import type { KuralleUIMessage } from '@kuralle-agents/core';
+
+const transport = new DefaultChatTransport<KuralleUIMessage>({ api: '/api/chat/sse' });
 
 export function Chat() {
   const { messages, sendMessage } = useChat<KuralleUIMessage>({
-    api: '/api/chat/sse',
+    transport,
     onData: (part) => {
       // transient telemetry (node/flow/control) — not persisted to message.parts
       if (part.type === 'data-kuralle-node') {
@@ -57,19 +60,19 @@ export function Chat() {
               return (
                 <div key={i}>
                   {part.data.options.map((o) => (
-                    <button key={o.value} onClick={() => sendMessage({ text: o.value })}>
+                    <button key={o.id} onClick={() => sendMessage({ text: o.label })}>
                       {o.label}
                     </button>
-))}
+                  ))}
                 </div>
-);
+              );
             }
             return null;
           })}
         </div>
-))}
+      ))}
     </div>
-);
+  );
 }
 ```
 
@@ -86,7 +89,7 @@ import { openai } from '@ai-sdk/openai';
 const agent = defineAgent({
   id: 'support',
   instructions: 'You are a helpful support agent.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
 });
 
 const runtime = createRuntime({ agents: [agent], defaultAgentId: 'support' });
@@ -105,7 +108,7 @@ HTTP, native UI-message SSE, raw SSE, WebSocket, OpenAI-compatible requests and 
 
 ## Raw JSON-SSE (`?format=raw`)
 
-Non-UI consumers (curl, Studio, custom transports) that parsed raw `StreamPart` JSON from 0.4.x should append `?format=raw`:
+Clients that read `StreamPart` JSON, such as scripts and custom transports, append `?format=raw`:
 
 ```bash
 curl -N -X POST 'http://localhost:3000/api/chat/sse?format=raw' \
@@ -122,12 +125,18 @@ Or use `createKuralleSseChatRouter` for a router that always emits raw JSON-SSE 
 | `POST` | `/api/chat` | Single-turn JSON response |
 | `POST` | `/api/chat/sse` | **Default:** AI SDK `UIMessageStream` (`useChat`). **`?format=raw`:** legacy `StreamPart` JSON-SSE |
 | `POST` | `/api/chat/stream` | Chunked plain-text stream |
+| `POST` | `/api/chat/resume` | Deliver an approval or signal to a paused run. Streams `StreamPart` SSE |
 | `GET`  | `/agents/chat/:sessionId` | WebSocket widget endpoint |
 | `GET`  | `/ws/:sessionId` | WebSocket turn endpoint |
 | `GET`  | `/api/session/:id` | Fetch session |
 | `DELETE` | `/api/session/:id` | Delete session |
-| `POST` | `/api/sessions/:id/outcome` | Mark conversation outcome |
-| `GET`  | `/api/sessions/:id/audit` | Replay audit log |
+| `POST`, `GET` | `/api/sessions/:id/outcome` | Set or read the conversation outcome |
+| `GET`  | `/api/sessions/:id/audit` | Read the audit log |
+| `POST` | `/api/sessions/:id/csat` | Record CSAT score (1–5) |
+| `POST` | `/api/session/:id/compress` | Trigger manual compaction |
+| `GET`  | `/health` | Health check |
+
+The three chat routes read an `Idempotency-Key` header, so a retried message does not run twice. If the client disconnects, the turn is cancelled. Pass `resolveSignalActor` to record who approved a `/api/chat/resume` decision; the body cannot name the actor.
 
 ## Endpoints (`createDeploymentRouter`)
 
@@ -144,9 +153,6 @@ Or use `createKuralleSseChatRouter` for a router that always emits raw JSON-SSE 
 starting a turn. It is the wire `@kuralle-agents/client` speaks, because only it
 carries the log's `index`, `eventId` and `at` — a `UIMessage` stream has nowhere
 to put them, and a client that invents them cannot merge a turn with `/snapshot`.
-| `POST` | `/api/sessions/:id/csat` | Record CSAT score (1–5) |
-| `POST` | `/api/session/:id/compress` | Trigger manual compaction |
-| `GET`  | `/health` | Health check |
 
 ## Stored flows (`createStoredFlowsRouter`)
 
@@ -200,4 +206,3 @@ Applies to raw JSON-SSE (`?format=raw`) and WebSocket paths. The native `UIMessa
 
 - [`@kuralle-agents/core`](https://www.npmjs.com/package/@kuralle-agents/core) — runtime, `harnessToUIMessageStream`, `KuralleUIMessage`.
 - [`@kuralle-agents/cf-agent`](https://www.npmjs.com/package/@kuralle-agents/cf-agent) — Cloudflare Workers variant.
-- its decision record — decision record and `data-kuralle-*` mapping table.

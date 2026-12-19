@@ -45,7 +45,7 @@ stderr and exits `2`.
 | `cancel` | Cancel the active turn on a session |
 | `history` | Print the session TurnView from the event log snapshot |
 
-Global options are `--agent <path.ts>` and `--model <id>`. Use `--agent` to load a local
+Global options are `--agent <path.ts>`, `--model <id>`, and `--env-file <path>` (default `./.env`). Use `--agent` to load a local
 `Runtime`, `defineAgent` export, or `buildRuntime` factory. Use `--model` when a bare agent export
 does not provide its own model.
 
@@ -149,7 +149,7 @@ The turn exit-code contract is:
 
 | Exit code | Meaning |
 | ---: | --- |
-| `0` | completed or waiting |
+| `0` | completed, waiting, or escalated |
 | `1` | failed turn |
 | `2` | usage error |
 | `3` | input-required or auth-required |
@@ -198,18 +198,21 @@ If you want the current event-log projection without taking a turn, use `history
 kuralle --agent ./agent.ts history --session s --store "$S"
 ```
 
-If you want to stop an active turn, use `cancel`:
+If you want to stop an active turn on a hosted runtime, [save the connection](#connect-hosted-commands) and use `cancel`:
 
 ```bash
-kuralle --agent ./agent.ts cancel --session s --store "$S"
+kuralle cancel --session s --agent-name support --token "$TOKEN"
 ```
+
+To stop a local turn, interrupt the `kuralle send` process. `cancel` cannot reach a turn in another local process.
 
 Both commands print JSON. `history` returns the session `TurnView`; `cancel` returns either
 `{"status":"cancelled"}` or `{"status":"no_active_turn"}`.
 
 ## Connect hosted commands
 
-If you want later commands to use a hosted runtime, save its non-secret target:
+Save a hosted target for `memory`, `history`, and `cancel`. These three then use it unless you pass
+`--local`. `send` always runs a local agent; use `kuralle-tui` for hosted chat.
 
 ```bash
 kuralle connect https://my-agent.example.com --agent-name support
@@ -217,8 +220,8 @@ kuralle connection
 kuralle disconnect
 ```
 
-The saved connection contains the server, transport, and optional agent name. Credentials are not
-saved; provide them through the environment when the hosted operation runs.
+The saved connection contains the server, transport, and optional agent name. Credentials are not saved. Pass `--token <token>` to `memory`, `history`, or `cancel`.
+(`kuralle-tui` reads `KURALLE_TOKEN`.)
 
 <Aside type="caution" title="Match the deployment's version">
 From 0.24.0 a hosted turn is read from the deployment's session event log, over
@@ -240,7 +243,7 @@ integration, keep the `kuralle` binary and consume its JSON contract:
 | --- | --- |
 | `kuralle chat` | `kuralle-tui` |
 | prose stdout | JSON |
-| `--approve` / `--deny` / `--signal` | `--respond` |
+| `--approve` / `--deny` | `--respond` (signals still use `--resume --signal <name> --payload <json>`) |
 | `--auto` | piped `--resume` |
 
 The TUI’s slash commands, rail, Bun runtime requirement, and approval panel are documented in the

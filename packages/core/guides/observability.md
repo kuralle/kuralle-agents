@@ -29,7 +29,7 @@ interface AgentTrace {
 }
 ```
 
-`answer` is the assembled reply, `toolCalls`/`toolResults`/`usedTool` are a flat roll-up for quick assertions, and `spans` is the full nested tree (`turn` → `flow` → `node` → `tool`/`handoff`) for anything that needs more detail. The whole thing is plain JSON — safe to log, diff, or hand to an LLM judge.
+`answer` is the assembled reply, `toolCalls`/`toolResults`/`usedTool` are a flat roll-up for quick assertions, and `spans` is the full nested tree (`turn` → `flow` → `node` → `tool`/`llm`, with `handoff` directly under `turn`) for anything that needs more detail. The whole thing is plain JSON — safe to log, diff, or hand to an LLM judge.
 
 ### Grounding eval in ~20 lines
 
@@ -50,7 +50,7 @@ const lastInvoice = defineTool({
 const agent = defineAgent({
   id: 'billing',
   instructions: 'Answer billing questions using last_invoice. Keep replies short.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { last_invoice: lastInvoice },
 });
 
@@ -74,7 +74,7 @@ console.log({ answer: trace.answer, usedTool: trace.usedTool, grounded, traceId:
 
 > **Note**
 >
-> `runOnce` is a pure consumer of the same `run().events` stream every turn already produces — it does not change how the turn executes, and it composes with tracing below (a `runOnce` call is traced like any other run if tracing is enabled).
+> `runOnce` is a pure consumer of the same `run().events` stream every turn already produces — it does not change how the turn executes, and it composes with tracing below (a `runOnce` call is traced like any other run if tracing is enabled). The returned trace has its own `traceId`, so use `listTraces(sessionId)` to find the stored copy. `tracing.redact` is not applied to the returned trace.
 
 ## Enabling tracing
 
@@ -89,7 +89,7 @@ import { createRuntime, defineAgent, MemoryTraceStore } from '@kuralle-agents/co
 const agent = defineAgent({
   id: 'support',
   instructions: 'You are a helpful support agent.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
 });
 
 // A native store you configure explicitly (here, for retention control) — the
@@ -184,7 +184,7 @@ await client.connect();
 const agent = defineAgent({
   id: 'support',
   instructions: 'You are a helpful support agent.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
 });
 
 const runtime = createRuntime({
@@ -209,7 +209,7 @@ const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const agent = defineAgent({
   id: 'support',
   instructions: 'You are a helpful support agent.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
 });
 
 const runtime = createRuntime({
@@ -243,7 +243,7 @@ export class SupportAgent extends KuralleAgent<Env> {
 
 ## Exporting to OTLP and Langfuse
 
-`otelSink` and `langfuseSink` (both from `@kuralle-agents/core`) export the **full Kuralle-semantic trace** — turn, flow, node, tool, and handoff spans, not just LLM calls — as OTLP over `fetch`:
+`otelSink` and `langfuseSink` (both from `@kuralle-agents/core`) export the **full Kuralle-semantic trace** — turn, flow, node, tool, handoff, and LLM spans — as OTLP over `fetch`:
 
 `otel-export.ts`:
 
@@ -254,7 +254,7 @@ import { createRuntime, defineAgent, langfuseSink, otelSink } from '@kuralle-age
 const agent = defineAgent({
   id: 'support',
   instructions: 'You are a helpful support agent.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
 });
 
 const runtime = createRuntime({
@@ -314,7 +314,7 @@ registerAiSdkOpenTelemetry({ tracer: trace.getTracer('my-app') });
 const agent = defineAgent({
   id: 'support',
   instructions: 'You are a helpful support agent.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
 });
 
 const runtime = createRuntime({
@@ -323,6 +323,14 @@ const runtime = createRuntime({
   aiSdkTelemetry: { enabled: true },
 });
 ```
+
+Spans include prompts and replies by default. To keep customer content out of them:
+
+```ts
+aiSdkTelemetry: { enabled: true, recordInputs: false, recordOutputs: false }
+```
+
+The settings cover every model call in a turn. Through the integration Kuralle registers, they also cover calls outside a turn, such as embedding and reranking. When either one is `false`, error messages are withheld as well, because they can quote the content. If several runtimes share a process, calls outside a turn use the strictest setting among them.
 
 > **Caution**
 >
@@ -352,7 +360,7 @@ It renders into a Shadow DOM root when available (`attachShadow`), so its styles
 ## How it works
 
 - **One trace per run**, `traceId` generated fresh each time; `sessionId` stays a span attribute so a session's many runs are still independently addressable via `listTraces`.
-- **Spans nest by construction**: `turn` is the root, `flow`/`node` spans open and close as the run enters/exits them, and `tool`/`handoff` spans are leaves — this is exactly what the terminal waterfall and `trace-ui` render.
+- **Spans nest by construction**: `turn` is the root, `flow`/`node` spans open and close as the run enters/exits them, and `tool`, `llm`, and `handoff` spans are leaves — this is exactly what the terminal waterfall and `trace-ui` render.
 - **Recording is a side-observer** (`TraceRecorder`) on the existing `StreamPart` event stream — it does not sit in the execution path, so a bug in trace recording can never change a turn's answer.
 - **IDs are OTLP-compatible hex** from the start, so native and exported traces share identifiers without remapping.
 - **Token usage rides the trace — strictly per turn.** The `turn` span carries `attributes.tokensIn` and `attributes.tokensOut` = **this turn's** consumed input/output tokens (deltas, not the running session total), plus `attributes.contextTokens` = the context-window occupancy (last prompt size). Per-turn scoping is deliberate: a trace is one run, so summing a session's traces gives the true total with no double-counting — the correct basis for **cost attribution**, and `contextTokens` is the signal for **window management**. All three flow everywhere the trace goes: `getTrace`/`listTraces`, the OTLP export (`kuralle.tokensIn` / `kuralle.tokensOut` / `kuralle.contextTokens`, so Langfuse shows them), and `kuralle trace` / the TUI Trace rail.

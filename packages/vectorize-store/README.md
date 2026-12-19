@@ -18,6 +18,10 @@ Peer: `@kuralle-agents/rag`.
 
 - **`CloudflareVectorizeStore`** — `VectorStoreCore` implementation for Cloudflare Vectorize.
 
+## Chunk text
+
+Vectorize stores only vectors and metadata, so the store saves each chunk's text in metadata under `_document` and returns it as `text`. Vectorize allows 10 KiB of metadata per vector; a larger chunk throws, so use a smaller chunk size. Vectors added by 0.27.0 or earlier have no stored text: clear the ingest manifest and ingest them again.
+
 ## Usage
 
 Pair Vectorize with **Workers AI embeddings** — the embedding model runs inside
@@ -40,11 +44,11 @@ interface Env {
 export default {
   async fetch(request: Request, env: Env) {
     const workersai = createWorkersAI({ binding: env.AI });
-    const vectorStore = new CloudflareVectorizeStore({ index: env.VECTORIZE });
+    const vectorStore = new CloudflareVectorizeStore({ binding: env.VECTORIZE });
     const embedder = new AiSdkEmbedder({
       model: workersai.textEmbeddingModel('@cf/baai/bge-m3'),
     });
-    const retriever = new VectorRetriever({ store: vectorStore, embedder, indexName: 'docs', topK: 5 });
+    const retriever = new VectorRetriever({ vectorStore, embedder, indexName: 'docs', topK: 5 });
     // ...
   },
 };

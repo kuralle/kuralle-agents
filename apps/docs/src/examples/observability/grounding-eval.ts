@@ -12,7 +12,7 @@ const lastInvoice = defineTool({
 const agent = defineAgent({
   id: 'billing',
   instructions: 'Answer billing questions using last_invoice. Keep replies short.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { last_invoice: lastInvoice },
 });
 

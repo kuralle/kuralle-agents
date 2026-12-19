@@ -7,10 +7,10 @@ The runtime and primitives for building conversational AI agents with structured
 ## Install
 
 ```bash
-npm install @kuralle-agents/core
+npm install @kuralle-agents/core ai@^7 zod@^4.1.8 @ai-sdk/openai@^4
 ```
 
-Peers: `ai@^7 zod@^4.1.8` and a provider, e.g. `@ai-sdk/openai`.
+`ai` and `zod` are peer dependencies. Replace `@ai-sdk/openai` with the provider for your model.
 
 Core drives each conversation on Node.js, Bun and Workers. It calls the model through AI SDK, enforces tool policy and resumes journaled work after approval.
 
@@ -33,7 +33,7 @@ One tagless primitive — `defineAgent` — derives behavior from the fields you
 - **`RunOptions.wake` + `Scheduler`** — agent-initiated turns (follow-ups, cart abandonment) on in-process timers or Cloudflare DO alarms (`@kuralle-agents/cf-agent`).
 - **`HarnessConfig.compaction`** — automatic history summarization + context-overflow recovery for long-running threads.
 - **`factsExtractor()`** — built-in cross-session fact memory via `memory.extract`; merge-on-update with `includePrevious`, preload via `memory.preload`.
-- **Built-in guardrails** — `createPromptInjectionGuard`, `createPiiInputGuard`/`OutputGuard`, `createModerationGuard`, `createGroundingValidator` (see `guides/GUARDRAILS.md`).
+- **Built-in guardrails** — `createPromptInjectionGuard`, `createPiiInputGuard`/`OutputGuard`, `createModerationGuard`, `createGroundingValidator` (set them on `guardrails` or `validate`).
 - **Simulation eval** — `simulateConversation` + `createJudge` + `runSimulationSuite`: persona-driven simulated users scored by an LLM judge.
 - **Pending-input drain-and-merge** — `setPendingUserInput` / `consumeAllPendingUserInput`: mid-turn messages enqueue; the next `awaitUser` drains the FIFO into one merged turn (pair with `@kuralle-agents/messaging` `inboundCoalescing` for WhatsApp bursts).
 
@@ -54,7 +54,7 @@ const echo = defineTool({
 const agent = defineAgent({
   id: 'support',
   instructions: 'You are a helpful support agent.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { echo },   // durable effect tools — model-visible AND executor-registered
 });
 
@@ -169,7 +169,7 @@ Two equivalent opt-in paths:
 
 1. Call `registerAiSdkOpenTelemetry({ tracer })` before `createRuntime`, then set
    `aiSdkTelemetry: { enabled: true }` on the harness (registers if not already
-   done and passes per-call `telemetry` options where wired).
+   done and applies `recordInputs` / `recordOutputs` to every model call).
 2. Set only `aiSdkTelemetry: { enabled: true, tracer }` — registration happens at
    runtime construction.
 
@@ -202,7 +202,7 @@ const getDate = collect({
 const agent = defineAgent({
   id: 'booking',
   instructions: 'You are a booking agent.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   flows: [
     defineFlow({
       name: 'booking',
@@ -241,10 +241,12 @@ The dialect also covers engine-rendered reply templates, collect `resolvers` (de
 
 ```ts
 const handle = runtime.run({ input, sessionId, kind: 'flow', flowName: 'booking' });
-const runId = await handle.runId;            // persist this
+const runId = await handle.runId;            // save this
 // after a crash or redeploy:
 await runtime.run({ sessionId, runId });     // resumes from the journal
 ```
+
+If a tool call was interrupted before its result was saved, resuming throws `UncertainEffectError`. See [Recover an uncertain tool call](https://agents.kuralle.com/guides/durable-execution#recover-an-uncertain-tool-call).
 
 A replica holds an execution lease while it works a run. `recoverOrphanedRuns` re-enters `running` runs whose lease went stale, `sweepDeadlines` delivers the timeout outcome to `paused` runs past their deadline, and `startRunSweeper` schedules both. `RunStore.listRuns` / `deleteRun` cover operations.
 
@@ -253,7 +255,7 @@ A replica holds an execution lease while it works a run. `recoverOrphanedRuns` r
 ```ts
 const triage = defineAgent({
   id: 'triage',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   routes: [
     { agent: 'billing', when: 'billing question' },
     { agent: 'support', when: 'support request or anything else' },
@@ -279,7 +281,7 @@ const returnsPolicy = defineSkill({
 
 const agent = defineAgent({
   id: 'support',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   tools: { lookup_order: lookupOrder },
   skills: [returnsPolicy], // or a packaged directory, a workspace path, or a per-tenant resolver
 });
@@ -312,7 +314,7 @@ const runtime = createRuntime({
 
 ## HTTP streaming (web)
 
-For React/web consumers, return a native AI SDK `UIMessageStream` — `useChat` works with no bridge:
+For React and other web clients, return a native AI SDK `UIMessageStream`. `useChat` reads it without an adapter:
 
 ```ts
 const handle = runtime.run({ input: 'Hello', sessionId: 'demo' });
@@ -321,7 +323,7 @@ return handle.toUIMessageStreamResponse({ sessionId: 'demo' });
 
 Kuralle orchestration events (flow telemetry, safety blocks, interactive choices) arrive as typed `data-kuralle-*` parts. Import `KuralleUIMessage` and `KuralleDataParts` for compile-time-safe `message.parts` and `useChat({ onData })` handlers.
 
-For non-UI consumers (curl, custom transports), use `handle.toResponseStream('sse')` to emit raw `StreamPart` JSON-SSE. Or use `@kuralle-agents/hono-server` — `POST /api/chat/sse` defaults to native `UIMessageStream`; append `?format=raw` for the legacy wire.
+For non-UI consumers (curl, custom transports), use `handle.toResponseStream('sse')` to emit raw `StreamPart` JSON-SSE. Or use `@kuralle-agents/hono-server` — `POST /api/chat/sse` defaults to native `UIMessageStream`; add `?format=raw` for raw `StreamPart` events.
 
 ## Related
 

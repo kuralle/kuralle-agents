@@ -1,6 +1,6 @@
 ---
 title: Deployment
-description: Deploy Kuralle agents to Hono/Node, Cloudflare Workers, or serverless platforms.
+description: Serve Kuralle agents on Node.js, Bun, or Cloudflare Workers, and stream turns to web clients.
 ---
 
 import { Aside, Code } from '@astrojs/starlight/components';
@@ -19,7 +19,8 @@ on Cloudflare while Hono and Neon remain your backend—see [Agent Definitions i
 `@kuralle-agents/hono-server` mounts a full set of endpoints onto a Hono app with one call.
 
 ```bash
-npm install @kuralle-agents/hono-server hono @hono/node-server @hono/node-ws
+npm install @kuralle-agents/hono-server @kuralle-agents/core @ai-sdk/openai@^4 ai@^7 zod@^4.1.8 \
+  hono @hono/node-server @hono/node-ws
 ```
 
 <Code code={honoNodeExample} lang="typescript" title="server.ts" />
@@ -56,18 +57,28 @@ See `packages/messaging-meta/examples/whatsapp-server/README.md` and the [Engage
 | `POST` | `/api/chat` | Single-turn JSON response |
 | `POST` | `/api/chat/sse` | AI SDK `UIMessageStream` (default, `useChat`-compatible). `?format=raw` for legacy `StreamPart` JSON-SSE |
 | `POST` | `/api/chat/stream` | Chunked text stream |
+| `POST` | `/api/chat/resume` | Deliver an approval or signal to a paused run. Streams `StreamPart` SSE |
 | `GET` | `/agents/chat/:sessionId` | WebSocket widget endpoint |
 | `GET` | `/ws/:sessionId` | WebSocket turn endpoint |
 | `GET` | `/api/session/:id` | Fetch session |
 | `DELETE` | `/api/session/:id` | Delete session |
+| `POST` | `/api/session/:id/compress` | Compact the conversation history now |
+| `POST`, `GET` | `/api/sessions/:id/outcome` | Set or read the conversation outcome |
+| `GET` | `/api/sessions/:id/audit` | Read the audit log |
+| `POST` | `/api/sessions/:id/csat` | Record a satisfaction score from 1 to 5 |
 | `GET` | `/health` | Health check |
+
+These routes do not authenticate callers. Add your own middleware before you expose them.
+
+The `/api/chat`, `/api/chat/sse`, and `/api/chat/stream` routes read an `Idempotency-Key` header. Send the same key when you retry a message so it does not run twice. If the client disconnects, the turn is cancelled.
 
 ## Cloudflare Workers
 
 `@kuralle-agents/cf-agent` runs Kuralle agents on Cloudflare Workers with Durable Objects. Subclass `KuralleAgent`, implement two methods, and Cloudflare handles SQLite persistence, multi-client sync, and stream resumability.
 
 ```bash
-npm install @kuralle-agents/cf-agent agents zod
+npm install @kuralle-agents/cf-agent @kuralle-agents/core agents@^0.37.1 \
+  @ai-sdk/openai@^4 ai@^7 zod@^4.1.8
 ```
 
 ```typescript
@@ -88,7 +99,7 @@ export class SupportAgent extends KuralleAgent<Env> {
       defineAgent({
         id: 'support',
         instructions: 'You are a helpful support agent.',
-        model: openai('gpt-4o-mini'),
+        model: openai('gpt-6-luna'),
       }),
     ];
   }
@@ -130,6 +141,40 @@ The public native endpoint is `/agents/support-agent/{instance}`. One instance n
 
 Flows, tools, derived routing, and persistent [`SqlFileSystem`](/guides/workspace/#on-cloudflare-a-persistent-workspace-inside-a-cf-agent) work through this same `KuralleAgent` runtime.
 
+### Use your own Durable Object
+
+Use `createDurableRuntime` when your Durable Object already handles routing and connections, and you only need the Kuralle runtime on its SQLite storage:
+
+```typescript
+import { DurableObject } from 'cloudflare:workers';
+import { Lifecycle } from 'agents/lifecycle';
+import { createDurableRuntime, createSqlExecutor } from '@kuralle-agents/cf-agent';
+import { support } from './support.js';
+
+export class Thread extends DurableObject {
+  readonly lifecycle = Lifecycle.install(this);
+  private readonly thread = this.ctx.id.toString();
+  private readonly runtime = createDurableRuntime(
+    createSqlExecutor(this.ctx.storage.sql),
+    this.thread,
+    { agents: [support], defaultAgentId: support.id },
+  );
+
+  async onRequest(request: Request) {
+    const runtime = await this.runtime;
+    const handle = runtime.run({
+      sessionId: this.thread,
+      input: await request.text(),
+      idempotencyKey: request.headers.get('idempotency-key') ?? undefined,
+      abortSignal: request.signal,
+    });
+    return handle.toUIMessageStreamResponse({ sessionId: this.thread });
+  }
+}
+```
+
+Your outer Worker must authenticate the caller and route each tenant and thread to one object. You also register any alarms and recovery callbacks yourself. `KuralleAgent` does that for you, along with chat history and reconnecting sockets.
+
 ## Drive a deployed agent from the CLI
 
 Kuralle's CLI can save either the completion-oriented HTTP endpoint or the native Cloudflare Agents transport:
@@ -152,15 +197,28 @@ The hosted runtime owns credentials, state, tools, and workspaces. The CLI store
 
 `POST /v1/agents/:agentEntityId/threads/:threadId/messages` serves an AI SDK
 `UIMessageStream` by default — the same wire every Kuralle runtime speaks — so
-`useChat` consumes it with no bridge code:
+`useChat` reads the stream with no bridge code. The route accepts one `message`
+string, so map the request body:
 
 ```ts
-const transport = new DefaultChatTransport({
+const key = useRef('');
+const transport = useMemo(() => new DefaultChatTransport<KuralleUIMessage>({
   api: `/v1/agents/${agentId}/threads/${threadId}/messages`,
   headers: () => ({ authorization: `Bearer ${token}`, 'idempotency-key': key.current }),
-});
+  // The route takes `{ message }`, not useChat's message array.
+  prepareSendMessagesRequest: ({ messages }) => ({
+    body: { message: messages.at(-1)?.parts.filter(isTextUIPart).map((p) => p.text).join('') ?? '' },
+  }),
+}), [agentId, threadId, token]);
 const { messages, sendMessage } = useChat<KuralleUIMessage>({ id: threadId, transport });
+
+const send = (text: string) => {
+  key.current = crypto.randomUUID(); // one key per send; reuse it when you retry that send
+  return sendMessage({ text });
+};
 ```
+
+Import `DefaultChatTransport` and `isTextUIPart` from `ai`, and `useMemo` and `useRef` from `react`.
 
 The wire is negotiated, not sniffed — a client parses the format it asked for:
 
@@ -179,15 +237,36 @@ has no room for any of it, which is why the two wires exist rather than one.
 It requires an event log. A deployment configured without one answers `503` to
 `?format=events`, before a turn starts.
 
-## Resuming a paused turn
+## Resume a paused run
 
-A turn that stops for an approval or a signal is continued on the thread it paused
-on:
+A run that pauses for an approval or a signal continues when you deliver the decision. Take `requestId` and `name` from the `paused` event.
+
+With `createKuralleChatRouter`, post to `/api/chat/resume`:
+
+```bash
+curl -N -X POST 'http://localhost:3000/api/chat/resume' \
+  -H 'Content-Type: application/json' \
+  -d '{"sessionId":"customer-42","signal":{"signalId":"sig-1","requestId":"req-1","name":"__approval","decision":"approve"}}'
+```
+
+Pass `resolveSignalActor` to the router so the audit log records who decided. Without it, decisions are attributed to the service as `hono-resume`:
+
+```typescript
+app.route('/', createKuralleChatRouter({
+  runtime,
+  resolveSignalActor: async (c) => {
+    const user = await requireUser(c); // Your authentication.
+    return { id: user.id, type: 'user' };
+  },
+}));
+```
+
+On a deployment thread, post to the thread that paused:
 
 ```bash
 curl -N -X POST \
   'https://my-agent.example.com/v1/agents/support/threads/thread-42/resume?format=events' \
-  -H 'Authorization: Bearer $KURALLE_TOKEN' \
+  -H "Authorization: Bearer $KURALLE_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"signal":{"signalId":"sig-1","requestId":"req-1","name":"__approval","decision":"approve"}}'
 ```
@@ -214,12 +293,17 @@ nothing. The persistent parts — `-handoff`, `-interactive`, `-safety`,
 
 ```tsx
 import { useChat } from '@ai-sdk/react';
+import { DefaultChatTransport } from 'ai';
 import type { KuralleUIMessage } from '@kuralle-agents/core';
 
-const { messages } = useChat<KuralleUIMessage>({ api: '/api/chat/sse' });
+const transport = new DefaultChatTransport<KuralleUIMessage>({ api: '/api/chat/sse' });
+
+export function useSupportChat(sessionId: string) {
+  return useChat<KuralleUIMessage>({ id: sessionId, transport });
+}
 ```
 
-Kuralle flow/safety/interactive events arrive as `data-kuralle-*` parts — read persistent parts from `message.parts`, transient telemetry from `useChat({ onData })`. See an earlier decision for the full mapping table.
+Kuralle flow/safety/interactive events arrive as `data-kuralle-*` parts — read persistent parts from `message.parts` and transient ones from `useChat({ onData })`. The [Quickstart](/guides/quickstart#web-ui-with-usechat) lists each part. The server uses the chat `id` as the session id.
 
 ### Proxies and buffering
 
@@ -238,7 +322,7 @@ A Next.js `rewrites()` proxy in front of the server is the common case that trip
 
 ### Raw JSON-SSE (`?format=raw`)
 
-Non-UI consumers that parsed `StreamPart` JSON from 0.4.x append `?format=raw`:
+Clients that read `StreamPart` JSON, such as scripts and custom transports, append `?format=raw`:
 
 ```bash
 curl -N -X POST 'http://localhost:3000/api/chat/sse?format=raw' \
@@ -255,7 +339,12 @@ Without `createKuralleChatRouter`, return a native stream for web clients:
 ```typescript
 app.post('/chat', async (c) => {
   const { input, sessionId } = await c.req.json();
-  const handle = runtime.run({ input, sessionId });
+  const handle = runtime.run({
+    input,
+    sessionId,
+    idempotencyKey: c.req.header('idempotency-key'),
+    abortSignal: c.req.raw.signal,
+  });
   return handle.toUIMessageStreamResponse({ sessionId });
 });
 ```
@@ -271,7 +360,7 @@ return new Response(handle.toResponseStream('sse'), {
 `createKuralleChatRouter` wires the native default on `/api/chat/sse` and also mounts sessions, WebSocket, and the full endpoint set.
 
 <Aside type="note">
-  For production, pair the Hono server or CF agent with a durable `SessionStore`. See [Sessions & State](/guides/sessions).
+  In production, use a durable `SessionStore` and send each session to one process at a time. See [Choose storage and route sessions](/guides/durable-execution#choose-storage-and-route-sessions).
 </Aside>
 
 ## Production references

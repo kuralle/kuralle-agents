@@ -1,7 +1,7 @@
 # Package map
 
 Every package publishes as `@kuralle-agents/<name>` and versions in lockstep.
-Current version: read the root `package.json` or any package's `package.json` —
+Current version: read any package's `package.json` —
 do not quote a version from this file.
 
 Install only what the task needs. `core` plus a provider is enough to run an
@@ -30,7 +30,9 @@ always describes the latest release.
 |---|---|
 | `core` | Always. Supplies `defineAgent`, `defineTool`, `defineFlow`, `createRuntime`, sessions, skills, policy, memory, tracing. |
 | `create-kuralle-agents` | Scaffolding a new project. Run as `npm create kuralle-agents@latest`. |
-| `cli` | Driving a running agent from a terminal, or compiling an agent folder. Binary is `kuralle`. |
+| `cli` | Running one turn of a local agent, inspecting a hosted session, or compiling an agent folder. Binary is `kuralle`. |
+| `tui` | Chatting with a local or hosted agent in a terminal. Binary is `kuralle-tui`; needs Bun. |
+| `client` | Building your own hosted or local session client. |
 
 `core` ships subpath exports — `@kuralle-agents/core/flows`, `/runtime`,
 `/session`, `/tools`, `/memory`, `/tracing`, `/guards`, `/prompts`, `/persona`,
@@ -45,14 +47,14 @@ root.
 | `hono-server` | Hosting `createRuntime()` on Node or Bun over HTTP, SSE, and WebSocket. |
 | `cf-agent` | Hosting on Cloudflare Workers with Durable Objects. Supplies `KuralleAgent`, SQLite-backed stores, and the DO scheduler. |
 | `deployment` | Canonical agent revisions, releases, and thread pins. |
-| `build` | Compiling an agent folder into a deterministic artifact. Also `packageSkillsDirectory`, which is workerd-clean. |
+| `build` | Compiling an agent folder into a deterministic artifact. Also `packageSkillsDirectory`, which runs at build time on Node or Bun; its output is workerd-clean. |
 
 ## Persistence
 
 | Package | Supplies | Runs on |
 |---|---|---|
-| `redis-store` | `SessionStore` | Node, Bun, Upstash REST |
-| `postgres-store` | `SessionStore` | Node, Bun |
+| `redis-store` | Session, flow-definition, memory, trace, and vector stores | Node, Bun, Upstash REST |
+| `postgres-store` | Session, flow-definition, memory, trace, vector, run, and deployment stores | Node, Bun |
 | `lancedb-store` | `VectorStore` | Node, Bun only — not edge |
 | `upstash-store` | `VectorStore` | Edge, serverless |
 | `vectorize-store` | `VectorStore` | Cloudflare Workers |

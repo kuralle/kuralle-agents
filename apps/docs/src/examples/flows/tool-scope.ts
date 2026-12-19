@@ -52,7 +52,7 @@ const confirmDispatch = reply({
 const agent = defineAgent({
   id: 'property-manager',
   instructions: 'Property management assistant.',
-  model: openai('gpt-4o-mini'),
+  model: openai('gpt-6-luna'),
   // Approval tool is NOT loose — only confirm_dispatch can see it.
   tools: { notify_resident },
   globalTools: { lookup_unit },
