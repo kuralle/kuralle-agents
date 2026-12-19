@@ -45,7 +45,7 @@ function detectProvider(): Provider {
 
 export function resolveDemoModels(): DemoModels {
   const provider = detectProvider();
-  const factory = (() => {
+  const factory: (id: string) => LanguageModel = (() => {
     switch (provider) {
       case 'anthropic':
         return createAnthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
