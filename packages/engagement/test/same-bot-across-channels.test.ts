@@ -126,7 +126,10 @@ function createRecordingSink(): OutboundSink & {
   };
 }
 
-function interactivePart(options: ChoiceOption[], prompt = 'Pick one'): StreamPart {
+function interactivePart(
+  options: ChoiceOption[],
+  prompt = 'Pick one',
+): Extract<StreamPart, { type: 'interactive' }> {
   return {
     channel: 'internal',
     type: 'interactive',
@@ -137,13 +140,17 @@ function interactivePart(options: ChoiceOption[], prompt = 'Pick one'): StreamPa
 function outboundWithInteractive(
   platform: string,
   threadId: string,
-  part: StreamPart,
+  part: Extract<StreamPart, { type: 'interactive' }>,
   window = openWindow,
 ): OutboundRequest {
   return {
     threadId,
     platform,
-    payload: { kind: 'text', text: 'placeholder' },
+    payload: {
+      kind: 'interactive',
+      interactive: renderChoices(part.payload.options, part.payload.prompt),
+      choices: part.payload,
+    },
     meta: { window, parts: [part], sessionId: 'sess-1' },
   };
 }
@@ -175,6 +182,7 @@ describe('same_bot_across_channels', () => {
   it('renders the same ChoiceOption ids per channel (WA list, IG carousel, web buttons)', async () => {
     const store = new InMemoryWindowStore();
     const { wa, web, ig } = buildPolicies(store);
+    await store.recordInbound('t-ig', new Date());
     const part = interactivePart(sharedChoices);
     const { pipeline } = engagementPipeline(store, createRecordingSink());
 
@@ -326,6 +334,7 @@ describe('same_bot_across_channels', () => {
     if (emitted?.type !== 'interactive') throw new Error('expected interactive part');
 
     const store = new InMemoryWindowStore();
+    await store.recordInbound('t-instagram', new Date());
     const sink = createRecordingSink();
     const { pipeline } = engagementPipeline(store, sink);
 

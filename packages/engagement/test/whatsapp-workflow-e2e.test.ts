@@ -12,6 +12,7 @@ import {
   createMessagingRouter,
   InMemoryWindowStore,
   OutboundPipeline,
+  renderChoices,
   windowGuard,
   type ResponseMapper,
   type StatusUpdate,
@@ -320,11 +321,7 @@ const streamResponseMapper: ResponseMapper = {
     if (text.trim()) await ctx.sendText(text);
     for (const part of parts) {
       if (part.type === 'interactive') {
-        await ctx.sendInteractive({
-          type: 'buttons',
-          body: part.payload.prompt,
-          action: { type: 'buttons', buttons: [{ id: 'trigger', title: 'trigger' }] },
-        });
+        await ctx.sendInteractive(renderChoices(part.payload.options, part.payload.prompt));
       }
     }
   },

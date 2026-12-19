@@ -360,25 +360,18 @@ describe('whatsapp_policy_unchanged_behavior', () => {
       {
         threadId: 'thread-1',
         platform: 'whatsapp',
-        payload: { kind: 'text', text: 'x' },
-        meta: {
-          window: openWindow,
-          parts: [
-            {
-              channel: 'internal',
-              type: 'interactive',
-              payload: {
-                nodeId: 'pick',
-                options: [
-                  { id: 'a', label: 'Alpha' },
-                  { id: 'b', label: 'Bravo' },
-                ],
-                prompt: 'Pick',
-              },
-            },
-          ],
-          sessionId: 'sess-1',
+        payload: {
+          kind: 'interactive',
+          interactive: { type: 'list', body: '', action: { type: 'list', button: '', sections: [] } },
+          choices: {
+            options: [
+              { id: 'a', label: 'Alpha' },
+              { id: 'b', label: 'Bravo' },
+            ],
+            prompt: 'Pick',
+          },
         },
+        meta: { window: openWindow, parts: [], sessionId: 'sess-1' },
       },
       async (req) => {
         interactivePayload = req;

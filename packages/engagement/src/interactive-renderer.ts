@@ -25,17 +25,21 @@ function policyFor(policies: ChannelPolicy[], platform: string): ChannelPolicy |
   return policies.find((p) => p.channel === platform);
 }
 
+/**
+ * Render a menu of flow choices the way the channel's policy wants it. Every other request of
+ * the turn, such as the text sent before the menu, passes through.
+ */
 export function interactiveRenderer(policies?: ChannelPolicy[]): OutboundMiddleware {
   return {
     name: 'interactive-renderer',
     async send(req: OutboundRequest, next: OutboundNext): Promise<SendOutcome> {
-      const part = req.meta.parts.find((p) => p.type === 'interactive');
-      if (!part) return next(req);
+      if (req.payload.kind !== 'interactive' || !req.payload.choices) return next(req);
+      const { options, prompt } = req.payload.choices;
       const policy = policies ? policyFor(policies, req.platform) : undefined;
       const interactive = policy
-        ? policy.renderInteractive(part.payload.options, part.payload.prompt)
-        : renderChoices(part.payload.options, part.payload.prompt);
-      return next({ ...req, payload: { kind: 'interactive', interactive } });
+        ? policy.renderInteractive(options, prompt)
+        : renderChoices(options, prompt);
+      return next({ ...req, payload: { ...req.payload, interactive } });
     },
   };
 }

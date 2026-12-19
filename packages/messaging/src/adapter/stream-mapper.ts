@@ -182,6 +182,10 @@ export class StreamMapper {
             interactivePart.payload.options,
             interactivePart.payload.prompt,
           ),
+          choices: {
+            options: interactivePart.payload.options,
+            prompt: interactivePart.payload.prompt,
+          },
         },
         meta,
       });

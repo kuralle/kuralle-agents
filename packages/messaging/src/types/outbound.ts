@@ -1,4 +1,4 @@
-import type { StreamPart } from '@kuralle-agents/core';
+import type { ChoiceOption, StreamPart } from '@kuralle-agents/core';
 import type { WindowState } from '../adapter/window-store.js';
 import type { InteractiveMessage, MediaPayload } from './messages.js';
 import type { SendResult } from './responses.js';
@@ -50,7 +50,12 @@ export function isTagCapable(
 
 export type OutboundPayload =
   | { kind: 'text'; text: string; tag?: string }
-  | { kind: 'interactive'; interactive: InteractiveMessage }
+  | {
+      kind: 'interactive';
+      interactive: InteractiveMessage;
+      /** The flow choices `interactive` was rendered from, so middleware can render them for its channel. */
+      choices?: { options: ChoiceOption[]; prompt: string };
+    }
   | { kind: 'media'; media: MediaPayload }
   | { kind: 'template'; template: OutboundTemplate };
 

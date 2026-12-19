@@ -1,6 +1,15 @@
 import { describe, it, expect } from 'bun:test';
-import type { ChoiceOption } from '@kuralle-agents/core';
-import type { OutboundRequest, SendOutcome } from '@kuralle-agents/messaging';
+import type { ChoiceOption, StreamPart } from '@kuralle-agents/core';
+import {
+  InMemoryWindowStore,
+  OutboundPipeline,
+  StreamMapper,
+  windowGuard,
+  type InteractiveMessage,
+  type PlatformClient,
+  type ResponseMapper,
+} from '@kuralle-agents/messaging';
+import type { ChannelPolicy } from '../src/policy.js';
 import { renderChoices, interactiveRenderer } from '../src/interactive-renderer.js';
 
 function opts(count: number, labelPrefix = 'Opt'): ChoiceOption[] {
@@ -55,91 +64,60 @@ describe('renderer_rejects_over_limit', () => {
   });
 });
 
-describe('interactiveRenderer', () => {
-  const baseReq: OutboundRequest = {
-    threadId: 't-1',
-    platform: 'whatsapp',
-    payload: { kind: 'text', text: 'hello' },
-    meta: {
-      window: { open: true, expiresAt: new Date('2099-01-01') },
-      parts: [],
-      sessionId: 'sess-1',
-    },
+/** Map one turn the way the router does, with a policy that marks what it rendered. */
+async function sendTurn(parts: StreamPart[], responseMapper?: ResponseMapper): Promise<string[]> {
+  const sent: string[] = [];
+  const record = (line: string) => {
+    sent.push(line);
+    return Promise.resolve({ messageId: 'm', threadId: 't', timestamp: new Date() });
   };
+  const platform = {
+    platform: 'whatsapp',
+    formatConverter: { toPlatformFormat: (text: string) => text },
+    sendText: (_to: string, text: string) => record(`text: ${text}`),
+    sendInteractive: (_to: string, menu: InteractiveMessage) => record(`menu: ${menu.body}`),
+  } as unknown as PlatformClient;
+  const policy = {
+    channel: 'whatsapp',
+    renderInteractive: (options: ChoiceOption[], prompt: string) =>
+      renderChoices(options, `${prompt} (by policy)`),
+  } as ChannelPolicy;
+  const windowStore = new InMemoryWindowStore();
+  await windowStore.recordInbound('t', new Date());
+  await new StreamMapper().mapParts(parts, platform, 't', {
+    pipeline: new OutboundPipeline([interactiveRenderer([policy]), windowGuard], platform),
+    windowStore,
+    sessionId: 's',
+    responseMapper,
+  });
+  return sent;
+}
 
-  it('rewrites payload when an interactive part is present', async () => {
-    const mw = interactiveRenderer();
-    let seen: OutboundRequest | undefined;
-    await mw.send(
-      {
-        ...baseReq,
-        meta: {
-          ...baseReq.meta,
-          parts: [
-            {
-              channel: 'internal',
-              type: 'interactive',
-              payload: {
-                nodeId: 'pick',
-                options: opts(2),
-                prompt: 'Select',
-              },
-            },
-          ],
-        },
-      },
-      async (req) => {
-        seen = req;
-        return { kind: 'sent', result: { messageId: 'm1', threadId: 't-1', timestamp: new Date() } };
-      },
-    );
+const text = (delta: string): StreamPart => ({ channel: 'client', type: 'text-delta', payload: { id: 't', delta } });
+const menu = (prompt: string): StreamPart => ({
+  channel: 'internal', type: 'interactive', payload: { nodeId: prompt, options: opts(2), prompt },
+});
 
-    expect(seen).toBeDefined();
-    expect(seen!.payload.kind).toBe('interactive');
-    if (seen!.payload.kind !== 'interactive') throw new Error('expected interactive payload');
-    expect(seen!.payload.interactive.type).toBe('buttons');
-    expect(seen!.payload.interactive.body).toBe('Select');
+describe('interactiveRenderer', () => {
+  it('sends the text of a turn and then one menu, rendered by the channel policy', async () => {
+    expect(await sendTurn([text('Your order shipped.'), menu('Anything else?')])).toEqual([
+      'text: Your order shipped.',
+      'menu: Anything else? (by policy)',
+    ]);
   });
 
-  it('passes through when no interactive part', async () => {
-    const mw = interactiveRenderer();
-    let same = false;
-    const req = baseReq;
-    await mw.send(req, async (r) => {
-      same = r === req;
-      return { kind: 'sent', result: { messageId: 'm1', threadId: 't-1', timestamp: new Date() } };
+  it('renders the menu the flow ended on', async () => {
+    expect(await sendTurn([menu('First?'), menu('Second?')])).toEqual(['menu: Second? (by policy)']);
+  });
+
+  it('keeps what a custom mapper built itself', async () => {
+    const sent = await sendTurn([menu('Pick')], {
+      mapResponse: async (_parts, { sendText, sendInteractive }) => {
+        await sendText('Hello.');
+        await sendInteractive(renderChoices(opts(2), 'My own menu'));
+      },
     });
-    expect(same).toBe(true);
-  });
-
-  it('is named interactive-renderer', () => {
-    expect(interactiveRenderer().name).toBe('interactive-renderer');
-  });
-
-  it('propagates render errors (over limit)', async () => {
-    const mw = interactiveRenderer();
-    await expect(
-      mw.send(
-        {
-          ...baseReq,
-          meta: {
-            ...baseReq.meta,
-            parts: [
-              {
-                channel: 'internal',
-                type: 'interactive',
-                payload: {
-                  nodeId: 'pick',
-                  options: opts(11),
-                  prompt: 'Too many',
-                },
-              },
-            ],
-          },
-        },
-        async () => ({ kind: 'sent' } as SendOutcome),
-      ),
-    ).rejects.toThrow(/too many options/);
+    expect(sent).toEqual(['text: Hello.', 'menu: My own menu']);
   });
 });
 

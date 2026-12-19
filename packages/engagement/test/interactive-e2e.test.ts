@@ -15,7 +15,7 @@ import type { StreamPart, ChannelDriver } from '@kuralle-agents/core';
 const stubModel = {} as LanguageModel;
 import { OutboundPipeline, windowGuard, defaultInboundChain } from '@kuralle-agents/messaging';
 import type { InboundMessage, OutboundRequest, OutboundSink } from '@kuralle-agents/messaging';
-import { interactiveRenderer, withChoices } from '../src/index.js';
+import { interactiveRenderer, renderChoices, withChoices } from '../src/index.js';
 
 const openWindow = { open: true, expiresAt: new Date('2099-01-01') };
 
@@ -139,7 +139,9 @@ describe('interactive_end_to_end', () => {
     }
     await handle;
 
-    const interactiveParts = parts.filter((p) => p.type === 'interactive');
+    const interactiveParts = parts.filter(
+      (p): p is Extract<StreamPart, { type: 'interactive' }> => p.type === 'interactive',
+    );
     expect(interactiveParts.length).toBeGreaterThanOrEqual(1);
     const emitted = interactiveParts[0]!;
     expect(emitted).toMatchObject({
@@ -157,7 +159,11 @@ describe('interactive_end_to_end', () => {
     const req: OutboundRequest = {
       threadId: 'thread-e2e',
       platform: 'whatsapp',
-      payload: { kind: 'text', text: 'placeholder' },
+      payload: {
+        kind: 'interactive',
+        interactive: renderChoices(emitted.payload.options, emitted.payload.prompt),
+        choices: emitted.payload,
+      },
       meta: {
         window: openWindow,
         parts: [emitted],
