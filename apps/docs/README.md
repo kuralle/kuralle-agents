@@ -7,13 +7,17 @@ The documentation site is built with Astro 6 and Starlight. Hand-authored conten
 From the repository root:
 
 ```bash
-bun install
+bun install --frozen-lockfile
+bun run build:packages
+(cd apps/docs && bun install --frozen-lockfile)
 bun run --cwd apps/docs dev
 ```
 
 Open `http://localhost:4321`.
 
 ## Production build
+
+Install both workspaces and build the packages as above so TypeDoc can resolve their declarations.
 
 ```bash
 bun run --cwd apps/docs build
