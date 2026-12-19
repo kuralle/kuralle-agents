@@ -78,6 +78,19 @@ it('holds messages sent during a turn and delivers them when it ends', async () 
   expect(state).toEqual({ processing: true, streaming: false, queued: 0 });
 });
 
+it('keeps a reply in one piece when the user writes during it', async () => {
+  const socket = FakeSocket.latest;
+  await client.sendMessage('one');
+  socket.receive('text-start', { id: 't' });
+  socket.receive('text-delta', { id: 't', delta: 'Hel' });
+  await client.sendMessage('two');
+  socket.receive('text-delta', { id: 't', delta: 'lo' });
+  socket.receive('text-end', { id: 't' });
+  expect(client.getMessages().map((m) => [m.role, m.content, !!m.isStreaming])).toEqual([
+    ['user', 'one', false], ['assistant', 'Hello', false], ['user', 'two', false],
+  ]);
+});
+
 it('delivers held messages after a turn that failed', async () => {
   const socket = FakeSocket.latest;
   await client.sendMessage('one');

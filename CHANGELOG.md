@@ -27,7 +27,7 @@ Sixteen defects found in 0.27.0. [research/bug-ledger-0.27.md](research/bug-ledg
 - `fromNodeRedis` and `fromIORedis` work with real clients.
 - A conversation run is `idle` between turns, and a flow run is `finished` when its flow ends, so crash recovery no longer picks up completed work.
 - Stored-flow endpoints return 422 with the issue list when a flow names an unknown tool or when flows open each other in a circle. They returned 500 before.
-- The WebSocket endpoints send exactly one `done`, always last. The widget queues messages sent during a turn and sends them when it ends.
+- The WebSocket endpoints send exactly one `done`, always last. The widget queues messages sent during a turn, sends them when it ends, and keeps the reply being written in one piece.
 - `composePolicies` shows the first policy that asks, as documented.
 - Structured calls use `generateText` with an output schema in place of the deprecated `generateObject`. Once a provider reports that a model ignores `temperature`, Kuralle stops sending it to that model.
 

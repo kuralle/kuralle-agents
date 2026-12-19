@@ -279,11 +279,18 @@ export class WidgetClient {
     this.finishStreamingMessage();
   }
 
+  /** The reply being written. The user may have queued messages below it. */
+  private updateStreamingMessage(change: (message: Message) => Partial<Message>): boolean {
+    const index = this.messages.findIndex((message) => message.isStreaming);
+    if (index === -1) return false;
+    this.setMessages((prev) =>
+      prev.map((message, i) => (i === index ? { ...message, ...change(message) } : message)),
+    );
+    return true;
+  }
+
   private finishStreamingMessage(): void {
-    const last = this.messages[this.messages.length - 1];
-    if (last?.role === "assistant" && last.isStreaming) {
-      this.setMessages((prev) => [...prev.slice(0, -1), { ...last, isStreaming: false }]);
-    }
+    this.updateStreamingMessage(() => ({ isStreaming: false }));
   }
 
   private handleMessage(event: MessageEvent): void {
@@ -322,25 +329,13 @@ export class WidgetClient {
         ]);
       } else if (data.type === "text-delta") {
         this.markStreaming();
-        this.setMessages((prev) => {
-          const last = prev[prev.length - 1];
-          if (last && last.role === "assistant" && last.isStreaming) {
-            return [
-              ...prev.slice(0, -1),
-              { ...last, content: last.content + data.payload.delta },
-            ];
-          }
-          return [
+        const { delta } = data.payload;
+        if (!this.updateStreamingMessage((message) => ({ content: message.content + delta }))) {
+          this.setMessages((prev) => [
             ...prev,
-            {
-              id: nanoid(),
-              role: "assistant",
-              content: data.payload.delta,
-              timestamp: Date.now(),
-              isStreaming: true,
-            },
-          ];
-        });
+            { id: nanoid(), role: "assistant", content: delta, timestamp: Date.now(), isStreaming: true },
+          ]);
+        }
       } else if (data.type === "text-end" || data.type === "text-cancel") {
         this.finishStreamingMessage();
       } else if (data.type === "done") {
