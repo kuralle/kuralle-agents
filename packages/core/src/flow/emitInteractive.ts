@@ -3,7 +3,8 @@ import type { StreamPart } from '../types/stream.js';
 import { renderInstructions } from './nodeBuilders.js';
 import { isCollectNode, isDecideNode } from './nodeKinds.js';
 
-export async function emitInteractiveOnNodeEnter(
+/** Show a node's choices. Called when the flow stops to wait on that node, so an answered menu is never sent. */
+export async function emitChoices(
   node: FlowNode,
   state: FlowState,
   emit: (part: StreamPart) => void,

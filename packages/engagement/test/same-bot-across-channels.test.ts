@@ -320,7 +320,7 @@ describe('same_bot_across_channels', () => {
           return { type: 'message', input: 'alpha' };
         },
         async runStructured() {
-          return { choice: 'alpha' };
+          return { choice: '__none' };
         },
       },
     });

@@ -33,7 +33,7 @@ const driverWithStructured: ChannelDriver = {
     return { type: 'message', input: 'a' };
   },
   async runStructured() {
-    return { choice: 'a' };
+    return { choice: '__none' };
   },
 };
 

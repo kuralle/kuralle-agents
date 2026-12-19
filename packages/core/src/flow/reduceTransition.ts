@@ -3,7 +3,6 @@ import type { Flow, FlowNode } from '../types/flow.js';
 import type { RunState } from '../runtime/durable/types.js';
 import type { StreamPart } from '../types/stream.js';
 import { applyContextStrategy, resolveContextStrategy } from './contextStrategy.js';
-import { emitInteractiveOnNodeEnter } from './emitInteractive.js';
 import { currentFlowState } from './flowState.js';
 
 export interface ReduceTransitionInput {
@@ -35,7 +34,6 @@ export async function reduceTransition(input: ReduceTransitionInput): Promise<vo
     payload: { from: fromNodeId, to: toNode.id },
   });
   emit({ channel: 'internal', type: 'node-enter', payload: { nodeName: toNode.id } });
-  await emitInteractiveOnNodeEnter(toNode, state, emit);
 
   await applyContextStrategy({
     strategy: resolveNodeContext(toNode, flow),

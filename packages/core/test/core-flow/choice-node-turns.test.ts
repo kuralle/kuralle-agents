@@ -5,7 +5,7 @@ import { defineAgent } from '../../src/authoring/defineAgent.js';
 import { TextDriver } from '../../src/runtime/channels/TextDriver.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
-import { decide, defineFlow, reply } from '../../src/types/flow.js';
+import { collect, decide, defineFlow, reply } from '../../src/types/flow.js';
 import { mockV3GenerateResult, mockV3ReplyModel } from '../helpers/mockLanguageModelV3Results.js';
 
 const TOPICS = [{ id: 'billing', label: 'Billing' }, { id: 'support', label: 'Support' }];
@@ -64,10 +64,53 @@ function helpdesk() {
 }
 
 describe('a node with choices', () => {
-  it('waits, without calling decide, when the input picks none of them', async () => {
+  it('shows the menu when the input picks none of them, and waits', async () => {
     const { say, decided } = helpdesk();
     expect(await say('hello, I need help')).toEqual(['menu: What do you need?']);
-    await say('not sure');
+    expect(await say('not sure')).toEqual(['menu: What do you need?']);
     expect(decided).toEqual([]);
   });
+
+  it('shows only the next menu once a choice is made', async () => {
+    const { say } = helpdesk();
+    await say('hello');
+    expect(await say('billing')).toEqual(['menu: Which plan?']);
+    expect(await say('pro')).toEqual(['All set.']);
+  });
+
+  it('does not show a menu that the opening message already answers', async () => {
+    const { say } = helpdesk();
+    expect(await say('billing')).toEqual(['menu: Which plan?']);
+  });
+});
+
+it('shows the choices of a collect node once, after its question', async () => {
+  const size = collect({
+    id: 'size', schema: z.object({ size: z.string(), name: z.string() }),
+    choices: [{ id: 's', label: 'Small' }], instructions: () => 'Pick a size',
+    ask: (missing) => `Need: ${missing.join(', ')}`,
+    onComplete: () => ({ end: 'done' }),
+  });
+  const flow = defineFlow({ name: 'only', description: 'order', start: size, nodes: [size] });
+  const runtime = createRuntime({
+    agents: [defineAgent({ id: 'a', model: mockV3ReplyModel(), flows: [flow] })],
+    defaultAgentId: 'a',
+    sessionStore: new MemoryStore(),
+  });
+  const turns: string[][] = [];
+  for (const input of ['I want to order', 'hmm']) {
+    const seen: string[] = [];
+    const handle = runtime.run({
+      sessionId: 's', input,
+      driver: new EnteringDriver(),
+    });
+    for await (const part of handle.events) {
+      if (part.type === 'interactive') seen.push('menu');
+      if (part.type === 'text-delta') seen.push(part.payload.delta);
+    }
+    await handle;
+    turns.push(seen);
+  }
+  expect(turns[0]).toEqual(['Need: size, name', 'menu']);
+  expect(turns[1]).not.toContain('menu');
 });

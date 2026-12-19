@@ -14,7 +14,7 @@ Evidence: **R** = reproduced by running it. **S** = found by reading the source.
 | 5 | core | Image and voice turns retrieve with the previous question | high | R | fixed |
 | 6 | rag, vectorize-store | Search results carry empty text | high | R | fixed |
 | 7 | engagement | The interactive renderer replaces text with the menu | high | R | fixed |
-| 8 | core | A menu the user already answered is sent again | medium | R | open |
+| 8 | core | A menu the user already answered is sent again | medium | R | fixed |
 | 9 | core | An input that matches no choice ends the flow | medium | R | fixed |
 | 10 | messaging-meta, core | Example servers misroute every choice | medium | R | open |
 | 11 | widget | The widget never reports streaming and never queues messages | medium | S | open |

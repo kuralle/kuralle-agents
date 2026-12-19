@@ -40,7 +40,7 @@ import type { FlowEndPayload } from '../types/stream.js';
 import { persistTurnUsageFromTurn } from '../runtime/turnTokenUsage.js';
 import { isApprovalDenial, isControlFlowSignal, isRecoverableToolError } from '../runtime/controlFlowSignal.js';
 import { isUnmatchedChoice } from './choiceMatch.js';
-import { emitInteractiveOnNodeEnter } from './emitInteractive.js';
+import { emitChoices } from './emitInteractive.js';
 import { appendConversationAudit } from '../audit/record.js';
 import {
   appendSafeAssistantMessage,
@@ -590,6 +590,16 @@ export async function runFlow(
     throw new Error(`Unknown active node "${initialNodeId}" in flow "${flow.name}"`);
   }
 
+  // A collect node's choices belong to its first question; a decide node's to every one.
+  let enteredNode = !run.activeNode;
+  const park = async (at: FlowNode): Promise<FlowResult> => {
+    if (enteredNode || isDecideNode(at)) {
+      await emitChoices(at, currentFlowState(run), ctx.emit);
+    }
+    await ctx.runStore.putRunState(run);
+    return { kind: 'awaitingUser' };
+  };
+
   if (!run.activeNode) {
     const source = currentFlowState(run);
     const state = enterFlowState(run, flow, source);
@@ -609,7 +619,6 @@ export async function runFlow(
     await stampActiveFlow(run, flow);
     ctx.emit({ channel: 'internal', type: 'flow-enter', payload: { flow: flow.name } });
     ctx.emit({ channel: 'internal', type: 'node-enter', payload: { nodeName: node.id } });
-    await emitInteractiveOnNodeEnter(node, state, ctx.emit);
   } else if (run.flowFrame?.flow !== flow.name) {
     enterFlowState(run, flow);
   }
@@ -649,6 +658,7 @@ export async function runFlow(
           registry,
           edgeCounts,
         );
+        enteredNode ||= walked.node !== node;
         node = walked.node;
         transition = walked.transition;
       } else {
@@ -657,8 +667,7 @@ export async function runFlow(
     } catch (error) {
       if (error instanceof VerifyBlockedError) {
         ctx.emit({ channel: 'client', type: 'error', payload: { error: error.message } });
-        await ctx.runStore.putRunState(run);
-        return { kind: 'awaitingUser' };
+        return park(node);
       }
       // Neither is a malfunction, so neither may reach degradeFlowError and be reported to
       // the user as "something went wrong on my side". A suspend resumes later; a denial is
@@ -693,6 +702,7 @@ export async function runFlow(
           { lifetime: 'turn', tag: `tool-error:${node.id}` },
         );
         node = lastCollectNode;
+        enteredNode = true;
         run.activeNode = node.id;
         await ctx.runStore.putRunState(run);
         continue;
@@ -713,8 +723,7 @@ export async function runFlow(
     } catch (error) {
       if (error instanceof VerifyBlockedError) {
         ctx.emit({ channel: 'client', type: 'error', payload: { error: error.message } });
-        await ctx.runStore.putRunState(run);
-        return { kind: 'awaitingUser' };
+        return park(node);
       }
       throw error;
     }
@@ -800,8 +809,7 @@ export async function runFlow(
 
     if (transition.kind === 'stay') {
       if (!hasPendingUserInput(ctx.session, ctx.runState)) {
-        await ctx.runStore.putRunState(run);
-        return { kind: 'awaitingUser' };
+        return park(node);
       }
       const signal = await driver.awaitUser(ctx);
       appendUserMessage(run, signal.input);
@@ -833,6 +841,7 @@ export async function runFlow(
         });
         await ctx.runStore.putRunState(run);
         node = escalateNode;
+        enteredNode = true;
         continue;
       }
       appendSafeAssistantMessage(run, ctx);
@@ -856,5 +865,6 @@ export async function runFlow(
     });
     await ctx.runStore.putRunState(run);
     node = target;
+    enteredNode = true;
   }
 }

@@ -35,7 +35,7 @@ const driverWithStructured: ChannelDriver = {
     return { type: 'message', input: 'x' };
   },
   async runStructured() {
-    return { choice: 'a' };
+    return { choice: '__none' };
   },
 };
 
@@ -61,7 +61,7 @@ describe('interactive stream part', () => {
     expect(classifyStreamPart(interactive)).toBe('other');
   });
 
-  it('interactive_emitted_on_node_entry', async () => {
+  it('interactive_emitted_when_the_flow_waits_on_the_node', async () => {
     const endNode = reply({ id: 'end', instructions: 'Done', next: () => ({ end: 'done' }) });
     const decideNode = decide({
       id: 'pick',
