@@ -98,14 +98,14 @@ defineSkill({
 
 ### Packaged directory
 
-`packageSkillsDirectory` (from `@kuralle-agents/build`) walks a **directory of skill folders**
+`packageSkillsDirectory` (from `@kuralle-agents/fs/node`) walks a **directory of skill folders**
 (each containing `SKILL.md`) at build time, content-addresses them, and produces a
 `PackagedSkill[]` your deployment bundles directly — no `workspace` filesystem, and no sandbox,
 is needed at runtime to serve it. Passing a single skill folder throws at build time rather than
 returning an empty bundle:
 
 ```typescript
-import { packageSkillsDirectory } from '@kuralle-agents/build';
+import { packageSkillsDirectory } from '@kuralle-agents/fs/node';
 
 const packaged = await packageSkillsDirectory('./skills');
 
@@ -121,7 +121,7 @@ Packaging refuses to embed secrets: it throws on `.env*`, `.dev.vars*`, `.npmrc`
 `.netrc`, key/cert files (`.key`, `.pem`, `.p12`, `.pfx`), anything named `secret*`, symbolic
 links, and sensitive directories (`.ssh`, `.aws`, `.gnupg`) rather than silently skipping them.
 See it exercised live in
-[`packages/build/examples/packaged-skills-live.ts`](https://github.com/kuralle/kuralle-agents/tree/main/packages/build/examples/packaged-skills-live.ts).
+[`packages/fs/examples/packaged-skills-live.ts`](https://github.com/kuralle/kuralle-agents/tree/main/packages/fs/examples/packaged-skills-live.ts).
 
 ### Filesystem path
 
@@ -241,7 +241,7 @@ currently-active skill's `allowed-tools`, plus the framework's own `load_skill` 
   whether to load a skill.
 
 This is demonstrated live, including the activation-scope limitation above, in
-[`packages/build/examples/packaged-skills-live.ts`](https://github.com/kuralle/kuralle-agents/tree/main/packages/build/examples/packaged-skills-live.ts) —
+[`packages/fs/examples/packaged-skills-live.ts`](https://github.com/kuralle/kuralle-agents/tree/main/packages/fs/examples/packaged-skills-live.ts) —
 run it to see a forbidden tool denied by the policy once a restricting skill is active, and then
 see the *same* tool succeed when the agent never calls `load_skill` at all.
 

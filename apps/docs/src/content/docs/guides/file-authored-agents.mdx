@@ -30,7 +30,7 @@ agent/
 ```
 
 Those nine names are the complete slot set (`ROOT_SLOTS` in
-`@kuralle-agents/build`). An unknown slot fails the build, as do symlinks,
+`packages/cli/src/compiler/compiler.ts`). An unknown slot fails the build, as do symlinks,
 case-fold collisions, malformed exports or skills, recognizable credentials, and
 quota violations. `policies.ts` must export at least one policy phase —
 `input`, `output`, `tool`, `refine`, or `validate`.

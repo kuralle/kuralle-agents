@@ -2,12 +2,12 @@
  * Skills v2, live — mode 3 of 4: packaged directory (`packagedSkillStore`).
  *
  * A packaged skill is a content-addressed bundle of base64 files — the shape
- * `packageSkillsDirectory` (`@kuralle-agents/build`) produces from a real `SKILL.md` folder at
+ * `packageSkillsDirectory` (`@kuralle-agents/fs/node`) produces from a real `SKILL.md` folder at
  * build time. This example builds that same shape by hand, in-process, so it stays a
- * `@kuralle-agents/core`-only example (no `@kuralle-agents/build` dependency) while still
+ * `@kuralle-agents/core`-only example (no `@kuralle-agents/fs` dependency) while still
  * proving the runtime side: the agent below has **no `workspace` filesystem at all**, yet
  * `load_skill`, `read_skill_resource`, and `ctx.getSkill()` all work from the bundle alone. That
- * is the point of packaging — see `packages/build/examples/packaged-skills-live.ts` for the
+ * is the point of packaging — see `packages/fs/examples/packaged-skills-live.ts` for the
  * build-time half (walking a real directory, refusing to package secrets) and the
  * `allowed-tools` enforcement this mode composes with.
  *

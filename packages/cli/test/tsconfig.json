@@ -8,5 +8,5 @@
     "allowImportingTsExtensions": true,
     "types": ["bun-types", "node"]
   },
-  "include": ["./build-command.test.ts"]
+  "include": ["./build-command.test.ts", "./compiler.test.ts"]
 }

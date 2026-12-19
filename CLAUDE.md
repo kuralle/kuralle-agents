@@ -42,7 +42,7 @@ routing, and durable tool execution. Monorepo on Bun workspaces, built on the Ve
 - **Skills** — `AgentConfig.skills`: reusable `SKILL.md`-shaped procedural knowledge, disclosed
   progressively (name+description always in prompt; full body on `load_skill`; bundled resources
   on `read_skill_resource`). Four supply modes: inline `defineSkill`, a packaged directory
-  (`@kuralle-agents/build`'s `packageSkillsDirectory`, workerd-clean, no `workspace` needed), a
+  (`packageSkillsDirectory` from `@kuralle-agents/fs/node`, workerd-clean, no `workspace` needed), a
   filesystem path (`fsSkillStore`, default discovery root `/.agents/skills`), or a per-tenant
   `SkillResolver`. A skill's `allowed-tools` is enforced at the tool boundary via `Policy` — but
   only once `load_skill` succeeds for that skill; it is a guard-rail for an honest model, not an

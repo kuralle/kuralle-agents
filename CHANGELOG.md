@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.28.0 — One package fewer
+
+### Breaking
+
+- **`@kuralle-agents/build` is retired.** Its two parts moved to the packages that use them, and 0.27.1 is its last version.
+  - Import `packageSkillsDirectory` from `@kuralle-agents/fs/node`. It behaves the same, and no longer installs the TypeScript compiler with your app.
+  - The agent folder compiler is now internal to `@kuralle-agents/cli`. Run `kuralle build` instead of calling `compileAgentDirectory`.
+
+### Upgrading from 0.27
+
+```diff
+-import { packageSkillsDirectory } from '@kuralle-agents/build';
++import { packageSkillsDirectory } from '@kuralle-agents/fs/node';
+```
+
+Replace `@kuralle-agents/build` with `@kuralle-agents/fs` in `package.json`. If you only use `kuralle build`, upgrade the CLI; nothing else changes.
+
 ## 0.27.1 — Sixteen fixes, two of them for privacy
 
 Fixes sixteen defects found in 0.27.0. The [bug ledger](research/bug-ledger-0.27.md) lists each one with its cause.

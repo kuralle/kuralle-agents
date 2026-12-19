@@ -3,12 +3,10 @@ import { builtinModules } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build as bundle } from 'esbuild';
-import {
-  compileAgentDirectory,
-  generateCapabilityRegistrySource,
-  type BuildTarget,
-} from '@kuralle-agents/build';
 import { canonicalJson, sha256 } from '@kuralle-agents/deployment';
+import { generateCapabilityRegistrySource } from './compiler/codegen.js';
+import { compileAgentDirectory } from './compiler/compiler.js';
+import type { BuildTarget } from './compiler/types.js';
 
 const NODE_DOCKERFILE = `FROM node:22.18.0-bookworm-slim
 

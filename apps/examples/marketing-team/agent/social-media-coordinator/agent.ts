@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { LanguageModel } from 'ai';
 import { defineAgent, readOnlyPolicy, type AgentConfig } from '@kuralle-agents/core';
 import { AGENT_LIMITS } from '../limits.js';
-import { packageSkillsDirectory } from '@kuralle-agents/build';
+import { packageSkillsDirectory } from '@kuralle-agents/fs/node';
 import { createArtifactTools, createAssetTools, createBrandContextTools, createContentTools, createLintTools, createTrackingTools } from '../lib/index.js';
 import type { MarketingToolsDeps } from '../lib/index.js';
 

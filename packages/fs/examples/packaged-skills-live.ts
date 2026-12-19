@@ -16,14 +16,14 @@
  *
  * Run:
  *   set -a; . ./.env; set +a
- *   bun packages/build/examples/packaged-skills-live.ts
+ *   bun packages/fs/examples/packaged-skills-live.ts
  */
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { openai } from '@ai-sdk/openai';
-import { packageSkillsDirectory } from '../src/packageSkillsDirectory.js';
+import { packageSkillsDirectory } from '../src/node/index.js';
 import { createRuntime, defineAgent, defineTool } from '@kuralle-agents/core';
 import type { StreamPart } from '@kuralle-agents/core';
 

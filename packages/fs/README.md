@@ -193,6 +193,7 @@ The `bash` tool is registered into the **executor** surface only — a shell is 
 - `createFsTool` — durable, capped, read-only-by-default workspace tool factory
 - `SqlFileSystem`, `sqlFileSystem` (DO SQLite / D1 auto-detect), `r2BlobStore`, `nodeSqlFileSystem` (`/node`) — persistent virtual, platform-chosen backends
 - `NodeFileSystem`, `nodeFileSystem` (`/node`) — real local files confined to a caller-owned root, including symlink-escape protection
+- `packageSkillsDirectory` (`/node`) — bundles a directory of `SKILL.md` folders at build time, so an agent can serve them without a filesystem
 - `fsSkillStore`, `defineSkill`, `parseSkillFrontmatter` — SKILL.md skills on a filesystem, from `@kuralle-agents/core`
 - `okfBundleToFs`, `listOkfConcepts`, `parseOkfConcept` — Open Knowledge Format (OKF v0.1) bundles
 - `virtualShell` / `bashShell` (`/shell`), `nodeShell` (`/node`), `cloudflareShell` (`/cloudflare`) — `Shell` backends

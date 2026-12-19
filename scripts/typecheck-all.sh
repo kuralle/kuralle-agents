@@ -36,8 +36,8 @@ echo "== core examples =="
 run "core/examples" "packages/core/tsconfig.examples.json"
 
 echo ""
-echo "== build examples =="
-run "build/examples" "packages/build/tsconfig.examples.json"
+echo "== fs examples =="
+run "fs/examples" "packages/fs/tsconfig.examples.json"
 
 echo ""
 echo "== plugins examples =="

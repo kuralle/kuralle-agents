@@ -1,7 +1,7 @@
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PackagedSkill } from '@kuralle-agents/core';
-import { packageSkillsDirectory } from '@kuralle-agents/build';
+import { packageSkillsDirectory } from '@kuralle-agents/fs/node';
 
 const AGENT_DIR = join(import.meta.dir, '../../agent');
 

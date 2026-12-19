@@ -5,7 +5,6 @@
   "fixed": [
     [
       "@kuralle-agents/analytics-sdk",
-      "@kuralle-agents/build",
       "@kuralle-agents/cf-agent",
       "@kuralle-agents/client",
       "@kuralle-agents/cli",

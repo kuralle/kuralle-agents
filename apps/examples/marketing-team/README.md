@@ -32,7 +32,7 @@ replaced by local Postgres, so it runs with no third-party accounts beyond a mod
   repo's design rules ask for everywhere else.
 - **Skills as packaged, on-demand context**, not one giant system prompt: each specialist loads
   only the skill a task actually needs (`content-planning` vs `content-editing` vs
-  `writing-quality`), via `@kuralle-agents/build`'s `packageSkillsDirectory`.
+  `writing-quality`), via `packageSkillsDirectory` from `@kuralle-agents/fs/node`.
 - **Durable tools with audit trails.** Every write is transactional and paired with an
   append-only revision row (`brand_context_revisions`, `content_revisions`) recording who
   changed what — `authored_by_agent` / `edited_by_agent` / `created_by_agent` on every table.

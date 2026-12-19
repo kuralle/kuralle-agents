@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { packageSkillsDirectory } from '../src/packageSkillsDirectory.js';
+import { packageSkillsDirectory } from '../src/node/package-skills-directory.js';
 import { isPackagedSkill } from '@kuralle-agents/core';
 
 const FIXTURES = join(import.meta.dir, 'fixtures', 'skills-packaging');

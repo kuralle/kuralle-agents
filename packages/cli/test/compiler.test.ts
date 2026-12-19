@@ -13,13 +13,11 @@ import {
   type RuntimeRevision,
   type ThreadPin,
 } from '@kuralle-agents/deployment';
-import {
-  AgentBuildError,
-  compileAgentDirectory,
-  generateCapabilityRegistrySource,
-} from '../src/index.js';
+import { generateCapabilityRegistrySource } from '../src/compiler/codegen.js';
+import { compileAgentDirectory } from '../src/compiler/compiler.js';
+import { AgentBuildError } from '../src/compiler/errors.js';
 
-const FIXTURES = join(import.meta.dir, 'fixtures');
+const FIXTURES = join(import.meta.dir, 'fixtures', 'agents');
 const OPTIONS = {
   defaultModel: 'openai/gpt-5-mini',
   compilerVersion: '0.19.0',

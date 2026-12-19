@@ -47,7 +47,7 @@ async function startupStderr(
 describe('kuralle build', () => {
   it('emits canonical artifacts, a manifest, and static capability imports', async () => {
     const out = await mkdtemp(join(tmpdir(), 'kuralle-cli-build-'));
-    const agent = join(import.meta.dir, '../../build/test/fixtures/support');
+    const agent = join(import.meta.dir, 'fixtures/agents/support');
     const result = await runBuildCommand([
       '--agent', agent,
       '--out', out,
@@ -94,7 +94,7 @@ describe('kuralle build', () => {
 
   it('requires a concrete D1 database before emitting a Cloudflare deployment', async () => {
     await expect(runBuildCommand([
-      '--agent', join(import.meta.dir, '../../build/test/fixtures/support'),
+      '--agent', join(import.meta.dir, 'fixtures/agents/support'),
       '--out', join(tmpdir(), 'unused-kuralle-build'),
       '--target', 'cloudflare',
       '--default-model', 'openai/gpt-5-mini',
@@ -172,7 +172,7 @@ describe('kuralle build', () => {
     const host = join(import.meta.dir, 'fixtures/cloudflare-host.ts');
 
     const result = await runBuildCommand([
-      '--agent', join(import.meta.dir, '../../build/test/fixtures/support'),
+      '--agent', join(import.meta.dir, 'fixtures/agents/support'),
       '--out', out,
       '--target', 'cloudflare',
       '--default-model', 'openai/gpt-5-mini',

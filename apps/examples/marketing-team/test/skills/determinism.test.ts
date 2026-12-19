@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { packageSkillsDirectory } from '@kuralle-agents/build';
+import { packageSkillsDirectory } from '@kuralle-agents/fs/node';
 import { discoverSkillRoots } from './helpers.js';
 
 /**

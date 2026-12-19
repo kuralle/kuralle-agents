@@ -97,7 +97,6 @@ More examples: `packages/core/examples/agents/` — form-filler, transfer-agent,
 | Package | Use when |
 |---------|----------|
 | [`@kuralle-agents/core`](https://www.npmjs.com/package/@kuralle-agents/core) | Always — agents, flows, runtime, session, tools, and the portable AI SDK fallback |
-| [`@kuralle-agents/build`](https://www.npmjs.com/package/@kuralle-agents/build) | Deterministically compiling folder agents into immutable artifacts |
 | [`@kuralle-agents/deployment`](https://www.npmjs.com/package/@kuralle-agents/deployment) | Versions, releases, sticky thread pins, runtime binding, D1/Node deployment adapters |
 | [`@kuralle-agents/hono-server`](https://www.npmjs.com/package/@kuralle-agents/hono-server) | Serving agents over HTTP/SSE/WebSocket on Node.js or Bun |
 | [`@kuralle-agents/cf-agent`](https://www.npmjs.com/package/@kuralle-agents/cf-agent) | Deploying to Cloudflare Workers with Durable Objects |
@@ -108,6 +107,7 @@ More examples: `packages/core/examples/agents/` — form-filler, transfer-agent,
 | [`@kuralle-agents/postgres-store`](https://www.npmjs.com/package/@kuralle-agents/postgres-store) | Postgres-backed session persistence |
 | [`@kuralle-agents/cli`](https://www.npmjs.com/package/@kuralle-agents/cli) | `kuralle` CLI for agents and scripts — JSON turns, approvals, memory, simulation, trace inspection |
 | [`@kuralle-agents/tui`](https://www.npmjs.com/package/@kuralle-agents/tui) | `kuralle-tui` — the human chat surface, with the trace and memory rail and the approval panel |
+| [`@kuralle-agents/fs`](https://www.npmjs.com/package/@kuralle-agents/fs) | Portable workspace filesystems and shells, plus `packageSkillsDirectory` for bundling skills |
 | [`@kuralle-agents/client`](https://www.npmjs.com/package/@kuralle-agents/client) | One `Session` interface over in-process, hosted HTTP, and Cloudflare targets |
 
 ## Documentation

@@ -19,11 +19,10 @@ tier core                                                                       
 tier widget fs commerce trace-ui rag client tui                                          # T2 (need core)
 tier deployment plugins                                                                    # T3 (need core/fs)
 tier mcp                                                                                   # T4 (needs core/plugins)
-tier build                                                                                 # T4 (needs core/deployment)
 tier tools messaging                                                                       # T2 (need core/rag)
 tier rag-loaders lancedb-store postgres-store redis-store upstash-store \
      vectorize-store hono-server cf-agent messaging-meta engagement                        # T3 (need core/rag/tools)
-tier cli                                                                                   # T5 (needs build/deployment/hono-server)
+tier cli                                                                                   # T5 (needs cf-agent/client/deployment/hono-server/trace-ui)
 # (LiveKit voice/telephony extracted to kuralle/kuralle-livekit; provider-native
 #  voice — realtime-audio, voice-protocol, ws-bench — removed entirely.)
 # (no T6 tier: `studio` was dropped in the rebrand and `e2e-tests` has no build step)
