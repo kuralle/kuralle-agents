@@ -38,7 +38,8 @@ export interface KnowledgeFsOptions {
    * detected (`size > 0`) and `open()` skips seeding entirely, which is
    * what makes a hibernated Durable Object wake with zero rebuild. A
    * persistent index is kept in sync by the ingest path (e.g.
-   * `RagPipeline`'s `keywordIndex` option); call `clear()` on it to force
+   * `RagPipeline`'s `keywordIndex` option), so its document IDs are the
+   * vector store's entry IDs; call `clear()` on it to force
    * a reseed on the next `open()`.
    */
   keywordIndex?: KeywordIndex;
@@ -159,10 +160,7 @@ export class KnowledgeFs implements FileSystem {
     // DO SQLite surviving hibernation) is reused as-is — zero rebuild.
     if (this.keywordIndex && this.keywordIndex.size === 0) {
       this.keywordIndex.add(
-        chunkRecords.map((r) => ({
-          id: `${r.slug}#${r.chunkIndex}`,
-          text: r.text,
-        })),
+        chunkRecords.map((r) => ({ id: r.id, text: r.text })),
       );
     }
     this.initialized = true;
@@ -212,8 +210,12 @@ export class KnowledgeFs implements FileSystem {
       // Over-fetch so root filtering can't starve the limit, and return
       // hits in BM25 rank order (not corpus order).
       const ranked = this.keywordIndex.search(pattern, limit * 4);
+      // `slug#chunkIndex` is the ID that 0.27 and earlier wrote into persistent indexes.
       const recordById = new Map(
-        records.map((r) => [`${r.slug}#${r.chunkIndex}`, r]),
+        records.flatMap((r) => [
+          [`${r.slug}#${r.chunkIndex}`, r] as const,
+          [r.id, r] as const,
+        ]),
       );
       const hits: KnowledgeSearchHit[] = [];
       for (const hit of ranked) {

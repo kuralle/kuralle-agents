@@ -3,6 +3,7 @@ import { Database } from 'bun:sqlite';
 import { BM25Index } from '../src/search/BM25Index.js';
 import { Fts5KeywordIndex } from '../src/search/Fts5KeywordIndex.js';
 import { KnowledgeFs } from '../src/fs/KnowledgeFs.js';
+import { InMemoryVectorStore, RagPipeline } from '../src/index.js';
 import type { SqlExecutor } from '../src/sql.js';
 import { KB_INDEX, seedKnowledgeStore } from './knowledgefs-fixture.js';
 
@@ -168,5 +169,28 @@ describe('test:fts5 KnowledgeFs integration', () => {
     });
     const hits = await fs.search('refund', { limit: 1 });
     expect(hits[0]?.slug).toBe('/kb/zz-target.md');
+  });
+
+  it('searches an index that RagPipeline fills, and one seeded before 0.28', async () => {
+    const store = new InMemoryVectorStore();
+    const shared = new BM25Index();
+    await new RagPipeline({
+      embedder: { embed: async () => [1, 0], embedMany: async (t) => t.map(() => [1, 0]) },
+      vectorStore: store,
+      chunker: { chunk: (text) => [{ id: 'chunk-1', text }] },
+      indexName: KB_INDEX,
+      keywordIndex: shared,
+    }).ingest([
+      { id: 'refunds', text: 'Refunds take 30 days.', metadata: { page: '/refunds.md', chunk_index: 0 } },
+    ]);
+    const seededEarlier = new BM25Index();
+    seededEarlier.add([{ id: '/refunds.md#0', text: 'Refunds take 30 days.' }]);
+
+    for (const keywordIndex of [shared, seededEarlier]) {
+      const fs = await KnowledgeFs.open({ store, indexName: KB_INDEX, keywordIndex });
+      expect(await fs.search('refunds')).toEqual([
+        { slug: '/refunds.md', chunkIndex: 0, text: 'Refunds take 30 days.' },
+      ]);
+    }
   });
 });
