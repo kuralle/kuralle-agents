@@ -37,7 +37,7 @@ The fastest way to start is from a template. `create-kuralle-agents` scaffolds a
 With no arguments, the CLI asks where to create the project and which template to use.
 
 <Aside type="tip" title="How it works">
-  Templates live in the public [`kuralle/starter`](https://github.com/kuralle/starter) repo. The CLI downloads the one you pick with [`@bluwy/giget-core`](https://github.com/bluwy/giget-core) — the same downloader `create-hono` uses — pinned to a fixed revision. Each template sets its own dependency versions. The Next.js template currently uses Kuralle 0.6 and AI SDK 6, so check the generated `package.json` before you follow the current guides. Browse or contribute templates there.
+  Templates live in the public [`kuralle/starter`](https://github.com/kuralle/starter) repo. The CLI downloads the one you pick with [`@bluwy/giget-core`](https://github.com/bluwy/giget-core) — the same downloader `create-hono` uses — pinned to a fixed revision. Templates use Kuralle 0.27.1 and AI SDK 7, with their own `package.json` and lockfile. Browse or contribute templates there.
 </Aside>
 
 ## Templates
@@ -45,10 +45,14 @@ With no arguments, the CLI asks where to create the project and which template t
 | Template | What it is |
 | --- | --- |
 | `nextjs-chatbot` | A Next.js chat app wired to a Kuralle agent — streaming chat UI, thread history, and persistence through Kuralle `SessionStore` (in-memory by default, Postgres when `POSTGRES_URL` is set). |
-
-<Aside type="note" title="More templates">
-  `nextjs-chatbot` is the first template — more are on the way. In the meantime, the [Agents](/guides/agents), [Flows](/guides/flows), and [Routing](/guides/routing) guides cover the same patterns (triage, flows, and per-specialist tool scoping) with runnable examples you can copy.
-</Aside>
+| `whatsapp-bot` | A WhatsApp bot for your own Cloud API number. Outside the 24-hour window it holds back free-form messages. Redis is optional. |
+| `restaurant-order` | An order-taking agent built with flows: a branching menu, a confirmation step, and order placement. |
+| `campus-bot` | A university assistant that routes to academic advising, financial aid, and wellbeing specialists. |
+| `cedar-health` | A clinic assistant that verifies identity before it uses any patient-specific tool. |
+| `chief-of-staff` | An assistant for one leader: communications, meeting briefs, and commitment tracking. |
+| `hearth-bot` | Support for a meal-kit subscription, with separate tools for each specialist. |
+| `knowledge-worker` | A personal assistant that routes to researcher, drafter, and summarizer specialists. |
+| `ops-bot` | An internal IT and HR bot: one agent over Okta, Notion, and Linear tools. |
 
 ## What you get
 

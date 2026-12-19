@@ -31,6 +31,10 @@ Fixes sixteen defects found in 0.27.0. The [bug ledger](research/bug-ledger-0.27
 - `composePolicies` shows the first policy that asks, as documented.
 - Structured calls use `generateText` with an output schema in place of the deprecated `generateObject`. Once a provider reports that a model ignores `temperature`, Kuralle stops sending it to that model.
 
+### Templates
+
+- All nine `npm create kuralle-agents` templates now use Kuralle 0.27.1 and AI SDK 7. They used Kuralle 0.6 before.
+
 ### Upgrading from 0.27.0
 
 - **Vectorize:** ingest existing documents again, because stored vectors have no text. Clear the ingest manifest first, or unchanged documents are skipped. Chunks whose metadata exceeds 10 KiB now throw.

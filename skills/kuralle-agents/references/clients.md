@@ -323,8 +323,7 @@ programmatic form — `initWidget()`, `onMessages()`, `onConnectionChange()`,
 
 `npm create kuralle-agents@latest my-app --template nextjs-chatbot` scaffolds a
 Next.js chat app with streaming UI, thread history, and a Kuralle `SessionStore`
-that uses Postgres when `POSTGRES_URL` is set. It currently uses Kuralle 0.6 and
-AI SDK 6, so check the generated `package.json` before you follow these notes. See
+that uses Postgres when `POSTGRES_URL` is set. See
 [references/authoring-modes.md](authoring-modes.md).
 
 ## Letting end users build agents

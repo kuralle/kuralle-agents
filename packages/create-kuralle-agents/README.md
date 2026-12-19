@@ -29,9 +29,8 @@ npm create kuralle-agents@latest my-agent --template nextjs-chatbot
 ## Templates
 
 This CLI downloads the manifest and templates from the same
-[starter revision](https://github.com/kuralle/starter/tree/bd5e67a737a5aa458939118d6eb2447a6281742c).
-Starter projects have their own dependency versions. For example, the Next.js starter
-uses Kuralle 0.6 and AI SDK 6. Check the generated `package.json` before upgrading.
+[starter revision](https://github.com/kuralle/starter/tree/faf6fc46741a48732639833d9bcce58d07990f38).
+Templates use Kuralle 0.27.1 and AI SDK 7. Each has its own `package.json` and lockfile.
 
 ## What you get
 

@@ -115,9 +115,8 @@ provider line that pairs with `ai@7`. Keep `zod` on one major across the project
 — mixing zod 3 and 4 forks `ai` into duplicate copies and produces `Tool` type
 mismatches that are hard to read.
 
-> Install the packages directly, as above. `npm create kuralle-agents` works, but
-> its Next.js template still uses Kuralle 0.6 and AI SDK 6, so the current guides
-> do not match it.
+> To start from a complete app instead, run `npm create kuralle-agents@latest`. Its
+> templates use Kuralle 0.27.1 and AI SDK 7.
 
 ## Step 4 — Write the agent
 
