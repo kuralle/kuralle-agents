@@ -448,6 +448,35 @@ export const createKuralleChatRouter = ({
   const sendHarnessPartToWs = (ws: KuralleWebSocket, part: StreamPart) =>
     sendStreamPartToWs(ws, part, streamFilter);
 
+  /** The socket outlives the turn, so every turn ends in exactly one `done`, after any error. */
+  const sendTurnToWs = async (ws: KuralleWebSocket, turn: RunOptions & { sessionId: string }) => {
+    let done: StreamPart = { channel: 'client', type: 'done', payload: { sessionId: turn.sessionId } };
+    let reported = false;
+    try {
+      for await (const part of iterateRuntimeParts(runtime, turn)) {
+        if (part.type === 'done') {
+          done = part;
+          continue;
+        }
+        reported ||= part.type === 'error';
+        sendHarnessPartToWs(ws, part);
+      }
+    } catch (error) {
+      console.error('[Kuralle] WebSocket turn failed:', error);
+      if (!reported) {
+        sendHarnessPartToWs(
+          ws,
+          errorPart(
+            streamFilter === 'all'
+              ? (error as Error).message
+              : 'An error occurred. Please try again.',
+          ),
+        );
+      }
+    }
+    sendHarnessPartToWs(ws, done);
+  };
+
   app.get('/health', (c) => c.json({ status: 'ok' }));
 
   app.post('/api/chat', async (c) => {
@@ -868,13 +897,7 @@ export const createKuralleChatRouter = ({
               return;
             }
 
-            for await (const part of iterateRuntimeParts(runtime, {
-              input,
-              sessionId,
-              userId: payload.userId,
-            })) {
-              sendHarnessPartToWs(ws, part);
-            }
+            await sendTurnToWs(ws, { input, sessionId, userId: payload.userId });
           } catch (error) {
             console.error('[Kuralle] Widget WebSocket error:', error);
             sendHarnessPartToWs(
@@ -926,13 +949,7 @@ export const createKuralleChatRouter = ({
                 sendHarnessPartToWs(ws, errorPart('message content required'));
                 return;
               }
-              for await (const part of iterateRuntimeParts(runtime, {
-                input,
-                sessionId,
-                userId: payload.userId,
-              })) {
-                sendHarnessPartToWs(ws, part);
-              }
+              await sendTurnToWs(ws, { input, sessionId, userId: payload.userId });
 
               return;
             }

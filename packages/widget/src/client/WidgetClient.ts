@@ -218,6 +218,7 @@ export class WidgetClient {
           debug("[Widget] Connected to agent");
           this.reconnectAttempts = 0;
           this.notifyConnectionChange(true);
+          this.processMessageQueue();
           resolve();
         };
 
@@ -227,6 +228,7 @@ export class WidgetClient {
 
         this.ws.onclose = () => {
           this.ws = null;
+          this.endTurn();
           this.notifyConnectionChange(false);
 
           // Attempt to reconnect
@@ -266,6 +268,24 @@ export class WidgetClient {
     this.processingCallbacks.forEach((cb) => cb(processing));
   }
 
+  private markStreaming(): void {
+    if (this.isAgentProcessing) this.notifyProcessingChange(false);
+    if (!this.isAgentStreaming) this.notifyStreamingChange(true);
+  }
+
+  private endTurn(): void {
+    if (this.isAgentProcessing) this.notifyProcessingChange(false);
+    if (this.isAgentStreaming) this.notifyStreamingChange(false);
+    this.finishStreamingMessage();
+  }
+
+  private finishStreamingMessage(): void {
+    const last = this.messages[this.messages.length - 1];
+    if (last?.role === "assistant" && last.isStreaming) {
+      this.setMessages((prev) => [...prev.slice(0, -1), { ...last, isStreaming: false }]);
+    }
+  }
+
   private handleMessage(event: MessageEvent): void {
     try {
       const data = parseWidgetFrame(event.data);
@@ -280,7 +300,8 @@ export class WidgetClient {
       }
 
       if (data.type === "cancelled") {
-        this.notifyProcessingChange(false);
+        this.endTurn();
+        this.processMessageQueue();
         return;
       }
 
@@ -288,9 +309,7 @@ export class WidgetClient {
       if (!('channel' in data)) return;
 
       if (data.type === "text-start") {
-        if (this.isAgentProcessing) {
-          this.notifyProcessingChange(false);
-        }
+        this.markStreaming();
         this.setMessages((prev) => [
           ...prev,
           {
@@ -302,10 +321,7 @@ export class WidgetClient {
           },
         ]);
       } else if (data.type === "text-delta") {
-        if (this.isAgentProcessing) {
-          this.notifyProcessingChange(false);
-        }
-
+        this.markStreaming();
         this.setMessages((prev) => {
           const last = prev[prev.length - 1];
           if (last && last.role === "assistant" && last.isStreaming) {
@@ -326,37 +342,13 @@ export class WidgetClient {
           ];
         });
       } else if (data.type === "text-end" || data.type === "text-cancel") {
-        this.setMessages((prev) => {
-          const last = prev[prev.length - 1];
-          if (last && last.role === "assistant" && last.isStreaming) {
-            return [
-              ...prev.slice(0, -1),
-              { ...last, isStreaming: false },
-            ];
-          }
-          return prev;
-        });
+        this.finishStreamingMessage();
       } else if (data.type === "done") {
-        this.notifyProcessingChange(false);
-        // Mark last message as no longer streaming
-        this.setMessages((prev) => {
-          const last = prev[prev.length - 1];
-          if (last && last.role === "assistant" && last.isStreaming) {
-            return [
-              ...prev.slice(0, -1),
-              { ...last, isStreaming: false },
-            ];
-          }
-          return prev;
-        });
-        this.isAgentStreaming = false;
-        this.notifyStreamingChange(false);
-        // Send queued messages if any
+        this.endTurn();
         this.processMessageQueue();
       } else if (data.type === "error") {
-        this.notifyProcessingChange(false);
-        this.isAgentStreaming = false;
-        this.notifyStreamingChange(false);
+        // Not the end of the turn: an apology may follow, and `done` always does.
+        this.endTurn();
       } else if (data.type === "conversation-outcome") {
         debug("[Widget] Conversation outcome:", data.payload.outcome);
       } else {
@@ -385,9 +377,9 @@ export class WidgetClient {
     };
     this.setMessages((prev) => [...prev, userMessage]);
 
-    // If agent is streaming, queue the message
-    if (this.isAgentStreaming) {
-      debug("[Widget] Agent is streaming, queuing message");
+    // One turn at a time: hold the message until the agent has finished
+    if (this.isAgentProcessing || this.isAgentStreaming) {
+      debug("[Widget] Agent is responding, queuing message");
       this.messageQueue.push(content);
       this.notifyQueueChange(this.messageQueue.length);
       return;
@@ -403,6 +395,7 @@ export class WidgetClient {
   private async sendToAgent(content: string): Promise<void> {
     const sessionId = this.getSessionId();
     this.ws!.send(JSON.stringify({ message: content, sessionId }));
+    this.notifyProcessingChange(true);
   }
 
   /**
@@ -498,6 +491,7 @@ export class WidgetClient {
    * Notify all streaming callbacks
    */
   private notifyStreamingChange(streaming: boolean): void {
+    this.isAgentStreaming = streaming;
     this.streamingCallbacks.forEach((cb) => cb(streaming));
   }
 

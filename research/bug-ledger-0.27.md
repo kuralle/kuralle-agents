@@ -17,7 +17,7 @@ Evidence: **R** = reproduced by running it. **S** = found by reading the source.
 | 8 | core | A menu the user already answered is sent again | medium | R | fixed |
 | 9 | core | An input that matches no choice ends the flow | medium | R | fixed |
 | 10 | messaging-meta, core | Example servers misroute every choice | medium | R | fixed |
-| 11 | widget | The widget never reports streaming and never queues messages | medium | S | open |
+| 11 | widget | The widget never reports streaming and never queues messages | medium | S | fixed |
 | 12 | core | Completed runs stay `running` | medium | R | open |
 | 13 | rag | `KnowledgeFs` finds nothing through a shared keyword index | medium | R | fixed |
 | 14 | hono-server | Saving a flow with an unknown tool returns 500 | low | R | open |

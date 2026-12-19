@@ -327,7 +327,7 @@ export function Widget({
               placeholder={
                 !isConnected
                   ? "Connecting..."
-                  : isAgentStreaming
+                  : isAgentProcessing || isAgentStreaming
                     ? queuedMessageCount > 0
                       ? `Agent is responding... (${queuedMessageCount} message${queuedMessageCount > 1 ? 's' : ''} queued)`
                       : "Agent is responding..."
