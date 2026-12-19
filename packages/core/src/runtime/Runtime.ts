@@ -78,6 +78,7 @@ import { extractionSucceeded } from '../memory/extract/runExtraction.js';
 import { runExtractors } from '../memory/extract/runExtractors.js';
 import type { ExtractedValueStore } from '../memory/extract/store.js';
 import type { Extractor } from '../memory/extract/types.js';
+import { valueHash } from './durable/idempotency.js';
 import { TurnCoordinator } from './TurnCoordinator.js';
 import { SessionMutex } from './SessionMutex.js';
 import { compactMessages, type CompactionConfig } from './compaction.js';
@@ -360,6 +361,11 @@ export class Runtime {
           deployment: opts.deployment,
           onSpan: (span) => this.writeSpan(span),
         })
+      : undefined;
+    const delivery = opts.idempotencyKey && opts.input !== undefined && !opts.signalDelivery
+      ? { key: opts.idempotencyKey, requestHash: valueHash({
+          user: opts.userId, agent: opts.agentId, selection: opts.selection, input: opts.input,
+        }) }
       : undefined;
     const bus = createEventBus();
     const abortController = new AbortController();
@@ -910,6 +916,9 @@ export class Runtime {
         abortController.signal.throwIfAborted();
         if (!blocked) await this.applyCompaction(runCtx, activeAgent, emit, false);
         }
+        if (delivery && !blocked && !abortController.signal.aborted) {
+          runCtx.runState.lastDelivery = { ...delivery, text: collectAssistantText(runCtx.runState.messages) };
+        }
       } catch (error) {
         await runHookSafely('onError', () => this.hooks?.onError?.(runCtx, error as Error));
         if (!abortController.signal.aborted && isDegradableRuntimeError(error)) {
@@ -1056,8 +1065,17 @@ export class Runtime {
             : undefined;
         try {
           if (opened.duplicate) {
-            bus.emit({ channel: 'client', type: 'done', payload: { sessionId } });
-            return { text: '', toolResults: [], runId: opened.runState.runId };
+            const { runId, lastDelivery } = opened.runState;
+            const receipt = delivery && lastDelivery?.key === delivery.key ? lastDelivery : undefined;
+            if (receipt && receipt.requestHash !== delivery?.requestHash) {
+              throw new Error('Input ID already used for another request');
+            }
+            // Return the receipt to the caller without broadcasting the same speech twice.
+            // Log followers still need a terminal frame for this request.
+            const done: StreamPart = { channel: 'client', type: 'done', payload: { sessionId } };
+            await this.config.eventLog?.append(sessionId, [done], runId);
+            bus.emit(done);
+            return { text: receipt?.text ?? '', toolResults: [], runId };
           }
           return await execute(opened);
         } finally {

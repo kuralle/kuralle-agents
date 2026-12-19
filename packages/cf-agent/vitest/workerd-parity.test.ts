@@ -76,6 +76,6 @@ it('a plain Lifecycle Durable Object keeps one journal across runtime rebuilds',
     return response.json();
   };
   expect(await send('வணக்கம்')).toEqual({ text: '1' });
-  expect(await send('வணக்கம்')).toEqual({ text: '' });
+  expect(await send('வணக்கம்')).toEqual({ text: '1' });
   expect(await send('こんにちは')).toEqual({ text: '2' });
 });

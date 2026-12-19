@@ -129,6 +129,8 @@ export interface RunState {
   effectKeyVersion?: number;
   /** Inbound message idempotency keys already accepted (H2 webhook-retry dedup). */
   processedInboundKeys?: string[];
+  /** Result for the most recent completed delivery. Older keys remain deduplicated. */
+  lastDelivery?: { key: string; requestHash: string; text: string };
   /**
    * Per-run pending-input FIFO for `kind: 'flow'`. Conversation runs keep using
    * the session working-memory buffer; flow runs must not.

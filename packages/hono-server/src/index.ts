@@ -308,7 +308,8 @@ const collectResponse = async (
   let response = '';
   let resolvedSessionId = sessionId ?? '';
 
-  for await (const part of iterateRuntimeParts(runtime, { input: message, sessionId, userId, abortSignal, idempotencyKey })) {
+  const handle = runtime.run({ input: message, sessionId: sessionId ?? crypto.randomUUID(), userId, abortSignal, idempotencyKey });
+  for await (const part of handle.events) {
     if (part.type === 'text-delta') {
       response += part.payload.delta;
     }
@@ -322,8 +323,9 @@ const collectResponse = async (
     }
   }
 
+  const result = await handle;
   return {
-    response,
+    response: response || result.text,
     sessionId: resolvedSessionId,
   };
 };

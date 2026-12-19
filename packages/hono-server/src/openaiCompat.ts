@@ -273,7 +273,7 @@ async function collectTurn(
   let finishReason: 'stop' | 'tool_calls' = 'stop';
   let stopEarly = false;
 
-  for await (const part of settledTurnEvents(handle)) {
+  for await (const part of handle.events) {
     if (stopEarly) continue;
     if (part.type === 'text-delta') {
       text += part.payload.delta;
@@ -295,7 +295,8 @@ async function collectTurn(
     }
   }
 
-  return { text, toolCalls, finishReason };
+  const result = await handle;
+  return { text: text || result.text, toolCalls, finishReason };
 }
 
 function toolCallToOpenAI(tc: ToolCallAccumulator) {

@@ -28,7 +28,13 @@ it('accepts a new order after failure or completion and ignores duplicate delive
     runtime.run({ sessionId: 's', input: 'One bun', idempotencyKey });
   expect((await order('1')).text).not.toBe('Placed');
   expect((await order('2')).text).toBe('Placed');
-  expect((await order('2')).text).toBe('');
+  const retry = order('2');
+  const events = [];
+  for await (const part of retry.events) events.push(part.type);
+  expect(events).toEqual(['done']);
+  expect((await retry).text).toBe('Placed');
+  await expect(runtime.run({ sessionId: 's', input: 'Two buns', idempotencyKey: '2' }))
+    .rejects.toThrow('Input ID already used');
   expect((await order('3')).text).toBe('Placed');
   expect(attempts).toBe(3);
 });
