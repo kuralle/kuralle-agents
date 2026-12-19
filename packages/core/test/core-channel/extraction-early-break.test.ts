@@ -53,7 +53,7 @@ it('clarifies a negated option and answers a follow-up alongside an accepted fie
   });
   const first = await runtime.run({ sessionId: 's', kind: 'flow', flowName: 'order', input: 'not Friday' });
   expect(first.text).toBe('Which day?');
-  const handle = runtime.run({ sessionId: 's', runId: first.runId, input: 'Friday, and is it gluten free?' });
+  const handle = runtime.run({ sessionId: 's', runId: first.runId, input: 'Friday، هل يحتوي على الغلوتين؟' });
   let transcript = '';
   for await (const part of handle.events) if (part.type === 'text-delta') transcript += part.payload.delta;
   await handle;

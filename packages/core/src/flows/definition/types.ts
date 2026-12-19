@@ -24,7 +24,13 @@ export interface PredicateRoute {
   whenSource?: string;
 }
 
+export interface ConfirmationAnswers {
+  affirm: string[];
+  decline: string[];
+}
+
 export interface ConfirmGateRef {
+  answers?: ConfirmationAnswers;
   onConfirm: TransitionRef;
   onDecline: TransitionRef;
   onAmbiguous?: TransitionRef;

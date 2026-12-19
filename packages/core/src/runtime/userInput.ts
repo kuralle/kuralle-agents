@@ -137,3 +137,7 @@ export async function transcribeAudioParts(
   }
   return out;
 }
+
+export function hasQuestionMark(text: string): boolean {
+  return /[?¿؟？՞፧⸮⁇⁈⁉]/u.test(text);
+}

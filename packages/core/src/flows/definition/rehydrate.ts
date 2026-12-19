@@ -275,6 +275,7 @@ function rehydrateDecide(
     ...(def.confirmGate
       ? {
           confirmGate: {
+            answers: def.confirmGate.answers,
             onConfirm: resolveTransitionRef(def.confirmGate.onConfirm, byId),
             onDecline: resolveTransitionRef(def.confirmGate.onDecline, byId),
             ...(def.confirmGate.onAmbiguous

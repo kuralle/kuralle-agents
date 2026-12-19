@@ -146,7 +146,7 @@ async function dispatchConfirmGate(
     rawInput = input;
   }
 
-  const verdict = parseConfirmation(input);
+  const verdict = parseConfirmation(input, gate.answers);
   if (verdict === 'decline') {
     setPendingUserInput(ctx.session, rawInput, ctx.runState);
   } else {

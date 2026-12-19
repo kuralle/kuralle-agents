@@ -1,4 +1,4 @@
-import { latestUserMessageText } from '../runtime/userInput.js';
+import { hasQuestionMark, latestUserMessageText } from '../runtime/userInput.js';
 import type { ModelMessage } from 'ai';
 import type { AgentConfig } from '../types/agentConfig.js';
 import type { ChannelDriver } from '../types/channel.js';
@@ -64,7 +64,7 @@ export function looksLikeOffScriptQuestion(input: string): boolean {
   if (!trimmed) {
     return false;
   }
-  if (trimmed.includes('?')) {
+  if (hasQuestionMark(trimmed)) {
     return true;
   }
   return /^(what|how|why|when|where|who|can|could|do|does|is|are|will|would)\b/i.test(trimmed);

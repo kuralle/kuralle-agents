@@ -1,6 +1,10 @@
+import { hasQuestionMark } from '../runtime/userInput.js';
+import type { ConfirmationAnswers } from '../flows/definition/types.js';
+
 export type ConfirmVerdict = 'affirm' | 'decline' | 'ambiguous';
 
-const AFFIRM_TOKENS = new Set([
+const AFFIRM = new Set([
+  'y',
   'yes',
   'yeah',
   'yep',
@@ -16,7 +20,6 @@ const AFFIRM_TOKENS = new Set([
   'correct',
   'right',
   'proceed',
-  'do',
   'done',
   'yessir',
   'affirmative',
@@ -29,9 +32,6 @@ const AFFIRM_TOKENS = new Set([
   'aama',
   'sari',
   'seri',
-]);
-
-const AFFIRM_PHRASES = [
   'go ahead',
   'do it',
   'book it',
@@ -48,9 +48,8 @@ const AFFIRM_PHRASES = [
   'go for it',
   'confirm the order',
   'yes please',
-];
-
-const AFFIRM_SCRIPT = ['ඔව්', 'හරි', 'හා', 'හරියට', 'ஆம்', 'சரி', 'ஆமா'];
+  'ඔව්', 'හරි', 'හා', 'හරියට', 'ஆம்', 'சரி', 'ஆமா',
+]);
 
 const DECLINE_TOKENS = new Set([
   'no',
@@ -98,95 +97,22 @@ const DECLINE_PHRASES = [
 
 const DECLINE_SCRIPT = ['නැහැ', 'නෑ', 'එපා', 'වෙනස්', 'இல்லை', 'வேண்டாம்', 'வேற'];
 
-const INTERROGATIVE_WORDS = [
-  'what',
-  'how',
-  'when',
-  'where',
-  'why',
-  'which',
-  'who',
-  'do you',
-  'can you',
-  'could you',
-  'is there',
-  'tell me',
-  'show me',
-];
-
 function normalize(raw: string): string {
-  return raw.trim().toLowerCase().replace(/\s+/g, ' ');
+  return raw.normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ').replace(/[.!。！]+$/u, '').trim();
 }
 
-function stripTokenPunctuation(token: string): string {
-  return token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
-}
-
-function tokenize(normalized: string): string[] {
-  return normalized
-    .split(/\s+/)
-    .map(stripTokenPunctuation)
-    .filter((token) => token.length > 0);
-}
-
-function hasDeclineToken(tokens: string[]): boolean {
-  return tokens.some((token) => DECLINE_TOKENS.has(token));
-}
-
-function hasDeclinePhrase(normalized: string): boolean {
-  return DECLINE_PHRASES.some((phrase) => normalized.includes(phrase));
-}
-
-function hasDeclineScript(normalized: string, raw: string): boolean {
-  return DECLINE_SCRIPT.some((fragment) => normalized.includes(fragment) || raw.includes(fragment));
-}
-
-function hasDecline(normalized: string, tokens: string[], raw: string): boolean {
-  return hasDeclineToken(tokens) || hasDeclinePhrase(normalized) || hasDeclineScript(normalized, raw);
-}
-
-function hasInterrogative(normalized: string): boolean {
-  if (normalized.includes('?')) {
-    return true;
+export function parseConfirmation(raw: string, answers?: ConfirmationAnswers): ConfirmVerdict {
+  const text = normalize(raw);
+  if (!text || hasQuestionMark(text)) return 'ambiguous';
+  if (answers) {
+    const yes = answers.affirm.some(form => normalize(form) === text);
+    const no = answers.decline.some(form => normalize(form) === text);
+    return yes === no ? 'ambiguous' : yes ? 'affirm' : 'decline';
   }
-  return INTERROGATIVE_WORDS.some((word) => {
-    const pattern = new RegExp(`(?:^|\\s)${word.replace(/\s+/g, '\\s+')}(?:\\s|$|[?.!,])`, 'i');
-    return pattern.test(normalized);
-  });
-}
-
-function hasAffirmScript(normalized: string, raw: string): boolean {
-  return AFFIRM_SCRIPT.some((fragment) => normalized.includes(fragment) || raw.includes(fragment));
-}
-
-function hasAffirmPhrase(normalized: string): boolean {
-  return AFFIRM_PHRASES.some((phrase) => normalized.startsWith(phrase));
-}
-
-function hasAffirmToken(tokens: string[]): boolean {
-  const head = tokens.slice(0, 3);
-  if (head.some((token) => AFFIRM_TOKENS.has(token))) {
-    return true;
-  }
-  return tokens.length === 1 && tokens[0] === 'y';
-}
-
-function hasAffirm(normalized: string, tokens: string[], raw: string): boolean {
-  return hasAffirmScript(normalized, raw) || hasAffirmPhrase(normalized) || hasAffirmToken(tokens);
-}
-
-export function parseConfirmation(raw: string): ConfirmVerdict {
-  const normalized = normalize(raw);
-  const tokens = tokenize(normalized);
-
-  if (hasDecline(normalized, tokens, raw)) {
-    return 'decline';
-  }
-  if (hasInterrogative(normalized)) {
-    return 'ambiguous';
-  }
-  if (hasAffirm(normalized, tokens, raw)) {
-    return 'affirm';
-  }
+  // A correction can veto a proposed change. Only a complete affirmative can commit it.
+  if (text.split(/[,،，]/u).every(part => AFFIRM.has(part.trim()))) return 'affirm';
+  const words = text.split(/[^\p{L}\p{N}\p{M}']+/u);
+  if (words.some(word => DECLINE_TOKENS.has(word) || DECLINE_SCRIPT.includes(word)) ||
+      DECLINE_PHRASES.some(phrase => text.includes(phrase))) return 'decline';
   return 'ambiguous';
 }

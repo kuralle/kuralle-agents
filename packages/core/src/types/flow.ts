@@ -1,3 +1,4 @@
+import type { ConfirmationAnswers } from '../flows/definition/types.js';
 import type { LanguageModel, ModelMessage, ToolSet } from 'ai';
 import type { Instructions } from './agentConfig.js';
 import type { AgentKnowledgeOverrides } from './knowledge.js';
@@ -150,6 +151,7 @@ export interface ActionNode extends NodeVerification {
 }
 
 export interface ConfirmGate {
+  answers?: ConfirmationAnswers;
   onConfirm: Transition;
   onDecline: Transition;
   onAmbiguous?: Transition;
@@ -183,12 +185,9 @@ export function decide(
   return { kind: 'decide', ...node };
 }
 
-export function confirmGate(node: {
+export function confirmGate(node: ConfirmGate & {
   id: string;
   instructions: Instructions;
-  onConfirm: Transition;
-  onDecline: Transition;
-  onAmbiguous?: Transition;
   choices?: ChoiceOption[];
 }): DecideNode {
   return {
@@ -197,6 +196,7 @@ export function confirmGate(node: {
     instructions: node.instructions,
     choices: node.choices,
     confirmGate: {
+      answers: node.answers,
       onConfirm: node.onConfirm,
       onDecline: node.onDecline,
       onAmbiguous: node.onAmbiguous,

@@ -13,7 +13,7 @@ import type { StreamPart } from '../../src/types/stream.js';
 import type { ChannelDriver } from '../../src/types/channel.js';
 import type { RunContext } from '../../src/types/run-context.js';
 
-function makeGateFlow(mutationSpy: { count: number }) {
+function makeGateFlow(mutationSpy: { count: number }, answers?: Parameters<typeof confirmGate>[0]['answers']) {
   let gate!: ReturnType<typeof confirmGate>;
   let mutation!: ReturnType<typeof action>;
 
@@ -36,6 +36,7 @@ function makeGateFlow(mutationSpy: { count: number }) {
   gate = confirmGate({
     id: 'confirm',
     instructions: 'Confirm your order details?',
+    answers,
     onConfirm: mutation,
     onDecline: budgetCollect,
   });
@@ -63,8 +64,8 @@ function gateDriver(overrides?: Partial<ChannelDriver>): ChannelDriver {
   };
 }
 
-async function runAtGate(input: string, mutationSpy: { count: number }) {
-  const flow = makeGateFlow(mutationSpy);
+async function runAtGate(input: string, mutationSpy: { count: number }, answers?: Parameters<typeof confirmGate>[0]['answers']) {
+  const flow = makeGateFlow(mutationSpy, answers);
   const { session, runStore, runState } = await setupDurableHarness('gate-sess', 'gate-run');
   runState.activeFlow = flow.name;
   runState.activeNode = 'confirm';
@@ -125,6 +126,23 @@ describe('W9 confirm gate', () => {
     const result = await runAtGate('yes', spy);
     expect(result).toEqual({ kind: 'ended', reason: 'done' });
     expect(spy.count).toBe(1);
+  });
+
+  it('never treats a question, substring or mixed-language correction as assent', async () => {
+    for (const text of ['சரி？', 'yes؟', 'හරිද', 'ok pero mañana', 'yes වෙනස් කරන්න', 'do nothing']) {
+      const spy = { count: 0 };
+      await runAtGate(text, spy);
+      expect(spy.count).toBe(0);
+    }
+  });
+
+  it('accepts exactly one unambiguous authored response across languages', async () => {
+    const answers = { affirm: ['はい', 'sí', 'ok'], decline: ['いいえ', 'no', 'OK'] };
+    for (const [text, expected] of [['はい', 1], ['SÍ', 1], ['ok', 0], ['yes', 0], ['はい？', 0]] as const) {
+      const spy = { count: 0 };
+      await runAtGate(text, spy, answers);
+      expect(spy.count).toBe(expected);
+    }
   });
 
   it('multilingual affirm and decline via parseConfirmation', () => {

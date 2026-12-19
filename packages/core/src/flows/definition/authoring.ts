@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ChoiceOption } from '../../types/selection.js';
 import type { MappingConfig } from './mapping.js';
 import { predicateSchema, type Predicate } from './predicate.js';
-import type { CollectResolverSpec, FlowGateSpec } from './types.js';
+import type { CollectResolverSpec, ConfirmGateRef, FlowGateSpec, TransitionRef } from './types.js';
 
 export const nlPredicateSchema = z.object({ nl: z.string().min(1) }).strict();
 export type NlPredicate = z.infer<typeof nlPredicateSchema>;
@@ -23,23 +23,10 @@ export function isNlPredicate(value: unknown): value is NlPredicate {
 
 type JsonSchema = Record<string, unknown>;
 
-type TransitionRef =
-  | { goto: string; data?: Record<string, unknown> }
-  | { handoff: string; reason?: string }
-  | { escalate: string }
-  | { end: string }
-  | 'stay';
-
 interface AuthoringPredicateRoute {
   when: Predicate | NlPredicate;
   to: TransitionRef;
   whenSource?: string;
-}
-
-interface ConfirmGateRef {
-  onConfirm: TransitionRef;
-  onDecline: TransitionRef;
-  onAmbiguous?: TransitionRef;
 }
 
 interface ReplyNodeDefinitionBase {

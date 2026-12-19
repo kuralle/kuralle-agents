@@ -8,7 +8,7 @@ import { answerCollectQuestion, looksLikeOffScriptQuestion, runCollectDigression
 import { persistTurnUsageFromTurn } from '../runtime/turnTokenUsage.js';
 import { hasPendingUserInput } from '../runtime/channels/inputBuffer.js';
 import { mayCheckDigression } from '../types/input.js';
-import { latestUserMessageText, type UserInputContent } from '../runtime/userInput.js';
+import { hasQuestionMark, latestUserMessageText, type UserInputContent } from '../runtime/userInput.js';
 import { resolveCollectExtractionNode } from './nodeBuilders.js';
 import {
   computeMissingFields,
@@ -176,7 +176,7 @@ export async function collectUntilComplete(
 
     // Answer the additional question without rerouting the message that
     // supplied a field. The next iteration completes or asks only for gaps.
-    if (advanced && ctx.outOfBandControl && userText.includes('?')) {
+    if (advanced && ctx.outOfBandControl && hasQuestionMark(userText)) {
       const aside = await answerCollectQuestion(node, run, driver, ctx);
       if (aside.kind === 'transition') return aside.transition;
       continue;

@@ -23,6 +23,10 @@ const predicateRouteSchema = z
 
 const confirmGateRefSchema = z
   .object({
+    answers: z.object({
+      affirm: z.array(z.string().min(1)).min(1),
+      decline: z.array(z.string().min(1)).min(1),
+    }).strict().optional(),
     onConfirm: transitionRefSchema,
     onDecline: transitionRefSchema,
     onAmbiguous: transitionRefSchema.optional(),
