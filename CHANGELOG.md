@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.27.0 — Portable conversation loop and multilingual answers
+
+### Conversation behavior
+
+- The default `TextDriver` now uses Kuralle’s `ConversationLoop`. AI SDK 7 supplies one inference at a time. Kuralle decides when to continue, enforces tool budgets and orders results from parallel reads.
+- Replaying the latest completed input returns its saved result without broadcasting the reply again. A correction can target a pending input with `supersedes` and a fresh `idempotencyKey`.
+- A collect node can finish without inference when local resolvers cover every remaining field. Enums support localized aliases and locale-aware casing. Numeric ranges accept Unicode decimal digits.
+- Silent extraction stops on an explicit all-null submission. Side questions need evidence from the current message to advance collection.
+
+### Hosts and recovery
+
+- Cloudflare hosts can use `createDurableRuntime` with their own Durable Object lifecycle or keep using `KuralleAgent` for managed chat. The adapter correlates streamed frames with the active turn and resumes approved calls.
+- HTTP requests propagate cancellation and wait for the turn to settle before reporting success. Messaging adapters preserve input identities and isolate conversation bursts.
+- Tools receive `ctx.effectKey` for downstream deduplication. A protected write with `interruptible: false` can finish after a correction.
+
+### Upgrading from 0.26
+
+- Replace `@kuralle-agents/pi-driver` with the built-in `TextDriver`. The Pi package remains at 0.26.0. Upgrade Kuralle packages together and use AI SDK 7. Cloudflare users need `agents` from 0.37.0 up to, but excluding, 1.0.0.
+- Enum and range resolvers now expect a complete answer. Use `match: 'mention'` only for fields where a mention is sufficient. Configure both affirmative and negative replies when translating a `confirmGate`.
+- Unfinished tool calls raise `UncertainEffectError` by default. Reconcile the remote outcome before retrying a write. Enable `retryPending: true` only for operations safe to repeat.
+
+See the [upgrade guide](https://github.com/kuralle/kuralle-agents/blob/v0.27.0/apps/docs/src/content/docs/upgrade-0-27.mdx) and [extraction measurements across 52 locales](https://github.com/kuralle/kuralle-agents/blob/v0.27.0/research/kuralle-agent-framework-audit/CONVERSATION-LOOP.md).
+
 ## 0.26.0 — Faster turns and consistent input handling
 
 ### Runtime and conversations
