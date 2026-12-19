@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased
+
+Sixteen defects found in 0.27.0. [research/bug-ledger-0.27.md](research/bug-ledger-0.27.md) lists each one with its cause.
+
+### Privacy
+
+- **Telemetry settings now apply.** `aiSdkTelemetry` ignored `recordInputs: false` and `recordOutputs: false`, so spans contained prompts and replies. Both settings now cover every model call, and error messages are withheld when either is off. Traces exported by earlier versions may hold customer content.
+- **WhatsApp customers without a visible phone number no longer share a session.** Each username-only customer gets their own thread, addressed by their business-scoped user ID. A customer who hides their number later starts a new thread.
+
+### Messaging
+
+- Replies, media and read receipts go to the customer from the number they wrote to, including when the thread ID is passed as the recipient.
+- A menu appears when the flow waits for a choice, not when the message already made one. Input that matches no option keeps the flow on its node instead of reaching `decide` as `__none`.
+- `interactiveRenderer` renders only menus. Interactive messages built by a custom `responseMapper` are sent unchanged.
+- The WhatsApp and multi-platform example servers route button taps correctly. `decide` now infers its data type from `schema`.
+
+### Retrieval
+
+- Search results always include their text. Vectorize stores chunk text in metadata, and fusion no longer returns empty keyword hits.
+- `KnowledgeFs` search finds documents whose store IDs differ from their paths.
+- Retrieval uses the current question on image and voice turns. It used the previous text message before.
+
+### Runtime
+
+- `fromNodeRedis` and `fromIORedis` work with real clients.
+- A conversation run is `idle` between turns, and a flow run is `finished` when its flow ends, so crash recovery no longer picks up completed work.
+- Stored-flow endpoints return 422 with the issue list when a flow names an unknown tool or when flows open each other in a circle. They returned 500 before.
+- The WebSocket endpoints send exactly one `done`, always last. The widget queues messages sent during a turn and sends them when it ends.
+- `composePolicies` shows the first policy that asks, as documented.
+- Structured calls use `generateText` with an output schema in place of the deprecated `generateObject`. Once a provider reports that a model ignores `temperature`, Kuralle stops sending it to that model.
+
+### Upgrading from 0.27.0
+
+- **Vectorize:** ingest existing documents again, because stored vectors have no text. Clear the ingest manifest first, or unchanged documents are skipped. Chunks whose metadata exceeds 10 KiB now throw.
+- **Run status:** handle the new `idle` value where you switch on `RunState['status']`. Runs saved as `running` keep that status until their next turn.
+- **Custom `responseMapper`:** build menus with `renderChoices`, or include `choices` in the interactive payload.
+- **Tests that stub `generateObject` from `ai`:** pass a mock model instead.
+- **`decide` callbacks:** a parameter typed differently from the node's `schema` is now a type error. Remove the annotation and use the inferred type.
+
 ## 0.27.0 — Portable conversation loop and multilingual answers
 
 ### Conversation behavior
