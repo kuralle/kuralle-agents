@@ -23,6 +23,11 @@ export interface BM25SearchResult {
   id: string;
   /** BM25 relevance score. Higher is more relevant. */
   score: number;
+  /**
+   * The indexed text. Both built-in indexes return it. `FusionRetriever` leaves out a hit that
+   * only the keyword index found when its text is missing.
+   */
+  text?: string;
 }
 
 export interface BM25IndexOptions {
@@ -80,6 +85,7 @@ const tokenize = tokenizeKeywords;
 
 interface DocEntry {
   id: string;
+  text: string;
   length: number;
 }
 
@@ -134,7 +140,7 @@ export class BM25Index implements KeywordIndex {
         posting.add(ordinal);
       }
 
-      this.docs.push({ id: doc.id, length: tokens.length });
+      this.docs.push({ id: doc.id, text: doc.text, length: tokens.length });
       this.idToOrdinal.set(doc.id, ordinal);
       this.termFreqs.push(tf);
       this.totalLength += tokens.length;
@@ -163,7 +169,7 @@ export class BM25Index implements KeywordIndex {
     this.totalLength -= this.docs[ordinal].length;
     // Mark as removed — ordinal slot stays to preserve other ordinals.
     // The doc entry length is set to -1 as a tombstone marker.
-    this.docs[ordinal] = { id: '', length: -1 };
+    this.docs[ordinal] = { id: '', text: '', length: -1 };
     this.termFreqs[ordinal] = new Map();
     this.idToOrdinal.delete(id);
 
@@ -221,6 +227,7 @@ export class BM25Index implements KeywordIndex {
     return sorted.map(([ordinal, score]) => ({
       id: this.docs[ordinal].id,
       score,
+      text: this.docs[ordinal].text,
     }));
   }
 

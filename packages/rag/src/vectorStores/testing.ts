@@ -81,6 +81,18 @@ export function runVectorStoreContract(
       expect(typeof results[0]!.score).toBe('number');
     });
 
+    test('returns the document and metadata that were stored', async () => {
+      const [entry] = makeEntries(1, dimension);
+      await store.upsert(indexName, [entry!]);
+      const [result] = await store.query(indexName, {
+        queryVector: entry!.vector,
+        topK: 1,
+        includeDocuments: true,
+      });
+      expect(result!.document).toBe(entry!.document!);
+      expect(result!.metadata).toEqual(entry!.metadata!);
+    });
+
     test('query honors topK', async () => {
       const entries = makeEntries(6, dimension);
       await store.upsert(indexName, entries);

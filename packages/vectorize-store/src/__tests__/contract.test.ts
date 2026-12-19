@@ -8,6 +8,7 @@
  * and exercises the full VectorStore contract against it.
  */
 
+import { expect, test } from 'bun:test';
 import { runVectorStoreContract } from '@kuralle-agents/rag/vectorStores/testing';
 
 import { CloudflareVectorizeStore, type VectorizeBinding, type VectorizeIndexDetails } from '../CloudflareVectorizeStore.js';
@@ -99,3 +100,10 @@ runVectorStoreContract(
     skipFilterTests: true,
   },
 );
+
+test('names the entry that is too large for Vectorize', async () => {
+  const store = new CloudflareVectorizeStore({ binding: createFakeBinding() });
+  await expect(
+    store.upsert('contract', [{ id: 'manual:7', vector: [1, 0, 0], document: 'x'.repeat(11_000) }]),
+  ).rejects.toThrow("entry 'manual:7'");
+});

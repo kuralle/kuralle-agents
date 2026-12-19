@@ -125,7 +125,7 @@ export class CloudflareVectorizeStore implements VectorStoreCore {
     const vectors: VectorizeVector[] = entries.map(e => ({
       id: e.id,
       values: Array.from(e.vector),
-      metadata: serializeMetadata(e.metadata),
+      metadata: toVectorizeMetadata(e),
       namespace: this.namespace,
     }));
 
@@ -157,17 +157,18 @@ export class CloudflareVectorizeStore implements VectorStoreCore {
       options,
     );
 
-    return result.matches.map(m => ({
-      id: m.id,
-      score: m.score,
-      metadata: m.metadata as Record<string, unknown> | undefined,
-      vector: m.values,
-      // Vectorize doesn't store document text in metadata by default —
-      // callers should include it in metadata under a 'document' key.
-      document: params.includeDocuments !== false
-        ? (m.metadata?.['_document'] as string | undefined)
-        : undefined,
-    }));
+    return result.matches.map(m => {
+      const { [DOCUMENT_KEY]: document, ...metadata } = m.metadata ?? {};
+      return {
+        id: m.id,
+        score: m.score,
+        metadata: m.metadata ? metadata : undefined,
+        vector: m.values,
+        document: params.includeDocuments !== false
+          ? (document as string | undefined)
+          : undefined,
+      };
+    });
   }
 
   async listIndexes(): Promise<string[]> {
@@ -188,6 +189,28 @@ export class CloudflareVectorizeStore implements VectorStoreCore {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/** Vectorize has no document field, so the text travels in metadata under this key. */
+const DOCUMENT_KEY = '_document';
+
+/** Vectorize rejects a vector whose metadata, document included, is larger than this. */
+const MAX_METADATA_BYTES = 10 * 1024;
+
+function toVectorizeMetadata(
+  entry: VectorEntry,
+): Record<string, string | number | boolean> | undefined {
+  const metadata = serializeMetadata(entry.metadata);
+  if (entry.document === undefined) return metadata;
+  const withDocument = { ...metadata, [DOCUMENT_KEY]: entry.document };
+  const bytes = new TextEncoder().encode(JSON.stringify(withDocument)).length;
+  if (bytes > MAX_METADATA_BYTES) {
+    throw new Error(
+      `CloudflareVectorizeStore: entry '${entry.id}' needs ${bytes} bytes for its document and ` +
+        `metadata, and Vectorize stores at most ${MAX_METADATA_BYTES}. Use smaller chunks.`,
+    );
+  }
+  return withDocument;
+}
 
 function serializeMetadata(
   metadata?: Record<string, unknown>,

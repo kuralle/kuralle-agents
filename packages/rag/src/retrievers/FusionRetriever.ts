@@ -54,6 +54,9 @@ export interface FusionRetrieverOptions {
  * the BM25+vector combination. It runs both searches in parallel, normalizes
  * scores to [0,1] via min-max, and combines them with configurable weights.
  *
+ * With a metadata filter, only results the vector store returned are kept: the
+ * keyword index holds no metadata, so it cannot prove that a hit passes the filter.
+ *
  * An optional reranker can refine results after fusion.
  */
 export class FusionRetriever implements Retriever {
@@ -89,7 +92,7 @@ export class FusionRetriever implements Retriever {
     const queryVector = options?.queryEmbedding ?? await this.embedder.embed(query);
 
     // Run BM25 and vector search in parallel
-    const [bm25Results, vectorResults] = await Promise.all([
+    const [keywordHits, vectorResults] = await Promise.all([
       Promise.resolve(this.keywordIndex.search(query, fetchK)),
       this.vectorStore.query(this.indexName, {
         queryVector,
@@ -104,6 +107,11 @@ export class FusionRetriever implements Retriever {
     const vectorMap = new Map(
       vectorResults.map(r => [r.id, r]),
     );
+
+    const bm25Results = keywordHits.filter(
+      hit => vectorMap.has(hit.id) || (!options?.filter && hit.text),
+    );
+    const keywordText = new Map(bm25Results.map(hit => [hit.id, hit.text]));
 
     // Min-max normalize BM25 scores
     const bm25Scores = new Map<string, number>();
@@ -157,12 +165,13 @@ export class FusionRetriever implements Retriever {
     const candidateK = this.reranker ? fused.length : topK;
     let results: RetrievalResult[] = fused.slice(0, candidateK).map(f => {
       const vr = vectorMap.get(f.id);
+      const text = vr?.document ?? keywordText.get(f.id) ?? '';
       return {
         id: f.id,
-        text: vr?.document ?? '',
+        text,
         score: f.score,
         relevanceScore: f.score,
-        snippet: vr?.document ? vr.document.slice(0, 240) : undefined,
+        snippet: text ? text.slice(0, 240) : undefined,
         metadata: vr?.metadata,
         sourceId: typeof vr?.metadata?.sourceDocId === 'string' ? vr.metadata.sourceDocId : this.indexName,
         embedding: vr?.vector,

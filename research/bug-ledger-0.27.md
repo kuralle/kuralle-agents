@@ -12,7 +12,7 @@ Evidence: **R** = reproduced by running it. **S** = found by reading the source.
 | 3 | core | Telemetry exports content that `recordInputs` / `recordOutputs` forbid | high | R | open |
 | 4 | redis-store | `fromNodeRedis` and `fromIORedis` lose every client method | high | R | fixed |
 | 5 | core | Image and voice turns retrieve with the previous question | high | R | fixed |
-| 6 | rag, vectorize-store | Search results carry empty text | high | R | open |
+| 6 | rag, vectorize-store | Search results carry empty text | high | R | fixed |
 | 7 | engagement | The interactive renderer replaces text with the menu | high | R | open |
 | 8 | core | A menu the user already answered is sent again | medium | R | open |
 | 9 | core | An input that matches no choice ends the flow | medium | R | open |

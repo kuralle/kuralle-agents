@@ -91,13 +91,13 @@ export class Fts5KeywordIndex implements KeywordIndex {
     // Tokens are alphanumeric after tokenization; quoting keeps FTS5 from
     // interpreting them as query syntax.
     const match = terms.map((t) => `"${t}"`).join(' OR ');
-    const rows = execSql<{ id: string; score: number }>(
+    const rows = execSql<{ id: string; text: string; score: number }>(
       this.sql,
-      `SELECT doc_id AS id, -bm25(${this.table}) AS score FROM ${this.table} ` +
+      `SELECT doc_id AS id, content AS text, -bm25(${this.table}) AS score FROM ${this.table} ` +
         `WHERE ${this.table} MATCH ? ORDER BY bm25(${this.table}) LIMIT ?`,
       [match, topK],
     );
-    return rows.map((r) => ({ id: r.id, score: r.score }));
+    return rows.map((r) => ({ id: r.id, score: r.score, text: r.text }));
   }
 
   clear(): void {
