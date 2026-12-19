@@ -458,13 +458,14 @@ export class SerialTurnQueue implements TurnQueueLike {
   }
 }
 
+interface PendingInput {
+  args: Parameters<TurnRunner['runTurn']>[0];
+  resolve: (result: TurnResult) => void;
+  reject: (reason: unknown) => void;
+}
+
 export class QueuedTurnRunner implements TurnRunner {
-  private debounceTimer: ReturnType<typeof setTimeout> | undefined;
-  private pendingDebounced: Array<{
-    args: Parameters<TurnRunner['runTurn']>[0];
-    resolve: (result: TurnResult) => void;
-    reject: (reason: unknown) => void;
-  }> = [];
+  private readonly bursts = new Map<string, { timer: ReturnType<typeof setTimeout>; pending: PendingInput[] }>();
 
   constructor(
     private readonly inner: TurnRunner,
@@ -504,29 +505,34 @@ export class QueuedTurnRunner implements TurnRunner {
     debounceMs: number,
   ): Promise<TurnResult> {
     return new Promise<TurnResult>((resolve, reject) => {
-      this.pendingDebounced.push({ args, resolve, reject });
-      if (this.debounceTimer) clearTimeout(this.debounceTimer);
-      this.debounceTimer = setTimeout(() => {
-        this.debounceTimer = undefined;
-        void this.flushDebounced();
+      const id = JSON.stringify([conversationKeyToString(args.key), args.sessionId, args.userId]);
+      const prior = this.bursts.get(id);
+      if (prior) clearTimeout(prior.timer);
+      const pending = prior?.pending ?? [];
+      pending.push({ args, resolve, reject });
+      const timer = setTimeout(() => {
+        this.bursts.delete(id);
+        void this.flushDebounced(pending);
       }, debounceMs);
+      this.bursts.set(id, { timer, pending });
     });
   }
 
-  private async flushDebounced(): Promise<void> {
-    const pending = this.pendingDebounced.splice(0);
-    if (pending.length === 0) return;
+  private async flushDebounced(pending: PendingInput[]): Promise<void> {
     const latest = pending[pending.length - 1]!;
     const input = mergeUserInputContents(pending.map((item) => item.args.input)) ?? latest.args.input;
-    for (const item of pending.slice(0, -1)) item.resolve({ parts: [] });
+    const eventIds = pending.every(item => item.args.eventIds?.length)
+      ? pending.flatMap(item => item.args.eventIds!)
+      : undefined;
     try {
       const result = await this.queue.enqueue(
         `${conversationKeyToString(latest.args.key)}:${crypto.randomUUID()}`,
-        async () => this.inner.runTurn({ ...latest.args, input }),
+        async () => this.inner.runTurn({ ...latest.args, input, eventIds }),
       );
+      for (const item of pending.slice(0, -1)) item.resolve({ parts: [] });
       latest.resolve(result.status === 'completed' ? result.value : { parts: [] });
     } catch (error) {
-      latest.reject(error);
+      for (const item of pending) item.reject(error);
     }
   }
 }

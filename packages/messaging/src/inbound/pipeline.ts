@@ -238,6 +238,7 @@ async function runCoalesced(items: CoalescedPipelineItem[]): Promise<void> {
   const input = mergeUserInputContents(items.map((item) => item.input)) ?? '';
   const result = await last.ctx.rt.runtime.runTurn({
     key: last.key,
+    eventIds: items.map(item => item.eventId),
     input,
     selection: last.selection,
     sessionId: last.sessionId,
@@ -269,6 +270,7 @@ export function runTurn(): InboundMiddleware {
         result = await ctx.rt.runtime.runTurn({
           key: ctx.key,
           input: ctx.input,
+          eventIds: [ctx.event.id],
           selection: ctx.selection,
           sessionId: ctx.sessionId,
           userId: ctx.userId,

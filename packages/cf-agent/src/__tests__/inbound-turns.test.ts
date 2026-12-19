@@ -29,3 +29,24 @@ it('serializes overlapping requests and releases the conversation after a failed
   expect(seen).toEqual(['first', 'second']);
   expect(await second).toEqual({ parts: [] });
 });
+
+it('isolates overlapping bursts and fails every delivery in a failed batch', async () => {
+  const key = { platform: 'chat', businessId: 'shop', threadId: 'one' };
+  const seen: string[][] = [];
+  const runner = new QueuedTurnRunner({
+    async runTurn({ eventIds, input, userId }) {
+      seen.push([userId!, ...eventIds!]);
+      if (userId === 'a') throw new Error('store unavailable');
+      expect(input).toBe('private');
+      return { parts: [] };
+    },
+    async deliverSignal() { return { parts: [] }; },
+  }, new SerialTurnQueue(), { strategy: 'debounce', debounceMs: 5 });
+  const results = await Promise.allSettled([
+    runner.runTurn({ key, input: 'x', userId: 'a', eventIds: ['1'] }),
+    runner.runTurn({ key, input: 'private', userId: 'b', eventIds: ['2'] }),
+    runner.runTurn({ key, input: 'y', userId: 'a', eventIds: ['3'] }),
+  ]);
+  expect(results.map(r => r.status)).toEqual(['rejected', 'fulfilled', 'rejected']);
+  expect(seen.sort()).toEqual([['a', '1', '3'], ['b', '2']]);
+});

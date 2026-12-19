@@ -41,6 +41,7 @@ export interface TurnRunner {
   runTurn(a: {
     key: ConversationKey;
     input: UserInputContent;
+    eventIds?: readonly string[];
     selection?: ResolvedSelection;
     userId?: string;
     sessionId?: string;

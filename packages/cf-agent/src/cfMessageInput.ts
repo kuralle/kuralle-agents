@@ -9,7 +9,7 @@ import type { UIMessage } from 'ai';
  * the model instead of being dropped. A text-only turn collapses to a plain string.
  * Returns `null` when the last user turn carries no usable content.
  */
-export function lastUserInputFromMessages(messages: UIMessage[]): UserInputContent | null {
+export function lastUserInputFromMessages(messages: UIMessage[]): { input: UserInputContent; idempotencyKey: string } | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
     if (!msg || msg.role !== 'user') continue;
@@ -32,14 +32,13 @@ export function lastUserInputFromMessages(messages: UIMessage[]): UserInputConte
       }
     }
 
-    if (content.length === 0) continue;
+    if (content.length === 0) return null;
     const hasFile = content.some((p) => p.type === 'file');
     if (!hasFile) {
       const text = content.map((p) => (p.type === 'text' ? p.text : '')).join('');
-      if (text.trim()) return text;
-      continue;
+      return text.trim() ? { input: text, idempotencyKey: msg.id } : null;
     }
-    return content;
+    return { input: content, idempotencyKey: msg.id };
   }
   return null;
 }

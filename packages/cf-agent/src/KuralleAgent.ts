@@ -39,7 +39,6 @@ import type {
   HitlInterrupt,
   InterruptRequest,
   PersistentMemoryStore,
-  UserInputContent,
   SignalActor,
   SignalDelivery,
   ScheduledJob,
@@ -47,7 +46,7 @@ import type {
   WakeJobPayload,
 } from '@kuralle-agents/core';
 import type { StreamPart, TurnHandle } from '@kuralle-agents/core';
-import { harnessToUIMessageStream } from '@kuralle-agents/core';
+import { harnessToUIMessageStream, settledTurnEvents, TurnCoordinator } from '@kuralle-agents/core';
 import type { GenerateTextOnFinishCallback, ToolSet, UIMessage } from 'ai';
 import type { OnChatMessageOptions } from '@cloudflare/ai-chat';
 import { BridgeSessionStore } from './BridgeSessionStore.js';
@@ -101,6 +100,7 @@ export abstract class KuralleAgent<
   /** Last approval surfaced by the completion-oriented HTTP chat facade. */
   private lastHttpInterrupt: HitlInterrupt | undefined;
   private sessionEventLog: SqlSessionEventLog | null = null;
+  private readonly turns = new TurnCoordinator();
   private activeTurnHandle: TurnHandle | null = null;
 
   private ensureHttpInterruptTable(): void {
@@ -361,7 +361,7 @@ export abstract class KuralleAgent<
     options?: OnChatMessageOptions,
   ): Promise<Response> {
     // Extract the latest user input from CF's messages
-    const lastUserMessage = this.getLastUserInput();
+    const lastUserMessage = lastUserInputFromMessages(this.messages);
     if (!lastUserMessage) {
       return new Response('No user message', { status: 400 });
     }
@@ -371,7 +371,7 @@ export abstract class KuralleAgent<
     this.runtime = built.runtime;
 
     const handle = this.trackTurn(this.runtime.run({
-      input: lastUserMessage,
+      ...lastUserMessage,
       sessionId,
       userId: (options?.body as { userId?: string } | undefined)?.userId,
       abortSignal: options?.abortSignal,
@@ -380,7 +380,7 @@ export abstract class KuralleAgent<
 
     const owner = this;
     async function* parts(): AsyncGenerator<StreamPart> {
-      for await (const part of handle.events) {
+      for await (const part of settledTurnEvents(handle)) {
         if (part.type === 'paused' && part.payload.interrupt.kind === 'approval') {
           owner.recordHttpInterrupt(part.payload.interrupt);
         }
@@ -424,6 +424,7 @@ export abstract class KuralleAgent<
       runtimeConfig.extractedValueStore ?? new SqlExtractedValueStore(this.getSql());
     const runtime = createRuntime({
       ...runtimeConfig,
+      coordinator: this.turns,
       agents: definition.agents,
       defaultAgentId,
       sessionStore,
@@ -483,14 +484,6 @@ export abstract class KuralleAgent<
       await this.persistMessages([...this.messages, assistantMessage]);
     }
     return { text };
-  }
-
-  /**
-   * Extract the last user turn from CF's messages as runtime input (multimodal).
-   * See `lastUserInputFromMessages`.
-   */
-  private getLastUserInput(): UserInputContent | null {
-    return lastUserInputFromMessages(this.messages);
   }
 
   /**

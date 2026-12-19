@@ -6,7 +6,7 @@ const userMsg = (parts: UIMessage['parts']): UIMessage => ({ id: 'u', role: 'use
 
 describe('lastUserInputFromMessages', () => {
   it('returns a plain string for a text-only turn', () => {
-    expect(lastUserInputFromMessages([userMsg([{ type: 'text', text: 'hello' }])])).toBe('hello');
+    expect(lastUserInputFromMessages([userMsg([{ type: 'text', text: 'hello' }])])).toEqual({ input: 'hello', idempotencyKey: 'u' });
   });
 
   it('maps an image file part to a FilePart alongside text', () => {
@@ -16,7 +16,7 @@ describe('lastUserInputFromMessages', () => {
         { type: 'file', url: 'https://blob/x.png', mediaType: 'image/png', filename: 'rx.png' },
       ]),
     ]);
-    expect(out).toEqual([
+    expect(out?.input).toEqual([
       { type: 'text', text: 'read this rx' },
       { type: 'file', data: 'https://blob/x.png', mediaType: 'image/png', filename: 'rx.png' },
     ]);
@@ -26,7 +26,7 @@ describe('lastUserInputFromMessages', () => {
     const out = lastUserInputFromMessages([
       userMsg([{ type: 'file', url: 'https://blob/x.jpg', mediaType: 'image/jpeg' }]),
     ]);
-    expect(out).toEqual([
+    expect(out?.input).toEqual([
       { type: 'file', data: 'https://blob/x.jpg', mediaType: 'image/jpeg', filename: undefined },
     ]);
   });
@@ -37,10 +37,11 @@ describe('lastUserInputFromMessages', () => {
       { id: 'a', role: 'assistant', parts: [{ type: 'text', text: 'hi' }] },
       userMsg([{ type: 'text', text: 'new' }]),
     ]);
-    expect(out).toBe('new');
+    expect(out?.input).toBe('new');
   });
 
   it('returns null when there is no usable user content', () => {
+    expect(lastUserInputFromMessages([userMsg([{ type: 'text', text: 'old' }]), userMsg([])])).toBeNull();
     expect(lastUserInputFromMessages([])).toBeNull();
     expect(lastUserInputFromMessages([userMsg([{ type: 'text', text: '   ' }])])).toBeNull();
   });
