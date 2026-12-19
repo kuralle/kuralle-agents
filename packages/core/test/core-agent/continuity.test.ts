@@ -102,7 +102,7 @@ describe('RunState continuity across Runtime.run calls', () => {
     expect(afterTurn1?.activeAgentId).toBe('support');
     expect(afterTurn1?.activeFlow).toBe('name-intake');
     expect(afterTurn1?.activeNode).toBe('name');
-    expect(afterTurn1?.status).toBe('running');
+    expect(afterTurn1?.status).toBe('idle');
 
     const handle2 = runtime.run({
       sessionId,

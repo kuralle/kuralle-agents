@@ -124,7 +124,7 @@ describeLive(`core-v2 durable approval smoke (${lm?.label ?? 'no live key'})`, (
     await handle2;
 
     const resumedState = await runStore.getRunState(runId);
-    expect(resumedState?.status).toBe('running');
+    expect(resumedState?.status).toBe('idle');
     expect(resumedState?.waitingFor).toBeUndefined();
     expect(chargeSpy.count).toBe(1);
 

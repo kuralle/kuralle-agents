@@ -236,7 +236,7 @@ describe('escalation loop', () => {
 
     const runStore = new SessionRunStore(sessionStore, 'resume-sess');
     const runState = await runStore.getRunState('resume-sess');
-    expect(runState?.status).toBe('running');
+    expect(runState?.status).toBe('idle');
     expect(runState?.waitingFor).toBeUndefined();
     expect(runState?.activeFlow).toBeUndefined();
     expect(runState?.state.__escalationNotified).toBeUndefined();

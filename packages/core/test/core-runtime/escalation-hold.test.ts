@@ -78,7 +78,7 @@ describe('REQ-B7: a held run does not re-run the agent until resumed', () => {
     // Resume hands control back to the bot.
     await runtime.resumeFromEscalation('h', { resolutionSummary: 'Handled offline.' });
     rs = (await runStore.getRunState('h'))!;
-    expect(rs.status).toBe('running');
+    expect(rs.status).toBe('idle');
     expect(rs.waitingFor).toBeUndefined();
 
     // Turn 3: the agent runs again and answers.

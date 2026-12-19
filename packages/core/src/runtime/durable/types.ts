@@ -94,7 +94,11 @@ export interface RunState {
    * Absent on runs persisted before run identity — treated as `'conversation'`.
    */
   kind?: RunKind;
-  status: 'running' | 'paused' | 'finished' | 'error' | 'aborted';
+  /**
+   * `running` only while a turn executes, so a stale lease on it means a crash.
+   * `idle` waits for the next message; `paused` waits for a signal or a human.
+   */
+  status: 'running' | 'idle' | 'paused' | 'finished' | 'error' | 'aborted';
   activeAgentId: string;
   activeFlow?: string;
   activeNode?: string;

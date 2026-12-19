@@ -37,6 +37,12 @@ export interface CloseRunOptions {
   extraction?: CloseRunExtractionOptions;
 }
 
+/** A flow run is one execution of a flow. A conversation can always receive another message. */
+function hasCompletedItsFlow(run: RunState): boolean {
+  const completed = run.state.__completedFlows;
+  return runKind(run) === 'flow' && !run.activeFlow && Array.isArray(completed) && completed.length > 0;
+}
+
 export async function closeRun(options: CloseRunOptions): Promise<void> {
   const { session, runState, runStore, sessionStore, hooks, ctx } = options;
 
@@ -48,6 +54,8 @@ export async function closeRun(options: CloseRunOptions): Promise<void> {
   runState.updatedAt = Date.now();
   if (options.terminalOutcome) {
     runState.status = 'finished';
+  } else if (runState.status === 'running') {
+    runState.status = hasCompletedItsFlow(runState) ? 'finished' : 'idle';
   }
   clearRunLease(runState);
   await runStore.putRunState(runState);

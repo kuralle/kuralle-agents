@@ -14,7 +14,7 @@ import type { Hooks } from '../types/hooks.js';
 import type { Tool, AnyTool } from '../types/effectTool.js';
 import type { TurnResult } from '../types/channel.js';
 import type { StreamPart, TurnHandle } from '../types/stream.js';
-import { runKind, type InterruptRequest, type RunKind, type SignalDelivery } from './durable/types.js';
+import { runKind, type InterruptRequest, type RunKind, type RunState, type SignalDelivery } from './durable/types.js';
 import type { ResolvedSelection } from '../types/selection.js';
 import type { ConversationOutcome, ConversationOutcomeMarkedBy } from '../outcomes/types.js';
 import type { DeploymentTraceContext } from '../types/trace.js';
@@ -287,7 +287,7 @@ export interface RunHandle {
   runId: string;
   sessionId: string;
   kind: RunKind;
-  status: 'running' | 'paused' | 'finished' | 'error' | 'aborted';
+  status: RunState['status'];
   activeAgentId: string;
   activeFlow?: string;
   activeNode?: string;
@@ -1609,7 +1609,7 @@ export class Runtime {
       }. The assistant is now resuming.]`,
       { lifetime: 'run', tag: 'escalation-resume' },
     );
-    runState.status = 'running';
+    runState.status = 'idle';
     runState.waitingFor = undefined;
     runState.activeFlow = undefined;
     runState.activeNode = undefined;
@@ -1661,7 +1661,7 @@ function appendGoalsPrompt(
 
 function resolvePendingApprovalTool(
   agent: AgentConfig,
-  runState: import('./durable/types.js').RunState,
+  runState: RunState,
 ): AnyTool | undefined {
   const operation = runState.waitingFor?.operation;
   if (!operation || !runState.activeFlow || !runState.activeNode) return undefined;

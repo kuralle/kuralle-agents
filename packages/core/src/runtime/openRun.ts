@@ -359,6 +359,7 @@ export async function openRun(
   }
 
   const now = Date.now();
+  if (runState.status === 'idle' || runState.status === 'finished') runState.status = 'running';
   takeRunLease(runState, options.leaseHolder ?? randomUUID(), options.leaseTtlMs ?? DEFAULT_RUN_LEASE_TTL_MS, now);
   runState.updatedAt = now;
   const mirror = (latest: Session) => {
