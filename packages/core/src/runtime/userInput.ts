@@ -4,7 +4,6 @@ import {
   type UserContent,
   type TranscriptionModel,
   type FilePart,
-  type TextPart,
   type DataContent,
 } from 'ai';
 
@@ -85,12 +84,12 @@ export function mergeUserInputContents(items: UserInputContent[]): UserInputCont
   return parts;
 }
 
-/** Text projection of user input — for confirm-gate parsing, choice matching, and
- *  extraction hints. Non-text parts are dropped. A plain string returns as-is. */
-export function userInputToText(input: UserInputContent): string {
+/** Text projection of message content — for confirm-gate parsing, choice matching, retrieval
+ *  queries and extraction hints. Non-text parts are dropped. A plain string returns as-is. */
+export function userInputToText(input: ModelMessage['content']): string {
   if (typeof input === 'string') return input;
   return input
-    .filter((p): p is TextPart => p.type === 'text')
+    .filter((p) => p.type === 'text')
     .map((p) => p.text)
     .join(' ')
     .trim();

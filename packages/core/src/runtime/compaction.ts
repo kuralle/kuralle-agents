@@ -67,7 +67,7 @@ function safeStringify(value: unknown): string {
 }
 
 /** Text projection of messages for the summarizer (tool calls become bracketed notes). */
-function renderTranscript(messages: ModelMessage[]): string {
+export function renderTranscript(messages: ModelMessage[]): string {
   const lines: string[] = [];
   for (const message of messages) {
     if (typeof message.content === 'string') {

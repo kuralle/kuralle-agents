@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { LanguageModel, ModelMessage } from 'ai';
 import type { RunContext } from '../types/run-context.js';
 import { instrumentedGenerateObject } from './channels/instrumentModelCall.js';
+import { userInputToText } from './userInput.js';
 
 export const GOALS_KEY = '__goals';
 
@@ -142,12 +143,12 @@ function latestExchange(messages: ModelMessage[]): { user: string; assistant: st
 
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
-    if (!assistant && message?.role === 'assistant' && typeof message.content === 'string') {
-      assistant = message.content;
+    if (!assistant && message?.role === 'assistant') {
+      assistant = userInputToText(message.content);
       continue;
     }
-    if (assistant && message?.role === 'user' && typeof message.content === 'string') {
-      user = message.content;
+    if (assistant && message?.role === 'user') {
+      user = userInputToText(message.content);
       break;
     }
   }

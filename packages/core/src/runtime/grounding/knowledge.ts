@@ -6,16 +6,7 @@ import type { AgentKnowledgeOverrides, KnowledgeProviderConfig } from '../../typ
 import { defineTool } from '../../tools/effect/defineTool.js';
 import { normalizeCitations } from '../citations/index.js';
 import { KnowledgeProvider } from '../KnowledgeProvider.js';
-
-function latestUserMessage(ctx: RunContext): string {
-  for (let index = ctx.runState.messages.length - 1; index >= 0; index -= 1) {
-    const message = ctx.runState.messages[index];
-    if (message?.role === 'user' && typeof message.content === 'string') {
-      return message.content;
-    }
-  }
-  return '';
-}
+import { latestUserMessageText } from '../userInput.js';
 
 function formatRetrievalBlock(results: Array<{ text: string }>, maxChars: number): string | undefined {
   if (results.length === 0) {
@@ -53,11 +44,11 @@ export function buildAutoRetrieveProvider(
 
   return {
     retrieve: async (ctx, scope) => {
-      const query = scope?.query ?? latestUserMessage(ctx);
+      const query = scope?.query ?? latestUserMessageText(ctx.runState.messages) ?? '';
       const merged = scope?.knowledge ? { ...overrides, ...scope.knowledge } : overrides;
       const cache = ctx.retrievalCache;
       const { results, events } = await provider.retrieve(
-        query || ' ',
+        query,
         cache,
         merged,
         false,

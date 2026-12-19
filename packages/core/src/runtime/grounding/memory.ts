@@ -3,18 +3,9 @@ import type { MemoryService, RunContext } from '../../types/run-context.js';
 import type { ExtractedValueStore } from '../../memory/extract/store.js';
 import { preloadMemoryContext } from '../../memory/preloadMemory.js';
 import { isValidOwner } from '../../memory/blocks/ownerKey.js';
+import { latestUserMessageText } from '../userInput.js';
 
 const warnedSessions = new Set<string>();
-
-function latestUserMessage(ctx: RunContext): string {
-  for (let index = ctx.runState.messages.length - 1; index >= 0; index -= 1) {
-    const message = ctx.runState.messages[index];
-    if (message?.role === 'user' && typeof message.content === 'string') {
-      return message.content;
-    }
-  }
-  return '';
-}
 
 export function warnMissingUserId(sessionId: string): void {
   if (warnedSessions.has(sessionId)) {
@@ -59,7 +50,7 @@ export function buildMemoryService(
       if (!isValidOwner(ctx.session.userId)) {
         return undefined;
       }
-      const userInput = scope?.query ?? latestUserMessage(ctx);
+      const userInput = scope?.query ?? latestUserMessageText(ctx.runState.messages) ?? '';
       if (!userInput.trim()) {
         return undefined;
       }

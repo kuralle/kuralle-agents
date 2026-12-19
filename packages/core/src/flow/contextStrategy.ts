@@ -2,6 +2,7 @@ import { generateText, type LanguageModel, type ModelMessage } from 'ai';
 import type { ContextStrategy } from '../types/context.js';
 import type { Flow } from '../types/flow.js';
 import type { RunState } from '../runtime/durable/types.js';
+import { renderTranscript } from '../runtime/compaction.js';
 import { addSystemNote, readSystemNote } from '../runtime/systemNotes.js';
 
 export interface ApplyContextStrategyOptions {
@@ -47,13 +48,7 @@ async function summarizeMessages(
               priorSummary,
               '',
               'Newer turns since that summary:',
-              messages
-                .map((message) =>
-                  typeof message.content === 'string'
-                    ? `${message.role}: ${message.content}`
-                    : `${message.role}: [non-text content]`,
-                )
-                .join('\n'),
+              renderTranscript(messages),
             ].join('\n'),
           }
         : { messages }),

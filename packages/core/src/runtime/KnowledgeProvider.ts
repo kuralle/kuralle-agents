@@ -143,7 +143,8 @@ export class KnowledgeProvider {
     const resolved = this.resolveConfig(agentOverrides);
     const events: StreamPart[] = [];
 
-    if (!this.retriever || !resolved.toolEnabled) {
+    // A turn without words, such as an uncaptioned photo, has nothing to search for.
+    if (!this.retriever || !resolved.toolEnabled || !query.trim()) {
       return { results: [], events };
     }
 

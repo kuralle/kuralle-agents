@@ -29,7 +29,13 @@ function systemFromCapture(captured: Record<string, unknown>[]): string {
 }
 
 describe('memory preload via extracted facts', () => {
-  it('preloads prior extracted facts into gather context when userId is present', async () => {
+  it.each([
+    ['text', 'What is my favorite color?'],
+    ['a captioned photo', [
+      { type: 'file' as const, data: 'iVBORw0KGgo=', mediaType: 'image/png' },
+      { type: 'text' as const, text: 'What is my favorite color?' },
+    ]],
+  ])('preloads prior extracted facts for %s when userId is present', async (_kind, content) => {
     const captured: Record<string, unknown>[] = [];
     const model = mockV3CapturingStreamModel(captured, 'Got it.');
 
@@ -46,7 +52,7 @@ describe('memory preload via extracted facts', () => {
 
     const { session, runStore, runState } = await setupDurableHarness('mem-sess', 'mem-run');
     session.userId = 'user-1';
-    runState.messages = [{ role: 'user', content: 'What is my favorite color?' }];
+    runState.messages = [{ role: 'user', content }];
 
     const agent = defineAgent({
       id: 'support',
