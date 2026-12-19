@@ -1,5 +1,7 @@
 # A faster Kuralle conversation loop
 
+[December 19 implementation, multilingual evaluation and complete trace table](./CONVERSATION-LOOP.md)
+
 18 December 2026 · [Case medians](./paths/luna-summary.csv) · [Five-turn sessions](./paths/luna-sessions.csv) · [Runnable café](./paths/luna-cafe.mjs)
 
 **Keep AI SDK 7 for provider calls. Give Kuralle one owner for every decision to continue, speak, pause or commit a tool effect.** Keep the existing Cloudflare chat adapter for interactive deployments. A smaller Durable Object host can use the same core when chat transport is unnecessary. Keep ordinary Node workers first-class. There is no measured reason to change provider libraries for latency.
