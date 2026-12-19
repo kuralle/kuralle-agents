@@ -1,3 +1,4 @@
+import { UncertainEffectError } from '../tools/effect/errors.js';
 import type { ModelMessage } from 'ai';
 import type { AgentConfig } from '../types/agentConfig.js';
 import type { ChannelDriver } from '../types/channel.js';
@@ -658,7 +659,7 @@ export async function runFlow(
       // Neither is a malfunction, so neither may reach degradeFlowError and be reported to
       // the user as "something went wrong on my side". A suspend resumes later; a denial is
       // the action node author's to handle, since they chose to call the tool.
-      if (isControlFlowSignal(error) || isApprovalDenial(error)) {
+      if (error instanceof UncertainEffectError || ctx.abortSignal?.aborted || isControlFlowSignal(error) || isApprovalDenial(error)) {
         throw error;
       }
       if (isRecoverableToolError(error) && lastCollectNode) {

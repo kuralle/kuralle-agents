@@ -341,38 +341,28 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
     }
 
     let result: unknown;
+    let failure: Error | undefined;
     try {
       result = await execute();
     } catch (error) {
-      const err = error instanceof Error ? error : new Error(String(error));
-      const finishedAt = Date.now();
-      await deps.runStore.finalizeStep(deps.runState.runId, key, {
-        status: 'error',
-        error: { name: err.name, message: err.message },
-        finishedAt,
-      });
-      updateLocalStep(key, {
-        status: 'error',
-        error: { name: err.name, message: err.message },
-        finishedAt,
-      });
-      throw err;
+      failure = error instanceof Error ? error : new Error(String(error));
     }
-
     const finishedAt = Date.now();
+    const patch = failure
+      ? { status: 'error' as const, error: { name: failure.name, message: failure.message }, finishedAt }
+      : { status: 'finished' as const, result, finishedAt };
     try {
-      await deps.runStore.finalizeStep(deps.runState.runId, key, {
-        status: 'finished',
-        result,
-        finishedAt,
-      });
-      updateLocalStep(key, { status: 'finished', result, finishedAt });
-      deps.runState.updatedAt = finishedAt;
-      await deps.runStore.putRunState(deps.runState);
+      await deps.runStore.finalizeStep(deps.runState.runId, key, patch);
+      updateLocalStep(key, patch);
+      if (!failure) {
+        deps.runState.updatedAt = finishedAt;
+        await deps.runStore.putRunState(deps.runState);
+      }
     } catch (error) {
       if (kind === 'tool') throw new UncertainEffectError(name, key, error);
       throw error;
     }
+    if (failure) throw failure;
     return result;
   };
 

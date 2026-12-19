@@ -1,3 +1,7 @@
+import { createRuntime } from '../../src/runtime/Runtime.js';
+import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { ConversationLoop } from '../../src/runtime/channels/ConversationLoop.js';
+import { TextDriver } from '../../src/runtime/channels/TextDriver.js';
 import { CoreToolExecutor } from '../../src/tools/effect/index.js';
 import { UncertainEffectError } from '../../src/tools/effect/errors.js';
 import type { ToolContext } from '../../src/types/run-context.js';
@@ -6,7 +10,7 @@ import type { EffectToolExecutor } from '../../src/types/run-context.js';
 import type { DeleteRunOptions, RunStore, StepFinalizePatch } from '../../src/runtime/durable/RunStore.js';
 import type { RunFilter, RunState, StepRecord } from '../../src/runtime/durable/types.js';
 import { SessionRunStore } from '../../src/runtime/durable/SessionRunStore.js';
-import { buildCtx, reloadRunState, setupDurableHarness } from './helpers.js';
+import { buildCtx, reloadRunState, setupDurableHarness, stubModel } from './helpers.js';
 
 /** Simulates a crash after execute() but before finalize persists the result. */
 class CrashOnFinalizeStore implements RunStore {
@@ -203,4 +207,26 @@ describe('H1 intent-before-execute', () => {
     expect(stepsAfter).toHaveLength(1);
     expect(stepsAfter[0]?.key).toBe(steps[0]?.key);
   });
+});
+
+it('a new message cannot prune an unreconciled remote write', async () => {
+  const { session, memoryStore, runStore } = await setupDurableHarness('charges', 'charges');
+  let charges = 0;
+  const charge = { name: 'charge', description: 'Charge', execute: async () => ++charges };
+  const config = {
+    sessionStore: memoryStore,
+    agents: [defineAgent({ id: 'agent-1', model: stubModel, globalTools: { charge } })],
+    defaultAgentId: 'agent-1',
+    driver: new TextDriver({ modelLoop: new ConversationLoop(async () => ({
+      finishReason: 'tool-calls', messages: [],
+      calls: [{ toolName: 'charge', toolCallId: 'payment', input: {} }],
+    })) }),
+  };
+  const send = (store: RunStore) => createRuntime({ ...config, runStore: store })
+    .run({ sessionId: session.id, input: 'pay' });
+  await expect(send(new CrashOnFinalizeStore(runStore))).rejects.toThrow(UncertainEffectError);
+  await expect(send(runStore)).rejects.toThrow(UncertainEffectError);
+  expect(charges).toBe(1);
+  const steps = await runStore.getSteps(session.id);
+  expect(steps.some(s => s.name === 'charge' && s.status === 'running')).toBe(true);
 });

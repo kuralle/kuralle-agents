@@ -1,3 +1,4 @@
+import { UncertainEffectError } from '../tools/effect/errors.js';
 import { admitInput, type InputBlock } from './policies/agentTurn.js';
 import { randomUUID } from 'node:crypto';
 import type { ModelMessage, TranscriptionModel } from 'ai';
@@ -287,6 +288,14 @@ export async function openRun(
   }
   const advanceEpoch = !blocked && isConversation && (hasInput || !!options.wake) &&
     !options.signalDelivery && !runState.activeFlow;
+  // A dead writer can leave a live intent, even when it never caught the failure.
+  // Reconcile it before a new user turn can prune its journal.
+  if (advanceEpoch && (runState.leaseHolder || runState.status === 'error')) {
+    const pending = (await runStore.getSteps(runId)).find(step =>
+      step.kind === 'tool' && step.status === 'running' && step.name !== '__reserve');
+    if (pending) throw new UncertainEffectError(pending.name, pending.key);
+    runState.status = 'running';
+  }
   if (advanceEpoch) {
     runState.runEpoch = (runState.runEpoch ?? 0) + 1;
     resetTurnCount(runState);

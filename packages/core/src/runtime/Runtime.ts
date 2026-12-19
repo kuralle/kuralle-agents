@@ -1,3 +1,4 @@
+import { UncertainEffectError } from '../tools/effect/errors.js';
 import { admitInput, announceInputBlock } from './policies/agentTurn.js';
 import { randomUUID } from 'node:crypto';
 import type { LanguageModel, ModelMessage, TranscriptionModel } from 'ai';
@@ -920,6 +921,7 @@ export class Runtime {
           runCtx.runState.lastDelivery = { ...delivery, text: collectAssistantText(runCtx.runState.messages) };
         }
       } catch (error) {
+        if (error instanceof UncertainEffectError) runCtx.runState.status = 'error';
         await runHookSafely('onError', () => this.hooks?.onError?.(runCtx, error as Error));
         if (!abortController.signal.aborted && isDegradableRuntimeError(error)) {
           const message = error instanceof Error ? error.message : String(error);
