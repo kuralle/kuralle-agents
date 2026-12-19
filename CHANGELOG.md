@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.27.1 — Sixteen fixes, two of them for privacy
 
-Sixteen defects found in 0.27.0. [research/bug-ledger-0.27.md](research/bug-ledger-0.27.md) lists each one with its cause.
+Fixes sixteen defects found in 0.27.0. The [bug ledger](research/bug-ledger-0.27.md) lists each one with its cause.
 
 ### Privacy
 
