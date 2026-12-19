@@ -1,5 +1,5 @@
 import {
-  experimental_transcribe as transcribe,
+  transcribe,
   type ModelMessage,
   type UserContent,
   type TranscriptionModel,

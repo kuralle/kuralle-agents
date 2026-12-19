@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, mock } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
+import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
 import type { LanguageModel } from 'ai';
 import {
   createRuntime,
@@ -26,9 +27,40 @@ import {
 
 const stubModel = {} as LanguageModel;
 
-afterEach(() => {
-  mock.restore();
-});
+/** Opens the booking flow, and submits `details` once the guest has given them. */
+function bookingModel(details: Record<string, unknown>): LanguageModel {
+  const usage = {
+    inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+    outputTokens: { total: 1, text: 1, reasoning: 0 },
+  };
+  return new MockLanguageModelV3({
+    doStream: async ({ tools = [], prompt }) => {
+      const names = tools.map((tool) => tool.name);
+      const submit = names.find((name) => name.startsWith('submit_'));
+      const lastUser = JSON.stringify(prompt.filter((message) => message.role === 'user').at(-1));
+      const call = names.includes('enter_flow')
+        ? { toolName: 'enter_flow', input: { flowName: 'reservations', reason: 'wants a table' } }
+        : submit && lastUser.includes('Table for')
+          ? { toolName: submit, input: details }
+          : undefined;
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            { type: 'stream-start', warnings: [] },
+            ...(call
+              ? [{ type: 'tool-call', toolCallId: 'c1', toolName: call.toolName, input: JSON.stringify(call.input) }]
+              : [
+                  { type: 'text-start', id: 't' },
+                  { type: 'text-delta', id: 't', delta: 'Welcome!' },
+                  { type: 'text-end', id: 't' },
+                ]),
+            { type: 'finish', finishReason: { unified: call ? 'tool-calls' : 'stop', raw: undefined }, usage },
+          ],
+        }),
+      } as never;
+    },
+  });
+}
 
 type SessionWithRuns = Session & {
   durableRuns?: Record<string, { runState: RunState; steps: unknown[] }>;
@@ -244,7 +276,8 @@ describe('booking_example', () => {
   });
 
   it('booking_no_oscillation', async () => {
-    const { agent, flow, confirm, pickSlot, collectDetails } = buildBookingBot(stubModel);
+    const model = bookingModel({ partySize: 4, date: '2026-06-12', time: '19:00', name: 'Alex' });
+    const { agent, confirm, pickSlot, collectDetails } = buildBookingBot(model);
     const state: Record<string, unknown> = {
       partySize: 4,
       date: '2026-06-12',
@@ -260,85 +293,15 @@ describe('booking_example', () => {
     );
     expect(changeTransition).toBe(collectDetails);
 
-    let streamCall = 0;
-    let generateCall = 0;
-    const bookingPayload = {
-      partySize: 4,
-      date: '2026-06-12',
-      time: '19:00',
-      name: 'Alex',
-    };
-
-    mock.module('ai', () => {
-      const actual = require('ai');
-      return {
-        ...actual,
-        streamText: () => {
-          streamCall += 1;
-          if (streamCall === 1) {
-            // Host free-conversation turn: no answer → the injected guard routes
-            // into the flow (derived routing).
-            return {
-              stream: (async function* () {})(),
-              finishReason: Promise.resolve('stop'),
-              finalStep: Promise.resolve({ response: { messages: [] } }),
-              usage: Promise.resolve({}),
-              toolCalls: Promise.resolve([]),
-            };
-          }
-          if (streamCall === 2) {
-            // Flow greet node.
-            return {
-              stream: (async function* () {
-                yield Object.assign({ type: 'text-delta' }, { text: 'Welcome!' });
-              })(),
-              finishReason: Promise.resolve('stop'),
-              finalStep: Promise.resolve({ response: { messages: [] } }),
-              usage: Promise.resolve({}),
-              toolCalls: Promise.resolve([]),
-            };
-          }
-          return {
-            stream: (async function* () {
-              yield Object.assign({ type: 'text-delta' }, { text: 'Got it.' });
-            })(),
-            finishReason: Promise.resolve('tool-calls'),
-            finalStep: Promise.resolve({
-              response: {
-                messages: [{ role: 'assistant', content: [{ type: 'text', text: 'Got it.' }] }],
-              },
-            }),
-            usage: Promise.resolve({}),
-            toolCalls: Promise.resolve([
-              {
-                toolName: 'submit_collectdetails_data',
-                toolCallId: 'collect-1',
-                input: bookingPayload,
-              },
-            ]),
-          };
-        },
-        generateObject: async () => {
-          generateCall += 1;
-          if (generateCall === 1) {
-            return { object: { choice: '19:00' } };
-          }
-          return { object: { choice: 'Alex' } };
-        },
-      };
-    });
-
     const sessionStore = new MemoryStore();
     const sessionId = 'osc-sess';
     const runtime = createRuntime({
       agents: [agent],
       defaultAgentId: agent.id,
       sessionStore,
-      defaultModel: stubModel,
-      hostSelect: async () => ({ kind: 'enterFlow' as const, flow }),
     });
 
-    for (const input of ['Hi, I need a table', 'Table for 4 on 2026-06-12 around 7pm, name Alex']) {
+    for (const input of ['Hi, I need a table', 'Table for 4 on 2026-06-12 around 7pm, name Alex', '19:00']) {
       const handle = runtime.run({ sessionId, input });
       const errors: string[] = [];
       for await (const part of handle.events) {

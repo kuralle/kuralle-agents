@@ -4,7 +4,7 @@ import type { DecideNode } from '../types/flow.js';
 import type { ChoiceOption } from '../types/selection.js';
 import type { JSONValue, SystemModelMessage } from 'ai';
 import type { RunContext } from '../types/run-context.js';
-import { instrumentedGenerateObject } from '../runtime/channels/instrumentModelCall.js';
+import { instrumentedGenerateStructured } from '../runtime/channels/instrumentModelCall.js';
 
 /** Reserved enum member: the model declines to pick a listed choice. Never reaches `decide`. */
 export const CHOICE_NONE = '__none';
@@ -103,7 +103,7 @@ export async function resolveStructuredDecide(
   if (prepared.kind === 'immediate') return prepared.value;
   const schema = prepared.schema;
 
-  return instrumentedGenerateObject(ctx, {
+  return instrumentedGenerateStructured(ctx, {
     model: ctx.controlModel,
     schema,
     system: systemText(system),
@@ -142,7 +142,7 @@ export function prepareStructuredDecide(
 }
 
 /**
- * generateObject takes a string system prompt. Decide nodes still get the cache benefits
+ * A structured call takes a string system prompt. Decide nodes still get the cache benefits
  * that matter on this path — promptCacheKey and gateway auto-caching ride providerOptions,
  * which is provider-level and independent of message structure.
  */

@@ -1,4 +1,4 @@
-import { generateObject } from 'ai';
+import { generateStructured } from '../../runtime/channels/generateStructured.js';
 import { z } from 'zod';
 import type { LanguageModel } from 'ai';
 import type {
@@ -77,7 +77,7 @@ export function createGroundingValidator(options: GroundingValidatorOptions): Va
     async validate(input: ValidateInput): Promise<ValidateDecision> {
       let verdict: z.infer<typeof verdictSchema>;
       try {
-        const { object } = await generateObject({
+        const { object } = await generateStructured({
           model: options.model,
           schema: verdictSchema,
           temperature: 0,

@@ -1,9 +1,10 @@
-import { generateObject, type LanguageModel, type LanguageModelUsage } from 'ai';
+import type { LanguageModel, LanguageModelUsage } from 'ai';
 import type { RunContext } from '../../types/run-context.js';
+import { generateStructured } from './generateStructured.js';
 import { addTurnUsage, languageModelId } from './turnUsage.js';
 import { persistTurnUsageFromTurn } from '../turnTokenUsage.js';
 
-export interface InstrumentedGenerateObjectOptions<T> {
+export interface InstrumentedGenerateStructuredOptions<T> {
   model: LanguageModel;
   schema: import('zod').ZodType<T>;
   system?: string;
@@ -18,12 +19,12 @@ export interface InstrumentedGenerateObjectOptions<T> {
 }
 
 /**
- * Wraps `generateObject` with `model-call-start` / `model-call-end` events so
+ * Wraps `generateStructured` with `model-call-start` / `model-call-end` events so
  * control-path model calls are visible in traces and token reconciliation.
  */
-export async function instrumentedGenerateObject<T>(
+export async function instrumentedGenerateStructured<T>(
   ctx: Pick<RunContext, 'emit' | 'abortSignal'> & Partial<Pick<RunContext, 'runState' | 'runStore'>>,
-  options: InstrumentedGenerateObjectOptions<T>,
+  options: InstrumentedGenerateStructuredOptions<T>,
 ): Promise<T> {
   const callId = crypto.randomUUID();
   const modelId = languageModelId(options.model);
@@ -51,8 +52,8 @@ export async function instrumentedGenerateObject<T>(
     };
     const { object, usage } =
       options.prompt !== undefined
-        ? await generateObject({ ...base, prompt: options.prompt })
-        : await generateObject({ ...base, messages: options.messages ?? [] });
+        ? await generateStructured({ ...base, prompt: options.prompt })
+        : await generateStructured({ ...base, messages: options.messages ?? [] });
     stepUsage = usage;
     ctx.emit({
       channel: 'internal',

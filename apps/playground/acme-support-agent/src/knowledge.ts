@@ -17,7 +17,7 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { readFileSync, existsSync } from 'fs';
 import { google } from '@ai-sdk/google';
-import { generateObject } from 'ai';
+import { generateText, Output } from 'ai';
 import { z } from 'zod';
 import {
   AiSdkEmbedder,
@@ -91,14 +91,14 @@ const multiHopRetriever: Retriever = new MultiHopRetriever({
   retriever: fusionRetriever,
   decompose: async (query: string): Promise<string[]> => {
     try {
-      const { object } = await generateObject({
+      const { output: object } = await generateText({
         model: decomposer,
-        schema: z.object({
+        output: Output.object({ schema: z.object({
           queries: z.array(z.string()).min(1).max(3).describe(
             'Independent search queries. Return 1 query if the question is about a single topic. ' +
             'Return 2-3 queries if the question spans multiple topics (e.g., a product AND a policy).',
           ),
-        }),
+        }) }),
         system: 'Decompose the user question into 1-3 independent search queries for a customer support knowledge base. ' +
           'Each query should retrieve a different piece of information. ' +
           'If the question is about a single topic, return just that one query.',
@@ -134,11 +134,11 @@ if (compiledKnowledge) {
 // Text agents: runs inline. Voice agents: background signal only.
 
 async function reformulate(query: string, results: RetrievalResult[]): Promise<string> {
-  const { object } = await generateObject({
+  const { output: object } = await generateText({
     model: decomposer,
-    schema: z.object({
+    output: Output.object({ schema: z.object({
       reformulatedQuery: z.string().describe('A clearer, more specific search query'),
-    }),
+    }) }),
     system: 'The original search query returned low-quality results from an Acme Corp knowledge base. ' +
       'Reformulate it to be more specific and likely to match relevant documents. ' +
       'The knowledge base contains: product info (Pro, Enterprise, Starter, Widget X100, Cloud Backup), ' +

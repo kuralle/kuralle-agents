@@ -2,7 +2,7 @@
 
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { generateObject, type ModelMessage } from 'ai';
+import { type ModelMessage, generateText, Output } from 'ai';
 import { z } from 'zod';
 import { defineAgent } from '../../src/authoring/defineAgent.js';
 import { buildToolSet, defineTool } from '../../src/tools/effect/defineTool.js';
@@ -49,9 +49,9 @@ class BackgroundJudge {
   async analyze(history: ModelMessage[], latestResponse: string): Promise<void> {
     try {
       const transcript = history.map((m) => `${m.role.toUpperCase()}: ${typeof m.content === 'string' ? m.content : JSON.stringify(m.content)}`).join('\n');
-      const { object } = await generateObject({
+      const { output: object } = await generateText({
         model: judgeModel,
-        schema: evaluationSchema,
+        output: Output.object({ schema: evaluationSchema }),
         system: this.prompt,
         prompt: `Analyze the interview so far.\n\nConversation:\n${transcript}`,
         temperature: 0.4,

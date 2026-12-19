@@ -6,7 +6,7 @@ import type { Flow } from '../types/flow.js';
 /** Result shape emitted by the `enter_flow` control tool. `classifyControl`
  *  recognizes it and turns it into a `TurnControl{ type: 'enterFlow' }`, so the
  *  host loop enters the named flow — routing folded into the speaking turn
- *  instead of a separate upfront `generateObject` selector. */
+ *  instead of a separate upfront selector call. */
 export interface EnterFlowResult {
   __enterFlow: true;
   flowName: string;

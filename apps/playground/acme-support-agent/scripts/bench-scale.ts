@@ -15,7 +15,7 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { readFileSync, existsSync, mkdirSync, rmSync } from 'fs';
 import { google } from '@ai-sdk/google';
-import { generateObject } from 'ai';
+import { generateText, Output } from 'ai';
 import { z } from 'zod';
 import {
   AiSdkEmbedder,
@@ -237,9 +237,9 @@ async function runScale(totalDocs: number, coreDocs: Document[]) {
   });
 
   const decompose = async (q: string) => {
-    const { object } = await generateObject({
+    const { output: object } = await generateText({
       model: decomposerModel,
-      schema: z.object({ queries: z.array(z.string()).min(1).max(3) }),
+      output: Output.object({ schema: z.object({ queries: z.array(z.string()).min(1).max(3) }) }),
       system: 'Decompose into 1-3 independent search queries. Single-topic → 1 query.',
       prompt: q,
     });

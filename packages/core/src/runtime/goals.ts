@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { LanguageModel, ModelMessage } from 'ai';
 import type { RunContext } from '../types/run-context.js';
-import { instrumentedGenerateObject } from './channels/instrumentModelCall.js';
+import { instrumentedGenerateStructured } from './channels/instrumentModelCall.js';
 import { userInputToText } from './userInput.js';
 
 export const GOALS_KEY = '__goals';
@@ -194,7 +194,7 @@ export async function updateGoalsFromTurn(
           )
           .join('\n');
 
-  const object = await instrumentedGenerateObject(ctx, {
+  const object = await instrumentedGenerateStructured(ctx, {
     model,
     schema: goalPatchSchema,
     temperature: 0,

@@ -1,4 +1,5 @@
-import { generateObject, type LanguageModel } from 'ai';
+import type { LanguageModel } from 'ai';
+import { generateStructured } from '../runtime/channels/generateStructured.js';
 import { z } from 'zod';
 import {
   evaluatePredicate,
@@ -58,7 +59,7 @@ export function asFlowGateJudgeProvider(
   return {
     modelId: modelIdOf(model),
     async judge({ schema, system, prompt }) {
-      const { object } = await generateObject({
+      const { object } = await generateStructured({
         model,
         schema,
         system,

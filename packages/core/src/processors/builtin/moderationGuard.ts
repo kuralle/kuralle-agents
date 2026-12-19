@@ -1,4 +1,4 @@
-import { generateObject } from 'ai';
+import { generateStructured } from '../../runtime/channels/generateStructured.js';
 import { z } from 'zod';
 import type { LanguageModel } from 'ai';
 import type { InputProcessor, OutputProcessor } from '../../types/processors.js';
@@ -40,7 +40,7 @@ async function classify(
   text: string,
   abortSignal?: AbortSignal,
 ): Promise<z.infer<typeof moderationSchema>> {
-  const { object } = await generateObject({
+  const { object } = await generateStructured({
     model,
     schema: moderationSchema,
     temperature: 0,

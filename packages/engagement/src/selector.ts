@@ -1,4 +1,4 @@
-import { generateObject, type LanguageModel } from 'ai';
+import { generateText, Output, type LanguageModel } from 'ai';
 import { z } from 'zod';
 
 import type { TemplateSelector } from './strategist.js';
@@ -29,9 +29,9 @@ export function aiTemplateSelector(model: LanguageModel): TemplateSelector {
           ? `Flow state:\n${JSON.stringify(flowState)}\n\n`
           : '';
 
-      const { object } = await generateObject({
+      const { output: object } = await generateText({
         model,
-        schema: selectionSchema,
+        output: Output.object({ schema: selectionSchema }),
         system:
           'You choose the best WhatsApp message template for a user message. ' +
           'Only pick from the listed candidates. Output schema fields only.',

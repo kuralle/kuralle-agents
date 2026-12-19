@@ -1,4 +1,5 @@
-import { generateObject, type LanguageModel } from 'ai';
+import type { LanguageModel } from 'ai';
+import { generateStructured } from '../../runtime/channels/generateStructured.js';
 import { sha256 } from '../definition/canonical.js';
 import { isNlPredicate } from '../definition/authoring.js';
 import { predicateSchema, type PathOrLiteral, type Predicate } from '../definition/predicate.js';
@@ -62,7 +63,7 @@ function asProvider(provider: NlPredicateProvider | LanguageModel): NlPredicateP
   return {
     modelId: modelIdOf(model),
     async generatePredicate({ schema, system, prompt }) {
-      const { object } = await generateObject({
+      const { object } = await generateStructured({
         model,
         schema,
         system,

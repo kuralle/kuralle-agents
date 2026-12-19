@@ -26,7 +26,7 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { readFileSync, existsSync } from 'fs';
 import { google } from '@ai-sdk/google';
-import { generateObject } from 'ai';
+import { generateText, Output } from 'ai';
 import { z } from 'zod';
 import {
   AiSdkEmbedder,
@@ -79,9 +79,9 @@ const fusionRetriever = new FusionRetriever({
 const multiHopRetriever = new MultiHopRetriever({
   retriever: fusionRetriever,
   decompose: async (query: string) => {
-    const { object } = await generateObject({
+    const { output: object } = await generateText({
       model: decomposerModel,
-      schema: z.object({ queries: z.array(z.string()).min(1).max(3) }),
+      output: Output.object({ schema: z.object({ queries: z.array(z.string()).min(1).max(3) }) }),
       system: 'Decompose into 1-3 independent search queries for a customer support KB. Single-topic → 1 query.',
       prompt: query,
     });
@@ -96,9 +96,9 @@ const qualityChecker = new RetrievalQualityChecker({
   highThreshold: 0.5,
   mediumThreshold: 0.3,
   reformulate: async (query, results) => {
-    const { object } = await generateObject({
+    const { output: object } = await generateText({
       model: decomposerModel,
-      schema: z.object({ reformulatedQuery: z.string() }),
+      output: Output.object({ schema: z.object({ reformulatedQuery: z.string() }) }),
       system: 'Reformulate this search query to better match an Acme Corp knowledge base.',
       prompt: `Original: "${query}"\nWeak results:\n${results.map(r => `- ${r.text.slice(0, 80)}`).join('\n')}`,
     });
@@ -199,9 +199,9 @@ async function main() {
   await bench(
     '6. Multi-hop decomposition (Gemini Flash)',
     async () => {
-      const { object } = await generateObject({
+      const { output: object } = await generateText({
         model: decomposerModel,
-        schema: z.object({ queries: z.array(z.string()).min(1).max(3) }),
+        output: Output.object({ schema: z.object({ queries: z.array(z.string()).min(1).max(3) }) }),
         system: 'Decompose into 1-3 independent search queries. Single-topic → 1 query.',
         prompt: MULTI_HOP,
       });

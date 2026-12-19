@@ -1,4 +1,4 @@
-import { generateObject } from 'ai';
+import { generateStructured } from '../runtime/channels/generateStructured.js';
 import { z } from 'zod';
 import type { LanguageModel } from 'ai';
 import type { TurnHandle } from '../types/stream.js';
@@ -61,7 +61,7 @@ async function nextUserTurn(
   persona: SimulatedUserPersona,
   transcript: SimulatedTranscriptTurn[],
 ): Promise<z.infer<typeof userTurnSchema>> {
-  const { object } = await generateObject({
+  const { object } = await generateStructured({
     model,
     schema: userTurnSchema,
     temperature: 0.7,
@@ -213,7 +213,7 @@ export function createJudge(options: CreateJudgeOptions): ConversationJudge {
 
   return {
     async judge(result, persona) {
-      const { object } = await generateObject({
+      const { object } = await generateStructured({
         model: options.model,
         schema: judgeSchema,
         temperature: 0,

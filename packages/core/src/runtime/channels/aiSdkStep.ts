@@ -1,6 +1,7 @@
 import { streamText } from 'ai';
 import { applyPromptCache } from '../promptCache.js';
 import { assertNoSystemRoleInModelMessages } from '../modelMessagesGuard.js';
+import { learnFromWarnings, supportedTemperature } from './generateStructured.js';
 import type { ModelStep } from './ConversationLoop.js';
 
 /** One inference. Tools are declarations only. The conversation owns their execution. */
@@ -18,7 +19,7 @@ export const aiSdkStep: ModelStep = async (request, emit) => {
     messages: cached.messages,
     tools: declarations,
     toolOrder: declarations ? Object.keys(declarations).sort() : undefined,
-    temperature,
+    temperature: supportedTemperature(model, temperature),
     abortSignal,
     providerOptions: cached.providerOptions,
   });
@@ -29,6 +30,7 @@ export const aiSdkStep: ModelStep = async (request, emit) => {
   }
   abortSignal?.throwIfAborted();
   const step = await result.finalStep;
+  learnFromWarnings(model, step.warnings);
   return {
     finishReason: step.finishReason,
     messages: step.response.messages,

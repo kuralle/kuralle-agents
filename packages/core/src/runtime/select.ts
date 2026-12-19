@@ -6,7 +6,7 @@ import type { Route } from '../types/route.js';
 import type { RunState } from './durable/types.js';
 import { availableHostFlows, collectTransferTargets } from './hostControlTools.js';
 import { findFlowByName } from '../flows/liveFlowCatalog.js';
-import { instrumentedGenerateObject } from './channels/instrumentModelCall.js';
+import { instrumentedGenerateStructured } from './channels/instrumentModelCall.js';
 import type { StreamPart } from '../types/stream.js';
 import type { RunStore } from './durable/RunStore.js';
 
@@ -102,7 +102,7 @@ export async function classifyHostTarget(options: ClassifyHostOptions): Promise<
 
   let object: z.infer<typeof guardSchema> | z.infer<typeof dispatcherSchema>;
   try {
-    object = await instrumentedGenerateObject(
+    object = await instrumentedGenerateStructured(
       {
         emit: options.emit ?? (() => {}),
         abortSignal: options.abortSignal,

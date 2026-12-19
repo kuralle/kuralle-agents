@@ -1,7 +1,7 @@
 import { z, type ZodTypeAny } from 'zod';
 import type { LanguageModel, ModelMessage } from 'ai';
 import { applyPromptCache } from '../../runtime/promptCache.js';
-import { instrumentedGenerateObject } from '../../runtime/channels/instrumentModelCall.js';
+import { instrumentedGenerateStructured } from '../../runtime/channels/instrumentModelCall.js';
 import { resolveWorkingMemoryOwner } from '../../runtime/grounding/workingMemory.js';
 import { isValidOwner } from '../blocks/ownerKey.js';
 import type { StreamPart } from '../../types/stream.js';
@@ -182,7 +182,7 @@ export async function runExtractors(options: RunExtractorsOptions): Promise<Extr
 
   let object: Record<string, unknown>;
   try {
-    object = await instrumentedGenerateObject(ctx, {
+    object = await instrumentedGenerateStructured(ctx, {
       model,
       schema,
       system: systemText(cached.system),
@@ -193,7 +193,7 @@ export async function runExtractors(options: RunExtractorsOptions): Promise<Extr
       ...(cached.providerOptions ? { providerOptions: cached.providerOptions } : {}),
     });
   } catch (err) {
-    console.warn('[Kuralle] runExtractors generateObject failed:', describeError(err));
+    console.warn('[Kuralle] runExtractors model call failed:', describeError(err));
     for (const { extractor } of runnable) {
       failures.push({ slug: extractor.slug, error: describeError(err) });
     }
