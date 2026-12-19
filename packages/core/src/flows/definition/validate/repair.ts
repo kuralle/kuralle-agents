@@ -74,6 +74,7 @@ function repairFor(
       case 'invalid-template':
         return 'set-template';
       case 'missing-reference':
+      case 'circular-reference':
       case 'invalid-reply':
       case 'duplicate-node-id':
         return 'update-node';

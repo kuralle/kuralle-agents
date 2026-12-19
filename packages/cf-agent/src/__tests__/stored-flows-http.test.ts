@@ -62,7 +62,39 @@ function setup(policy?: Policy) {
   return { store, handle, mutated: () => mutated };
 }
 
+const unknownTool = (name: string) =>
+  sampleDefinition({ name, start: 'go', nodes: [{ kind: 'action', id: 'go', tool: 'no_such_tool', next: { end: 'done' } }] });
+const opens = (name: string, flowId: string) =>
+  sampleDefinition({
+    name, start: 'ask',
+    nodes: [{
+      kind: 'collect', id: 'ask', schema: { type: 'object', properties: { x: { type: 'string' } } },
+      choices: [{ id: 'a', label: 'A', flow: { flowId, cta: 'Go' } }], next: { end: 'done' },
+    }],
+  });
+
+/** Valid on their own, but not against this agent: only registration can find these. */
+const unregistrable: Array<[string, { definition: FlowDefinition; dependencies?: FlowDefinition[] }, unknown]> = [
+  ['an unknown tool', { definition: unknownTool('refund') }, { code: 'missing-reference', path: 'nodes.0.tool' }],
+  ['an unknown tool in a dependency',
+    { definition: sampleDefinition(), dependencies: [sampleDefinition({ name: 'ok' }), unknownTool('helper')] },
+    { code: 'missing-reference', path: 'dependencies.1.nodes.0.tool' }],
+  ['flows that open each other',
+    { definition: opens('refund', 'helper'), dependencies: [opens('helper', 'refund')] },
+    { code: 'circular-reference', path: '' }],
+];
+
 describe('cf-agent stored-flows HTTP dispatcher', () => {
+  it.each(unregistrable)('returns 422 with the issue for %s', async (_name, body, issue) => {
+    const { store, handle } = setup();
+    const response = await handle(new Request('http://do/api/stored/flows', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }));
+    expect(response?.status).toBe(422);
+    expect(await response!.json()).toEqual([expect.objectContaining(issue as object)]);
+    expect(await store.list()).toHaveLength(0);
+  });
+
   it('denies a write with 403 and leaves the store unchanged', async () => {
     const { store, handle, mutated } = setup(denyWrites());
     const response = await handle(

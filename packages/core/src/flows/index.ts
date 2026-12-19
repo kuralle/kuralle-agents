@@ -78,6 +78,7 @@ export {
   choiceOptionSchema,
   validateFlowDefinition,
   assertValidFlowDefinition,
+  FlowDefinitionInvalidError,
   PREDICATE_MAX_DEPTH,
   PREDICATE_MAX_NODES,
   rehydrateFlow,

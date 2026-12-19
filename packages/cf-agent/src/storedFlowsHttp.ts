@@ -1,6 +1,8 @@
 import {
   FLOW_DEFINITION_VERSION_STATUSES,
+  FlowCycleError,
   FlowDefinitionConflictError,
+  FlowDefinitionInvalidError,
   FlowDefinitionNotFoundError,
   FlowNameConflictError,
   flowDefinitionSchema,
@@ -94,6 +96,21 @@ function issuesForDefinition(
   const issues = validateFlowDefinition(parsed.data);
   if (issues.length > 0) return { ok: false, status: 422, body: issues };
   return { ok: true, def: parsed.data };
+}
+
+/** Issues found only against the live agent (unknown tools, cycles), located in the request body. */
+function registrationIssues(error: unknown, dependencies: readonly FlowDefinition[]): FlowValidationIssue[] | null {
+  if (error instanceof FlowCycleError) return error.issues;
+  if (!(error instanceof FlowDefinitionInvalidError)) return null;
+  const index = dependencies.findIndex((def) => def.name === error.flowName);
+  return index < 0 ? error.issues : prefixIssues(error.issues, index);
+}
+
+function prefixIssues(issues: FlowValidationIssue[], dependency: number): FlowValidationIssue[] {
+  return issues.map((issue) => ({
+    ...issue,
+    path: `dependencies.${dependency}${issue.path ? `.${issue.path}` : ''}`,
+  }));
 }
 
 async function versionsForName(store: FlowDefinitionsStore, name: string): Promise<FlowDefinitionVersion[]> {
@@ -193,12 +210,7 @@ export async function dispatchStoredFlowsRequest(options: StoredFlowsHttpOptions
       const dep = issuesForDefinition(raw);
       if (!dep.ok) {
         if (dep.status === 422 && Array.isArray(dep.body)) {
-          allIssues.push(
-            ...(dep.body as FlowValidationIssue[]).map((issue) => ({
-              ...issue,
-              path: `dependencies.${index}${issue.path ? `.${issue.path}` : ''}`,
-            })),
-          );
+          allIssues.push(...prefixIssues(dep.body as FlowValidationIssue[], index));
         } else {
           return Response.json(dep.body, { status: dep.status });
         }
@@ -224,6 +236,8 @@ export async function dispatchStoredFlowsRequest(options: StoredFlowsHttpOptions
       const { runtime, agentId } = await options.runtimeForWrite();
       await runtime.addDynamicFlows(defs, { agentId, store: options.store, replace });
     } catch (error) {
+      const issues = registrationIssues(error, dependencies);
+      if (issues) return Response.json(issues, { status: 422 });
       return mutationError(error);
     }
     options.onMutated?.();

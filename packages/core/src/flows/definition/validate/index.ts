@@ -43,10 +43,22 @@ export function validateFlowDefinition(
   );
 }
 
+/** A definition cannot run as written. `issues` is what `validateFlowDefinition` reports. */
+export class FlowDefinitionInvalidError extends Error {
+  readonly name = 'FlowDefinitionInvalidError';
+
+  constructor(
+    readonly flowName: string,
+    readonly issues: FlowValidationIssue[],
+  ) {
+    super(
+      `Flow definition "${flowName}" failed validation with ${issues.length} issue(s):\n${formatFlowValidationIssues(issues)}`,
+    );
+  }
+}
+
 export function assertValidFlowDefinition(def: FlowDefinition, index: FlowRegistryIndex = {}): void {
   const issues = validateFlowDefinition(def, index);
   if (issues.length === 0) return;
-  throw new Error(
-    `Flow definition "${def.name}" failed validation with ${issues.length} issue(s):\n${formatFlowValidationIssues(issues)}`,
-  );
+  throw new FlowDefinitionInvalidError(def.name, issues);
 }

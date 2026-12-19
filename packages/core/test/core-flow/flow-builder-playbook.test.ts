@@ -21,6 +21,7 @@ const ISSUE_CODES = [
   'invalid-reply',
   'inline-transition-target',
   'missing-reference',
+  'circular-reference',
   'invalid-predicate-reference',
   'incompatible-schema',
   'invalid-template',

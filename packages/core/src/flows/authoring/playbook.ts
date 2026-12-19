@@ -176,6 +176,12 @@ Bad: \`next\` holding another node body. Good: \`"next": { "goto": "ask" }\`.
 
 Bad: \`"tool": "clerk"\` when \`clerk\` is an agent. Good: \`"tool": "lookup"\` from the tool catalog; hand off with \`{ "handoff": "clerk" }\`.
 
+### circular-reference
+
+Flows saved together open each other through choice flow ids, directly or through another flow. Repair: \`update-node\` — drop one of those choices so the flows form a chain.
+
+Bad: \`refund\` offers a choice that opens \`exchange\`, and \`exchange\` offers one that opens \`refund\`. Good: only \`refund\` opens \`exchange\`.
+
 ### invalid-predicate-reference
 
 A predicate path is malformed, uses an unknown root, names a node that has not preceded this one, or does not exist in the known schema. Repair: \`set-predicate\` — use a \`legalSources\` path.

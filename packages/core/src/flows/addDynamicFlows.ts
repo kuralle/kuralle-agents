@@ -6,7 +6,11 @@ import { compileAuthoringPredicates } from './authoring/compileAuthoringPredicat
 import type { NlPredicateProvider } from './authoring/compileNlPredicate.js';
 import type { AuthoringFlowDefinition } from './definition/authoring.js';
 import { rehydrateFlow } from './definition/rehydrate.js';
-import { assertValidFlowDefinition, validateFlowDefinition } from './definition/validate/index.js';
+import {
+  assertValidFlowDefinition,
+  FlowDefinitionInvalidError,
+  validateFlowDefinition,
+} from './definition/validate/index.js';
 import { formatFlowValidationIssues } from './definition/validate/format.js';
 import { walkFlowDefinition } from './definition/validate/walk.js';
 import type { FlowRegistryIndex, FlowRegistrySchemas } from './definition/validate/types.js';
@@ -151,22 +155,15 @@ export async function registerDynamicFlowBundle(
 ): Promise<Flow[]> {
   const compiled: FlowDefinition[] = [];
   const provenances = new Map<string, { modelId: string; promptHash: string; compilerVersion: string }>();
-  const compileFailures: string[] = [];
   for (const def of options.defs) {
     const result = await compileAuthoringPredicates(structuredClone(def), options.compiler);
     if (result.issues.length > 0) {
-      compileFailures.push(
-        `Flow definition "${def.name}" failed validation with ${result.issues.length} issue(s):\n${formatFlowValidationIssues(result.issues)}`,
-      );
-      continue;
+      throw new FlowDefinitionInvalidError(def.name, result.issues);
     }
     compiled.push(result.definition);
     if (result.provenance) {
       provenances.set(def.name, result.provenance);
     }
-  }
-  if (compileFailures.length > 0) {
-    throw new Error(compileFailures.join('\n'));
   }
   const cloned = compiled;
   const replace = options.replace === true;

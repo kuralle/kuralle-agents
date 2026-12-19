@@ -1,7 +1,9 @@
 import { Hono, type Context } from 'hono';
 import {
   FLOW_DEFINITION_VERSION_STATUSES,
+  FlowCycleError,
   FlowDefinitionConflictError,
+  FlowDefinitionInvalidError,
   FlowDefinitionNotFoundError,
   FlowNameConflictError,
   flowDefinitionSchema,
@@ -145,6 +147,21 @@ function issuesForDefinition(raw: unknown): { ok: true; def: FlowDefinition } | 
   return { ok: true, def: parsed.data };
 }
 
+/** Issues found only against the live agent (unknown tools, cycles), located in the request body. */
+function registrationIssues(error: unknown, dependencies: readonly FlowDefinition[]): FlowValidationIssue[] | null {
+  if (error instanceof FlowCycleError) return error.issues;
+  if (!(error instanceof FlowDefinitionInvalidError)) return null;
+  const index = dependencies.findIndex((def) => def.name === error.flowName);
+  return index < 0 ? error.issues : prefixIssues(error.issues, index);
+}
+
+function prefixIssues(issues: FlowValidationIssue[], dependency: number): FlowValidationIssue[] {
+  return issues.map((issue) => ({
+    ...issue,
+    path: `dependencies.${dependency}${issue.path ? `.${issue.path}` : ''}`,
+  }));
+}
+
 async function versionsForName(store: FlowDefinitionsStore, name: string): Promise<FlowDefinitionVersion[]> {
   const [active, superseded, archived] = await Promise.all([
     store.list({ name, status: 'active' }),
@@ -224,12 +241,7 @@ export function createStoredFlowsRouter(options: CreateStoredFlowsRouterOptions)
       const dep = issuesForDefinition(raw);
       if (!dep.ok) {
         if (dep.status === 422 && Array.isArray(dep.body)) {
-          allIssues.push(
-            ...(dep.body as FlowValidationIssue[]).map((issue) => ({
-              ...issue,
-              path: `dependencies.${index}${issue.path ? `.${issue.path}` : ''}`,
-            })),
-          );
+          allIssues.push(...prefixIssues(dep.body as FlowValidationIssue[], index));
         } else {
           return c.json(dep.body, dep.status);
         }
@@ -255,6 +267,8 @@ export function createStoredFlowsRouter(options: CreateStoredFlowsRouterOptions)
     try {
       await runtime.addDynamicFlows(defs, { agentId, store, replace });
     } catch (error) {
+      const issues = registrationIssues(error, dependencies);
+      if (issues) return c.json(issues, 422);
       const mapped = mutationStatus(error);
       return c.json(mapped.body, mapped.status);
     }

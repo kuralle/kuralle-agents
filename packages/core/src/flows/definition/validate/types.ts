@@ -10,6 +10,7 @@ export type FlowValidationIssueCode =
   | 'invalid-reply'
   | 'inline-transition-target'
   | 'missing-reference'
+  | 'circular-reference'
   | 'invalid-predicate-reference'
   | 'incompatible-schema'
   | 'invalid-template'

@@ -498,6 +498,7 @@ export {
   predicateSchema,
   validateFlowDefinition,
   assertValidFlowDefinition,
+  FlowDefinitionInvalidError,
   rehydrateFlow,
   toStorableFlow,
   resolveMapping,

@@ -60,6 +60,7 @@ export type {
 export {
   validateFlowDefinition,
   assertValidFlowDefinition,
+  FlowDefinitionInvalidError,
   PREDICATE_MAX_DEPTH,
   PREDICATE_MAX_NODES,
 } from './validate/index.js';

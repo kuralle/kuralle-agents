@@ -1,5 +1,6 @@
 import type { AgentConfig } from '../types/agentConfig.js';
 import type { Flow } from '../types/flow.js';
+import type { FlowValidationIssue } from './definition/validate/types.js';
 import type { RunState } from '../runtime/durable/types.js';
 import { addSystemNote } from '../runtime/systemNotes.js';
 import { readInternalState, withInternalState } from '../runtime/internalRunState.js';
@@ -41,9 +42,11 @@ export class FlowNameConflictError extends Error {
 
 export class FlowCycleError extends Error {
   readonly name = 'FlowCycleError';
+  readonly issues: FlowValidationIssue[];
 
   constructor() {
     super('Circular nested-flow references in bundle');
+    this.issues = [{ code: 'circular-reference', path: '', message: this.message }];
   }
 }
 
