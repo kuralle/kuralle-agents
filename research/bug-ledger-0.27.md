@@ -22,7 +22,7 @@ Evidence: **R** = reproduced by running it. **S** = found by reading the source.
 | 13 | rag | `KnowledgeFs` finds nothing through a shared keyword index | medium | R | fixed |
 | 14 | hono-server | Saving a flow with an unknown tool returns 500 | low | R | fixed |
 | 15 | core, engagement | Control calls use deprecated `generateObject` and send a temperature the model ignores | low | R | open |
-| 16 | core | The `composePolicies` contract contradicts its code | low | S | open |
+| 16 | core | The `composePolicies` contract contradicts its code | low | S | fixed |
 
 ## Order
 

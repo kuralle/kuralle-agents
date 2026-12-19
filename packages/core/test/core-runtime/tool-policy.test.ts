@@ -79,6 +79,18 @@ describe('tool policy', () => {
     );
   });
 
+  it('asks with the first asking policy, and denies if any policy denies', async () => {
+    const ask = (title: string): Policy => ({ decide: () => ({ kind: 'ask', title }) });
+    const deny: Policy = { decide: () => ({ kind: 'deny', reason: 'locked' }) };
+    const decide = (...policies: Policy[]) =>
+      composePolicies(...policies).decide({ toolName: 't', args: {} });
+
+    expect(await decide(ask('Over the cap'), ask('Approve tool: t'))).toEqual({ kind: 'ask', title: 'Over the cap' });
+    expect(await decide(ask('Approve tool: t'), ask('Over the cap'))).toEqual({ kind: 'ask', title: 'Approve tool: t' });
+    expect(await decide(ask('Over the cap'), deny)).toEqual({ kind: 'deny', reason: 'locked' });
+    expect(await decide(deny, ask('Over the cap'))).toEqual({ kind: 'deny', reason: 'locked' });
+  });
+
   it('a policy denial reaches the model as a readable result, not a crash', async () => {
     // Reuses the approval-denied path deliberately: "was not approved, do not retry" is the
     // correct instruction for a rule as well as for a human saying no.

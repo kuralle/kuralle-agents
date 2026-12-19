@@ -57,9 +57,9 @@ export function readOnlyPolicy(mutatingTools: readonly string[]): Policy {
 }
 
 /**
- * First policy to return a non-allow decision wins, in order. `deny` from an earlier policy
- * is not overridable by a later one — a composed policy can only ever be more restrictive
- * than its parts, which is the property that makes composition safe to reason about.
+ * A `deny` from any policy wins. Otherwise the first policy to `ask` decides what the human
+ * is shown. Order never loosens the result: a composed policy is at least as restrictive as
+ * each of its parts, which is the property that makes composition safe to reason about.
  */
 export function composePolicies(...policies: readonly Policy[]): Policy {
   return {
@@ -68,7 +68,7 @@ export function composePolicies(...policies: readonly Policy[]): Policy {
       for (const policy of policies) {
         const decision = await policy.decide(req);
         if (decision.kind === 'deny') return decision;
-        if (decision.kind === 'ask') pending = decision;
+        if (decision.kind === 'ask' && pending.kind === 'allow') pending = decision;
       }
       return pending;
     },
