@@ -24,7 +24,7 @@ class EnteringDriver extends TextDriver {
 /** A two-menu flow, and what the customer sees on each turn. */
 function helpdesk() {
   const decided: unknown[] = [];
-  const done = reply({ id: 'done', response: () => 'All set.', next: () => ({ end: 'done' }) });
+  const done = reply({ id: 'done', instructions: '', response: () => 'All set.', next: () => ({ end: 'done' }) });
   const plan = decide({
     id: 'plan', instructions: 'Which plan?', choices: PLANS,
     schema: z.object({ choice: z.string() }), decide: () => done,

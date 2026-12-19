@@ -16,7 +16,7 @@ Evidence: **R** = reproduced by running it. **S** = found by reading the source.
 | 7 | engagement | The interactive renderer replaces text with the menu | high | R | fixed |
 | 8 | core | A menu the user already answered is sent again | medium | R | fixed |
 | 9 | core | An input that matches no choice ends the flow | medium | R | fixed |
-| 10 | messaging-meta, core | Example servers misroute every choice | medium | R | open |
+| 10 | messaging-meta, core | Example servers misroute every choice | medium | R | fixed |
 | 11 | widget | The widget never reports streaming and never queues messages | medium | S | open |
 | 12 | core | Completed runs stay `running` | medium | R | open |
 | 13 | rag | `KnowledgeFs` finds nothing through a shared keyword index | medium | R | fixed |

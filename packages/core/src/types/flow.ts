@@ -179,10 +179,14 @@ export function action(node: Omit<ActionNode, 'kind'>): ActionNode {
   return { kind: 'action', ...node };
 }
 
-export function decide(
-  node: Omit<DecideNode, 'kind' | 'confirmGate'> & Required<Pick<DecideNode, 'schema' | 'decide'>>,
+/** `decide` receives the output of `schema`: for a choice field, `data.choice`, not the id itself. */
+export function decide<T>(
+  node: Omit<DecideNode, 'kind' | 'confirmGate' | 'schema' | 'decide'> & {
+    schema: StandardSchemaV1<unknown, T>;
+    decide: (data: NoInfer<T>, state: FlowState) => Transition | Promise<Transition>;
+  },
 ): DecideNode {
-  return { kind: 'decide', ...node };
+  return { kind: 'decide', ...node } as DecideNode;
 }
 
 export function confirmGate(node: ConfirmGate & {

@@ -42,11 +42,11 @@ const triageNode = withChoices(
     id: 'triage',
     instructions: 'How can we help?',
     schema: TriageSchema,
-    decide: (sel) => {
-      if (sel === 'billing') {
+    decide: ({ choice }) => {
+      if (choice === 'billing') {
         return billingNode;
       }
-      if (sel === 'agent') {
+      if (choice === 'agent') {
         return { escalate: 'support' };
       }
       return endNode;
