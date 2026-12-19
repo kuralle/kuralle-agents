@@ -39,6 +39,7 @@ import { evaluateFlowGates } from './evaluateGates.js';
 import type { FlowEndPayload } from '../types/stream.js';
 import { persistTurnUsageFromTurn } from '../runtime/turnTokenUsage.js';
 import { isApprovalDenial, isControlFlowSignal, isRecoverableToolError } from '../runtime/controlFlowSignal.js';
+import { isUnmatchedChoice } from './choiceMatch.js';
 import { emitInteractiveOnNodeEnter } from './emitInteractive.js';
 import { appendConversationAudit } from '../audit/record.js';
 import {
@@ -238,6 +239,9 @@ async function dispatchNode(
     // This decide consumes the turn's input for its decision.
     ctx.turnInputConsumed = true;
     const structured = await driver.runStructured(node, ctx);
+    if (isUnmatchedChoice(node, structured)) {
+      return { kind: 'stay' };
+    }
     return normalizeTransition(await node.decide(structured, state));
   }
 

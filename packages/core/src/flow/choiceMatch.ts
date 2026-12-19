@@ -6,7 +6,7 @@ import type { JSONValue, SystemModelMessage } from 'ai';
 import type { RunContext } from '../types/run-context.js';
 import { instrumentedGenerateObject } from '../runtime/channels/instrumentModelCall.js';
 
-/** Reserved enum member: model declines to pick a listed choice (→ author stay/unmatched). */
+/** Reserved enum member: the model declines to pick a listed choice. Never reaches `decide`. */
 export const CHOICE_NONE = '__none';
 
 function normalize(raw: string): string {
@@ -81,6 +81,18 @@ export function matchChoiceFromInput(input: string, choices: ChoiceOption[]): st
   return undefined;
 }
 
+function usesConstrainedChoices(node: DecideNode): boolean {
+  return (node.choices?.length ?? 0) > 0 && isChoiceFieldSchema(node.schema);
+}
+
+/** Whether the user's input picked none of the node's choices, so there is nothing to decide yet. */
+export function isUnmatchedChoice(node: DecideNode, decision: unknown): boolean {
+  return (
+    usesConstrainedChoices(node) &&
+    (decision as { choice?: unknown } | null)?.choice === CHOICE_NONE
+  );
+}
+
 export async function resolveStructuredDecide(
   node: DecideNode,
   ctx: RunContext,
@@ -113,9 +125,8 @@ export function prepareStructuredDecide(
   ctx: Pick<RunContext, 'runState'>,
 ): PreparedStructuredDecision {
   const schema = node.schema as z.ZodType;
-  const useConstrainedChoices = (node.choices?.length ?? 0) > 0 && isChoiceFieldSchema(schema);
 
-  if (!useConstrainedChoices) {
+  if (!usesConstrainedChoices(node)) {
     return { kind: 'model', schema };
   }
 
