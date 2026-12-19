@@ -9,11 +9,12 @@ import { collect, defineFlow } from '../../src/types/flow.js';
 import { mockV3GenerateResult, mockV3StreamResult } from '../helpers/mockLanguageModelV3Results.js';
 
 const warnings: Array<{ type: string }> = [];
+const sdk = globalThis as { AI_SDK_LOG_WARNINGS?: unknown };
 beforeEach(() => {
   warnings.length = 0;
-  (globalThis as any).AI_SDK_LOG_WARNINGS = (event: { warnings: typeof warnings }) => warnings.push(...event.warnings);
+  sdk.AI_SDK_LOG_WARNINGS = (event: { warnings: typeof warnings }) => warnings.push(...event.warnings);
 });
-afterEach(() => { delete (globalThis as any).AI_SDK_LOG_WARNINGS; });
+afterEach(() => { delete sdk.AI_SDK_LOG_WARNINGS; });
 
 /** Like a hosted reasoning model: ignores temperature, and says so each time one is sent. */
 function model(modelId: string, supportsTemperature: boolean, json = '{"scores":[],"summary":"ok"}') {

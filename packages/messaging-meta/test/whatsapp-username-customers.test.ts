@@ -4,7 +4,7 @@ import type { InboundMessage, StatusUpdate } from '@kuralle-agents/messaging';
 import type { HandlerDispatchError } from '../src/base-client.ts';
 import { createWhatsAppClient } from '../src/whatsapp/index.ts';
 
-const sent: any[] = [];
+const sent: unknown[] = [];
 const graph = Bun.serve({
   port: 0,
   async fetch(request) {

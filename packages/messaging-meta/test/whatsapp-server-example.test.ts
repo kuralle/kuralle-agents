@@ -5,11 +5,16 @@ import { InMemoryWindowStore } from '@kuralle-agents/messaging';
 import { createWhatsAppServerApp } from '../examples/whatsapp-server/app.ts';
 import { createWhatsAppClient } from '@kuralle-agents/messaging-meta/whatsapp';
 
-const sent: any[] = [];
+interface GraphMessage {
+  type?: string;
+  text?: { body: string };
+  interactive?: { action: { buttons: Array<{ reply: { title: string } }> } };
+}
+const sent: GraphMessage[] = [];
 const graph = Bun.serve({
   port: 0,
   async fetch(request) {
-    const body: any = await request.json();
+    const body = (await request.json()) as GraphMessage;
     if (body.type) sent.push(body);
     return Response.json({ messages: [{ id: `wamid.${sent.length}` }] });
   },
@@ -71,7 +76,7 @@ it('shows the WhatsApp example menu and routes a tap on Billing to billing', asy
 
   const menu = await deliver({ id: '1', type: 'text', text: { body: 'hi there' } });
   expect(menu).toHaveLength(1);
-  expect(menu[0].interactive.action.buttons.map((b: any) => b.reply.title)).toEqual([
+  expect(menu[0]?.interactive?.action.buttons.map((b) => b.reply.title)).toEqual([
     'Billing', 'Support', 'Talk to a human',
   ]);
 

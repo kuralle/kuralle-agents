@@ -6,13 +6,14 @@ import { createWhatsAppClient } from '../src/whatsapp/index.ts';
 import { encodeMetaThreadId, resolveMetaAddress } from '../src/thread-id.ts';
 
 /** Stand-in for the Graph API: records what the client really puts on the wire. */
-const sent: Array<{ path: string; body: any }> = [];
+type SentBody = { to?: string; recipient?: { id: string } };
+const sent: Array<{ path: string; body: SentBody }> = [];
 const graph = Bun.serve({
   port: 0,
   async fetch(request) {
     const path = new URL(request.url).pathname.replace(/^\/v[\d.]+/, '');
     const json = request.headers.get('content-type')?.includes('json');
-    sent.push({ path, body: json ? await request.json() : undefined });
+    sent.push({ path, body: json ? ((await request.json()) as SentBody) : {} });
     if (path.endsWith('/media')) return Response.json({ id: `media-${sent.length}` });
     return Response.json({ messages: [{ id: 'wamid.1' }], message_id: 'mid.1', recipient_id: 'x' });
   },
@@ -37,7 +38,7 @@ const BUTTONS = {
 const IMAGE = { type: 'image' as const, mimeType: 'image/png', data: 'https://example.com/a.png' };
 
 async function inboundThread(
-  client: { onMessage: any; handleWebhook(r: Request): Promise<Response> },
+  client: { onMessage(handler: (message: { threadId: string }) => Promise<void>): unknown; handleWebhook(r: Request): Promise<Response> },
   payload: unknown,
 ): Promise<string> {
   const body = JSON.stringify(payload);
@@ -110,7 +111,7 @@ describe('replying to an inbound thread', () => {
     await client.sendMedia(thread, IMAGE);
     await client.sendTypingIndicator(thread);
     await client.markAsRead(thread);
-    expect(sent.map((s) => [s.path, s.body.recipient.id])).toEqual(
+    expect(sent.map((s) => [s.path, s.body.recipient?.id])).toEqual(
       Array.from({ length: 5 }, () => [`/${business}/messages`, user]),
     );
   });
