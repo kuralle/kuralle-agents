@@ -29,11 +29,6 @@ interface HttpTarget {
   auth?: Auth;
 }
 
-function pickTimeout(opts?: SendOptions): number {
-  if (opts?.abortSignal) return DEFAULT_TIMEOUT_MS;
-  return DEFAULT_TIMEOUT_MS;
-}
-
 /**
  * Wrap a stateless chat response in a local envelope.
  *
@@ -97,7 +92,7 @@ export class HttpSession implements Session {
     if (this.activeAbort) {
       this.activeAbort.abort(reason);
       this.activeAbort = null;
-      return;
+      if (!this.target.agentName) return;
     }
     if (!this.target.agentName) {
       throw new Error('cancel() requires an agent name on the HTTP target.');
@@ -183,11 +178,14 @@ export class HttpSession implements Session {
     };
     opts?: SendOptions;
   }): AsyncGenerator<LoggedEvent> {
-    const timeoutMs = pickTimeout(input.opts);
+    const timeout = AbortSignal.timeout(DEFAULT_TIMEOUT_MS);
+    const signal = input.opts?.abortSignal ? AbortSignal.any([input.opts.abortSignal, timeout]) : timeout;
     const headers: Record<string, string> = {
       ...authHeaders(this.target.auth),
       'content-type': 'application/json',
     };
+
+    if (!input.resume && input.opts?.idempotencyKey) headers['idempotency-key'] = input.opts.idempotencyKey;
 
     const request = async (path: string, body: unknown, requestHeaders = headers) => fetch(
       `${this.target.url}${path}`,
@@ -195,7 +193,7 @@ export class HttpSession implements Session {
         method: 'POST',
         headers: requestHeaders,
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal,
       },
     );
 
@@ -302,10 +300,12 @@ export class HttpSession implements Session {
   }): TurnResponse {
     const abort = new AbortController();
     this.activeAbort = abort;
-    if (input.opts?.abortSignal) {
-      input.opts.abortSignal.addEventListener('abort', () => abort.abort(), { once: true });
-    }
-    return createTurnResponse(this.executeTurnEvents(input), this.id);
+    const abortSignal = input.opts?.abortSignal
+      ? AbortSignal.any([abort.signal, input.opts.abortSignal])
+      : abort.signal;
+    return createTurnResponse(this.executeTurnEvents({
+      ...input, opts: { ...input.opts, abortSignal },
+    }), this.id);
   }
 }
 

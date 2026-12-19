@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import type { ModelMessage } from 'ai';
-import type { StreamPart, RuntimeLike, TurnHandle } from '@kuralle-agents/core';
+import { settledTurnEvents, type StreamPart, type RuntimeLike, type TurnHandle } from '@kuralle-agents/core';
 import crypto from 'node:crypto';
 import { runInputErrorBody, runInputErrorStatus } from './runInputErrors.js';
 
@@ -273,7 +273,7 @@ async function collectTurn(
   let finishReason: 'stop' | 'tool_calls' = 'stop';
   let stopEarly = false;
 
-  for await (const part of handle.events) {
+  for await (const part of settledTurnEvents(handle)) {
     if (stopEarly) continue;
     if (part.type === 'text-delta') {
       text += part.payload.delta;
@@ -295,7 +295,6 @@ async function collectTurn(
     }
   }
 
-  await handle.catch(() => {});
   return { text, toolCalls, finishReason };
 }
 
@@ -376,6 +375,7 @@ async function handleChatCompletions(
   try {
     handle = opts.runtime.run({
       abortSignal: c.req.raw.signal,
+      idempotencyKey: c.req.header('idempotency-key'),
       sessionId,
       input,
       userId: typeof body.user === 'string' ? body.user : undefined,
@@ -422,7 +422,7 @@ async function handleChatCompletions(
     let stopEarly = false;
 
     try {
-      for await (const part of handle.events) {
+      for await (const part of settledTurnEvents(handle)) {
         if (stopEarly) continue;
         if (part.type === 'text-delta') {
           if (!part.payload.delta) continue;
@@ -447,24 +447,13 @@ async function handleChatCompletions(
           stopEarly = true;
         }
       }
-    } catch (err) {
-      await handle.catch(() => {});
-      await writeChunk({}, 'stop');
-      if (includeUsage) {
-        const usage = estimateUsage(body.messages, completionText);
-        await stream.writeSSE({
-          data: JSON.stringify({
-            ...baseChunk,
-            choices: [],
-            usage,
-          }),
-        });
-      }
+    } catch {
+      await stream.writeSSE({
+        data: JSON.stringify({ error: { message: 'Turn failed', type: 'server_error' } }),
+      });
       await stream.writeSSE({ data: '[DONE]' });
       return;
     }
-
-    await handle.catch(() => {});
 
     await writeChunk({}, finishReason);
 
@@ -505,6 +494,9 @@ async function handleChatCompletions(
       usage,
     });
   } catch (error) {
+    if (runInputErrorStatus(error) === 500) {
+      return openAIError(c, 500, 'Turn failed', 'server_error', 'turn_failed');
+    }
     return openAIError(
       c,
       runInputErrorStatus(error),

@@ -31,6 +31,7 @@ function assistantText(events: LoggedEvent[]): string {
 describe('hosted HTTP transport', () => {
   it('takes a JSON turn through the stable /api/chat contract', async () => {
     const server = createServer(async (request, response) => {
+      expect(request.headers['idempotency-key']).toBe('order-1');
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
       const body = JSON.parse(Buffer.concat(chunks).toString()) as { sessionId: string; message: string };
@@ -41,7 +42,7 @@ describe('hosted HTTP transport', () => {
     try {
       const client = createClient({ kind: 'http', url: origin });
       const session = client.sessions.attach('s-1');
-      const turn = await session.send('hello');
+      const turn = await session.send('hello', { idempotencyKey: 'order-1' });
       const events = await collectEvents(turn);
       const result = await turn.result();
       expect(session.id).toBe('s-1');

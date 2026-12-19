@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import {
   sanitizePart,
+  settledTurnEvents,
   shouldEmit,
   type Runtime,
   type StreamEventFilter,
@@ -46,6 +47,7 @@ export function createKuralleSseChatRouter({
     const sessionId = body.sessionId ?? crypto.randomUUID();
     const handle: TurnHandle = runtime.run({
       abortSignal: c.req.raw.signal,
+      idempotencyKey: c.req.header('idempotency-key'),
       sessionId,
       input: body.message,
       userId: body.userId,
@@ -53,18 +55,20 @@ export function createKuralleSseChatRouter({
 
     const encoder = new TextEncoder();
 
+    let cancelled = false;
     const filtered = new ReadableStream({
       async start(controller) {
         try {
-          for await (const part of handle.events) {
+          for await (const part of settledTurnEvents(handle)) {
+            if (cancelled) return;
             if (!shouldEmit(part, streamFilter)) continue;
             const safe = sanitizePart(part);
             const payload = `data: ${JSON.stringify(safe)}\n\n`;
             controller.enqueue(encoder.encode(payload));
           }
-          await handle;
-          controller.close();
+          if (!cancelled) controller.close();
         } catch (error) {
+          if (cancelled) return;
           const message =
             streamFilter === 'all'
               ? (error as Error).message
@@ -77,9 +81,11 @@ export function createKuralleSseChatRouter({
             })}\n\n`),
           );
           controller.close();
-        } finally {
-          void handle.catch(() => {});
         }
+      },
+      cancel() {
+        cancelled = true;
+        handle.cancel('SSE disconnected');
       },
     });
 

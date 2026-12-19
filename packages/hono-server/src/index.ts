@@ -4,6 +4,7 @@ import { streamSSE } from 'hono/streaming';
 import type { Context, Handler } from 'hono';
 import {
   harnessToUIMessageStream,
+  settledTurnEvents,
   sanitizePart,
   shouldEmit,
   userInputToText,
@@ -293,8 +294,7 @@ async function* iterateRuntimeParts(
     ...opts,
     sessionId: opts.sessionId ?? crypto.randomUUID(),
   });
-  yield* handle.events;
-  await handle;
+  yield* settledTurnEvents(handle);
 }
 
 const collectResponse = async (
@@ -302,12 +302,13 @@ const collectResponse = async (
   message: string,
   abortSignal: AbortSignal,
   sessionId?: string,
-  userId?: string
+  userId?: string,
+  idempotencyKey?: string,
 ): Promise<{ sessionId: string; response: string }> => {
   let response = '';
   let resolvedSessionId = sessionId ?? '';
 
-  for await (const part of iterateRuntimeParts(runtime, { input: message, sessionId, userId, abortSignal })) {
+  for await (const part of iterateRuntimeParts(runtime, { input: message, sessionId, userId, abortSignal, idempotencyKey })) {
     if (part.type === 'text-delta') {
       response += part.payload.delta;
     }
@@ -459,7 +460,8 @@ export const createKuralleChatRouter = ({
         body.message,
         c.req.raw.signal,
         body.sessionId,
-        body.userId
+        body.userId,
+        c.req.header('idempotency-key'),
       );
 
       return c.json({
@@ -490,6 +492,7 @@ export const createKuralleChatRouter = ({
         try {
           for await (const part of iterateRuntimeParts(runtime, {
             abortSignal: c.req.raw.signal,
+            idempotencyKey: c.req.header('idempotency-key'),
             input,
             sessionId,
             userId: body.userId as string | undefined,
@@ -535,6 +538,7 @@ export const createKuralleChatRouter = ({
         try {
           for await (const part of iterateRuntimeParts(runtime, {
             abortSignal: c.req.raw.signal,
+            idempotencyKey: c.req.header('idempotency-key'),
             input,
             sessionId,
             userId,
@@ -555,7 +559,10 @@ export const createKuralleChatRouter = ({
       });
     }
 
-    const handle = runtime.run({ input, sessionId, userId, abortSignal: c.req.raw.signal });
+    const handle = runtime.run({
+      input, sessionId, userId, abortSignal: c.req.raw.signal,
+      idempotencyKey: c.req.header('idempotency-key'),
+    });
     return handle.toUIMessageStreamResponse({ sessionId });
   });
 
