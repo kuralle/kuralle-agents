@@ -21,10 +21,22 @@ type EvalShape = (
   args: string[],
 ) => Promise<unknown>;
 
-const withEvalScript = (client: RedisClientLike, shape: EvalShape): RedisClientLike => ({
-  ...client,
-  evalScript: (script, keys, args) => shape(client, script, keys, args),
-});
+/**
+ * Add `evalScript` to a client without copying it. Real clients keep their commands on the
+ * prototype, where a spread loses them, and node-redis reads private fields, so each method
+ * has to run on the original instance.
+ */
+const withEvalScript = (client: RedisClientLike, shape: EvalShape): RedisClientLike =>
+  new Proxy(client, {
+    get(target, name) {
+      if (name === 'evalScript') {
+        return (script: string, keys: string[], args: string[]) =>
+          shape(target, script, keys, args);
+      }
+      const value = Reflect.get(target, name, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
 
 const createStore = (client: RedisClientLike, options?: RedisAdapterOptions) =>
   new RedisSessionStore({ client, ...(options ?? {}) });

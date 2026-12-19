@@ -146,7 +146,8 @@ async function setIfNotExists(client: RedisClientLike, key: string, value: strin
   }
   let result: unknown;
   try {
-    result = await client.set(key, value, { NX: true });
+    // node-redis reads `NX`, Upstash reads `nx`; each ignores the other's spelling.
+    result = await client.set(key, value, { NX: true, nx: true });
   } catch {
     result = await client.set(key, value, 'NX');
   }

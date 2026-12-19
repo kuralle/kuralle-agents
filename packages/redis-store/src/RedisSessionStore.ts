@@ -239,7 +239,9 @@ export class RedisSessionStore implements SessionStore {
 
   async delete(id: string): Promise<void> {
     const session = await this.get(id);
-    await callCommand(this.client, ['del'], this.sessionKey(id), this.auditKey(id));
+    // One key per call: node-redis ignores every key after the first.
+    await callCommand(this.client, ['del'], this.sessionKey(id));
+    await callCommand(this.client, ['del'], this.auditKey(id));
     await removeMembers(this.client, this.sessionIndexKey(), id);
 
     if (session?.userId) {

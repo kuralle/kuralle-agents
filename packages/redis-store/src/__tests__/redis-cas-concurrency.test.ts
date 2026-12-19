@@ -6,7 +6,8 @@
 import { describe, expect, it } from 'bun:test';
 import { createClient, type RedisClientType } from 'redis';
 import { StaleWriteError, type Session } from '@kuralle-agents/core';
-import { RedisSessionStore, type RedisClientLike } from '../RedisSessionStore.js';
+import { fromNodeRedis } from '../adapters.js';
+import type { RedisClientLike } from '../RedisSessionStore.js';
 
 const REDIS_URL = process.env.REDIS_URL;
 const CONCURRENT_SAVES = 16;
@@ -54,30 +55,8 @@ async function disconnectClients(clients: RedisClientType[]): Promise<void> {
   await Promise.all(clients.map(client => client.disconnect()));
 }
 
-/**
- * This helper should be `fromNodeRedis`, and is not, because that adapter is broken.
- *
- * `withEvalScript` in `adapters.ts` wraps by spreading — `{ ...client, evalScript }` —
- * and node-redis v4 keeps its commands on the PROTOTYPE. Measured against a live
- * server: the spread yields 22 own-enumerable keys and `get`, `set`, `del`, `eval`,
- * `sAdd` and `sMembers` all come back `undefined`. `evalScript` survives only because
- * it closes over the original client, so a store built that way can run the CAS script
- * and nothing else.
- *
- * So this attaches `evalScript` to the live client instead, keeping the prototype
- * chain intact. It is a workaround, tracked separately as "Fix fromNodeRedis and
- * fromIORedis, which spread away every client command" — when that lands, delete this
- * and call `fromNodeRedis`, which is what a user would actually write.
- */
-function asScriptCapableClient(client: RedisClientType): RedisClientLike {
-  const like = client as unknown as RedisClientLike;
-  like.evalScript = (script, keys, args) => client.eval(script, { keys, arguments: args });
-  return like;
-}
-
 function createStore(client: RedisClientType, prefix: string, sessionTtlSeconds?: number) {
-  return new RedisSessionStore({
-    client: asScriptCapableClient(client),
+  return fromNodeRedis(client as unknown as RedisClientLike, {
     prefix,
     sessionTtlSeconds,
     enableCleanupIndex: false,
