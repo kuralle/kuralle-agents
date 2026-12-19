@@ -35,6 +35,7 @@ import {
 import { BaseMetaClient } from '../base-client.js';
 import type { BaseMetaClientConfig } from '../base-client.js';
 import { GraphAPIClient } from '../graph-api/client.js';
+import { encodeMetaThreadId, resolveMetaAddress, type MetaThreadAddress } from '../thread-id.js';
 import { ByteLimitSplitter } from '../message-splitter.js';
 import type {
   NormalizedMessage,
@@ -151,17 +152,11 @@ export class InstagramClient extends BaseMetaClient<
 
     const attachmentType = this.resolveAttachmentType(media.mimeType, media.type);
 
-    const response = await this.graphApi.post<InstagramSendResponse>(
-      `${this.config.igId}/messages`,
-      {
-        recipient: { id: to },
-        message: {
-          attachment: { type: attachmentType, payload: { url: media.data } },
-        },
+    return this.postMessage(to, {
+      message: {
+        attachment: { type: attachmentType, payload: { url: media.data } },
       },
-    );
-
-    return this.toSendResult(to, response);
+    });
   }
 
   async sendInteractive(to: string, msg: InteractiveMessage): Promise<SendResult> {
@@ -210,15 +205,9 @@ export class InstagramClient extends BaseMetaClient<
   }
 
   async sendRaw(to: string, payload: InstagramOutbound): Promise<SendResult> {
-    const response = await this.graphApi.post<InstagramSendResponse>(
-      `${this.config.igId}/messages`,
-      {
-        recipient: { id: to },
-        ...payload,
-      },
-    );
-
-    return this.toSendResult(to, response);
+    return this.postMessage(to, {
+      ...payload,
+    });
   }
 
   /**
@@ -226,17 +215,11 @@ export class InstagramClient extends BaseMetaClient<
    * not a message id. Pass the user's IGSID despite the PlatformClient param name.
    */
   async markAsRead(recipientId: string): Promise<void> {
-    await this.graphApi.post(`${this.config.igId}/messages`, {
-      recipient: { id: recipientId },
-      sender_action: 'mark_seen',
-    });
+    await this.postSenderAction(recipientId, 'mark_seen');
   }
 
   async sendTypingIndicator(to: string): Promise<void> {
-    await this.graphApi.post(`${this.config.igId}/messages`, {
-      recipient: { id: to },
-      sender_action: 'typing_on',
-    });
+    await this.postSenderAction(to, 'typing_on');
   }
 
   // =========================================================================
@@ -271,19 +254,13 @@ export class InstagramClient extends BaseMetaClient<
     text: string,
     replies: InstagramQuickReply[],
   ): Promise<SendResult> {
-    const response = await this.graphApi.post<InstagramSendResponse>(
-      `${this.config.igId}/messages`,
-      {
-        recipient: { id: to },
-        messaging_type: 'RESPONSE',
-        message: {
-          text,
-          quick_replies: replies.slice(0, MAX_QUICK_REPLIES),
-        },
+    return this.postMessage(to, {
+      messaging_type: 'RESPONSE',
+      message: {
+        text,
+        quick_replies: replies.slice(0, MAX_QUICK_REPLIES),
       },
-    );
-
-    return this.toSendResult(to, response);
+    });
   }
 
   // =========================================================================
@@ -294,47 +271,35 @@ export class InstagramClient extends BaseMetaClient<
     to: string,
     template: InstagramGenericTemplate,
   ): Promise<SendResult> {
-    const response = await this.graphApi.post<InstagramSendResponse>(
-      `${this.config.igId}/messages`,
-      {
-        recipient: { id: to },
-        message: {
-          attachment: {
-            type: 'template',
-            payload: {
-              template_type: 'generic',
-              elements: template.elements.slice(0, 10),
-            },
+    return this.postMessage(to, {
+      message: {
+        attachment: {
+          type: 'template',
+          payload: {
+            template_type: 'generic',
+            elements: template.elements.slice(0, 10),
           },
         },
       },
-    );
-
-    return this.toSendResult(to, response);
+    });
   }
 
   async sendButtonTemplate(
     to: string,
     template: InstagramButtonTemplate,
   ): Promise<SendResult> {
-    const response = await this.graphApi.post<InstagramSendResponse>(
-      `${this.config.igId}/messages`,
-      {
-        recipient: { id: to },
-        message: {
-          attachment: {
-            type: 'template',
-            payload: {
-              template_type: 'button',
-              text: template.text,
-              buttons: template.buttons.slice(0, 3),
-            },
+    return this.postMessage(to, {
+      message: {
+        attachment: {
+          type: 'template',
+          payload: {
+            template_type: 'button',
+            text: template.text,
+            buttons: template.buttons.slice(0, 3),
           },
         },
       },
-    );
-
-    return this.toSendResult(to, response);
+    });
   }
 
   // =========================================================================
@@ -395,17 +360,11 @@ export class InstagramClient extends BaseMetaClient<
     text: string,
     tag: InstagramMessageTag,
   ): Promise<SendResult> {
-    const response = await this.graphApi.post<InstagramSendResponse>(
-      `${this.config.igId}/messages`,
-      {
-        recipient: { id: to },
-        messaging_type: 'MESSAGE_TAG',
-        tag,
-        message: { text },
-      },
-    );
-
-    return this.toSendResult(to, response);
+    return this.postMessage(to, {
+      messaging_type: 'MESSAGE_TAG',
+      tag,
+      message: { text },
+    });
   }
 
   // =========================================================================
@@ -413,7 +372,10 @@ export class InstagramClient extends BaseMetaClient<
   // =========================================================================
 
   protected toInboundMessage(msg: NormalizedMessage): InboundMessage {
-    const threadId = `instagram:${this.config.igId}:${msg.from}`;
+    const threadId = encodeMetaThreadId('instagram', {
+      businessId: this.config.igId,
+      userId: msg.from,
+    });
 
     return {
       id: msg.id,
@@ -453,7 +415,10 @@ export class InstagramClient extends BaseMetaClient<
       status: status.status as StatusUpdate['status'],
       timestamp: new Date(parseInt(status.timestamp, 10) * 1000),
       recipientId: status.recipientId,
-      threadId: `instagram:${this.config.igId}:${status.recipientId}`,
+      threadId: encodeMetaThreadId('instagram', {
+        businessId: this.config.igId,
+        userId: status.recipientId,
+      }),
       raw: status,
     };
   }
@@ -471,13 +436,31 @@ export class InstagramClient extends BaseMetaClient<
   // Private — conversion helpers
   // =========================================================================
 
-  private toSendResult(to: string, response: InstagramSendResponse): SendResult {
+  private async postMessage(to: string, message: Record<string, unknown>): Promise<SendResult> {
+    const address = this.resolveAddress(to);
+    const response = await this.graphApi.post<InstagramSendResponse>(`${address.businessId}/messages`, {
+      recipient: { id: address.userId },
+      ...message,
+    });
+
     return {
-      messageId: response.message_id,
-      threadId: `instagram:${this.config.igId}:${to}`,
+      messageId: response.message_id ?? '',
+      threadId: encodeMetaThreadId('instagram', address),
       timestamp: new Date(),
       raw: response,
     };
+  }
+
+  private async postSenderAction(to: string, action: 'mark_seen' | 'typing_on'): Promise<void> {
+    const { businessId, userId } = this.resolveAddress(to);
+    await this.graphApi.post(`${businessId}/messages`, {
+      recipient: { id: userId },
+      sender_action: action,
+    });
+  }
+
+  private resolveAddress(to: string): MetaThreadAddress {
+    return resolveMetaAddress('instagram', to, this.config.igId);
   }
 
   private mapMessageType(type: string): InboundMessage['type'] {
@@ -535,14 +518,8 @@ export class InstagramClient extends BaseMetaClient<
   }
 
   private async sendSingleText(to: string, text: string): Promise<SendResult> {
-    const response = await this.graphApi.post<InstagramSendResponse>(
-      `${this.config.igId}/messages`,
-      {
-        recipient: { id: to },
-        message: { text },
-      },
-    );
-
-    return this.toSendResult(to, response);
+    return this.postMessage(to, {
+      message: { text },
+    });
   }
 }

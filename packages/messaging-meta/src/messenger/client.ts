@@ -47,6 +47,7 @@ import {
 import { BaseMetaClient } from '../base-client.js';
 import type { BaseMetaClientConfig } from '../base-client.js';
 import { GraphAPIClient } from '../graph-api/client.js';
+import { encodeMetaThreadId, resolveMetaAddress, type MetaThreadAddress } from '../thread-id.js';
 import type {
   NormalizedMessage,
   NormalizedReaction,
@@ -152,16 +153,10 @@ export class MessengerClient extends BaseMetaClient<
     const truncated =
       text.length > MESSENGER_TEXT_LIMIT ? text.slice(0, MESSENGER_TEXT_LIMIT) : text;
 
-    const response = await this.graphApi.post<MessengerSendResponse>(
-      `${this.config.pageId}/messages`,
-      {
-        recipient: { id: to },
-        messaging_type: 'RESPONSE',
-        message: { text: truncated },
-      },
-    );
-
-    return this.toSendResult(to, response);
+    return this.postMessage(to, {
+      messaging_type: 'RESPONSE',
+      message: { text: truncated },
+    });
   }
 
   /**
@@ -186,16 +181,10 @@ export class MessengerClient extends BaseMetaClient<
         ? { type: attachmentType, payload: { url: resolved.url, is_reusable: true } }
         : { type: attachmentType, payload: { attachment_id: resolved.handle.mediaId } };
 
-    const response = await this.graphApi.post<MessengerSendResponse>(
-      `${this.config.pageId}/messages`,
-      {
-        recipient: { id: to },
-        messaging_type: 'RESPONSE',
-        message: { attachment: payload },
-      },
-    );
-
-    return this.toSendResult(to, response);
+    return this.postMessage(to, {
+      messaging_type: 'RESPONSE',
+      message: { attachment: payload },
+    });
   }
 
   async sendInteractive(to: string, msg: InteractiveMessage): Promise<SendResult> {
@@ -236,16 +225,10 @@ export class MessengerClient extends BaseMetaClient<
   }
 
   async sendRaw(to: string, payload: MessengerOutbound): Promise<SendResult> {
-    const response = await this.graphApi.post<MessengerSendResponse>(
-      `${this.config.pageId}/messages`,
-      {
-        recipient: { id: to },
-        messaging_type: 'RESPONSE',
-        ...payload,
-      },
-    );
-
-    return this.toSendResult(to, response);
+    return this.postMessage(to, {
+      messaging_type: 'RESPONSE',
+      ...payload,
+    });
   }
 
   async markAsRead(recipientId: string): Promise<void> {
@@ -265,62 +248,44 @@ export class MessengerClient extends BaseMetaClient<
   // =========================================================================
 
   async sendButtonTemplate(to: string, template: ButtonTemplate): Promise<SendResult> {
-    const response = await this.graphApi.post<MessengerSendResponse>(
-      `${this.config.pageId}/messages`,
-      {
-        recipient: { id: to },
-        messaging_type: 'RESPONSE',
-        message: {
-          attachment: {
-            type: 'template',
-            payload: {
-              template_type: 'button',
-              text: template.text,
-              buttons: template.buttons.slice(0, 3),
-            },
+    return this.postMessage(to, {
+      messaging_type: 'RESPONSE',
+      message: {
+        attachment: {
+          type: 'template',
+          payload: {
+            template_type: 'button',
+            text: template.text,
+            buttons: template.buttons.slice(0, 3),
           },
         },
       },
-    );
-
-    return this.toSendResult(to, response);
+    });
   }
 
   async sendGenericTemplate(to: string, template: GenericTemplate): Promise<SendResult> {
-    const response = await this.graphApi.post<MessengerSendResponse>(
-      `${this.config.pageId}/messages`,
-      {
-        recipient: { id: to },
-        messaging_type: 'RESPONSE',
-        message: {
-          attachment: {
-            type: 'template',
-            payload: {
-              template_type: 'generic',
-              elements: template.elements.slice(0, 10),
-            },
+    return this.postMessage(to, {
+      messaging_type: 'RESPONSE',
+      message: {
+        attachment: {
+          type: 'template',
+          payload: {
+            template_type: 'generic',
+            elements: template.elements.slice(0, 10),
           },
         },
       },
-    );
-
-    return this.toSendResult(to, response);
+    });
   }
 
   async sendQuickReplies(to: string, text: string, replies: QuickReply[]): Promise<SendResult> {
-    const response = await this.graphApi.post<MessengerSendResponse>(
-      `${this.config.pageId}/messages`,
-      {
-        recipient: { id: to },
-        messaging_type: 'RESPONSE',
-        message: {
-          text,
-          quick_replies: replies.slice(0, 13),
-        },
+    return this.postMessage(to, {
+      messaging_type: 'RESPONSE',
+      message: {
+        text,
+        quick_replies: replies.slice(0, 13),
       },
-    );
-
-    return this.toSendResult(to, response);
+    });
   }
 
   // =========================================================================
@@ -328,8 +293,9 @@ export class MessengerClient extends BaseMetaClient<
   // =========================================================================
 
   async sendSenderAction(to: string, action: SenderAction): Promise<void> {
-    await this.graphApi.post(`${this.config.pageId}/messages`, {
-      recipient: { id: to },
+    const { businessId, userId } = this.resolveAddress(to);
+    await this.graphApi.post(`${businessId}/messages`, {
+      recipient: { id: userId },
       sender_action: action,
     });
   }
@@ -408,7 +374,10 @@ export class MessengerClient extends BaseMetaClient<
   // =========================================================================
 
   protected toInboundMessage(msg: NormalizedMessage): InboundMessage {
-    const threadId = `messenger:${this.config.pageId}:${msg.from}`;
+    const threadId = encodeMetaThreadId('messenger', {
+      businessId: msg.phoneNumberId || this.config.pageId,
+      userId: msg.from,
+    });
 
     return {
       id: msg.id,
@@ -447,7 +416,10 @@ export class MessengerClient extends BaseMetaClient<
       status: status.status as StatusUpdate['status'],
       timestamp: new Date(parseInt(status.timestamp, 10) * 1000),
       recipientId: status.recipientId,
-      threadId: `messenger:${status.phoneNumberId}:${status.recipientId}`,
+      threadId: encodeMetaThreadId('messenger', {
+        businessId: status.phoneNumberId || this.config.pageId,
+        userId: status.recipientId,
+      }),
       raw: status,
     };
   }
@@ -465,13 +437,23 @@ export class MessengerClient extends BaseMetaClient<
   // Private — conversion helpers
   // =========================================================================
 
-  private toSendResult(to: string, response: MessengerSendResponse): SendResult {
+  private async postMessage(to: string, message: Record<string, unknown>): Promise<SendResult> {
+    const address = this.resolveAddress(to);
+    const response = await this.graphApi.post<MessengerSendResponse>(`${address.businessId}/messages`, {
+      recipient: { id: address.userId },
+      ...message,
+    });
+
     return {
       messageId: response.message_id ?? '',
-      threadId: `messenger:${this.config.pageId}:${to}`,
+      threadId: encodeMetaThreadId('messenger', address),
       timestamp: new Date(),
       raw: response,
     };
+  }
+
+  private resolveAddress(to: string): MetaThreadAddress {
+    return resolveMetaAddress('messenger', to, this.config.pageId);
   }
 
   private mapMessageType(type: string): InboundMessage['type'] {

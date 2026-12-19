@@ -40,6 +40,9 @@ export type { MessageSplitter } from './message-splitter.js';
 
 export { graphemeCount, sliceGraphemes, graphemes } from './unicode.js';
 
+export { encodeMetaThreadId, resolveMetaAddress } from './thread-id.js';
+export type { MetaThreadAddress } from './thread-id.js';
+
 export { BaseMetaClient } from './base-client.js';
 export type {
   BaseMetaClientConfig,

@@ -46,6 +46,7 @@ import { BaseMetaClient } from '../base-client.js';
 import type { BaseMetaClientConfig } from '../base-client.js';
 import { GraphAPIClient } from '../graph-api/client.js';
 import { SmartSplitter } from '../message-splitter.js';
+import { encodeMetaThreadId, resolveMetaAddress, type MetaThreadAddress } from '../thread-id.js';
 import type {
   NormalizedMessage,
   NormalizedReaction,
@@ -125,7 +126,8 @@ export class WhatsAppClient extends BaseMetaClient<
   private readonly config: InternalWhatsAppConfig;
   private readonly formatConverterInstance: WhatsAppFormatConverter;
   private readonly mediaCache?: MediaCache;
-  private readonly mediaStrategy: MediaStrategy;
+  /** Uploaded media belongs to the number that uploaded it, so each number dedups its own. */
+  private readonly mediaStrategies = new Map<string, MediaStrategy>();
   private readonly splitter = new SmartSplitter(4096);
 
   constructor(config: WhatsAppClientConfig) {
@@ -144,9 +146,6 @@ export class WhatsAppClient extends BaseMetaClient<
     this.config = full;
     this.formatConverterInstance = new WhatsAppFormatConverter();
     this.mediaCache = config.mediaCache;
-    this.mediaStrategy = new FileHashDedupStrategy(
-      new UploadStrategy((file, opts) => this.uploadMedia(file, opts)),
-    );
   }
 
   /** WhatsApp-specific format converter. */
@@ -185,7 +184,9 @@ export class WhatsAppClient extends BaseMetaClient<
         ? media
         : { ...media, data: await streamToBuffer(media.data) };
 
-    const resolved = await this.mediaStrategy.resolve(normalized);
+    const resolved = await this.mediaStrategyFor(this.resolveAddress(to).businessId).resolve(
+      normalized,
+    );
 
     const mediaObj: MediaObject =
       resolved.kind === 'url' ? { link: resolved.url } : { id: resolved.handle.mediaId };
@@ -193,18 +194,10 @@ export class WhatsAppClient extends BaseMetaClient<
     if (media.caption) mediaObj.caption = media.caption;
     if (media.filename) mediaObj.filename = media.filename;
 
-    const response = await this.graphApi.post<WhatsAppSendResponse>(
-      `${this.config.phoneNumberId}/messages`,
-      {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to,
-        type: mediaType,
-        [mediaType]: mediaObj,
-      },
-    );
-
-    return this.toSendResult(to, response);
+    return this.postMessage(to, {
+      type: mediaType,
+      [mediaType]: mediaObj,
+    });
   }
 
   async sendInteractive(to: string, msg: InteractiveMessage): Promise<SendResult> {
@@ -247,20 +240,19 @@ export class WhatsAppClient extends BaseMetaClient<
   }
 
   async sendRaw(to: string, payload: WhatsAppOutbound): Promise<SendResult> {
-    const response = await this.graphApi.post<WhatsAppSendResponse>(
-      `${this.config.phoneNumberId}/messages`,
-      {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to,
-        ...payload,
-      },
-    );
-
-    return this.toSendResult(to, response);
+    return this.postMessage(to, {
+      ...payload,
+    });
   }
 
-  async markAsRead(messageId: string, opts?: { typing?: boolean }): Promise<void> {
+  /**
+   * Mark an inbound message as read. Pass the message's `threadId` when the client
+   * serves more than one business number; it defaults to the configured one.
+   */
+  async markAsRead(
+    messageId: string,
+    opts?: { typing?: boolean; threadId?: string },
+  ): Promise<void> {
     const body: Record<string, unknown> = {
       messaging_product: 'whatsapp',
       status: 'read',
@@ -269,7 +261,10 @@ export class WhatsAppClient extends BaseMetaClient<
     if (opts?.typing) {
       body.typing_indicator = { type: 'text' };
     }
-    await this.graphApi.post(`${this.config.phoneNumberId}/messages`, body);
+    const businessId = opts?.threadId
+      ? this.resolveAddress(opts.threadId).businessId
+      : this.config.phoneNumberId;
+    await this.graphApi.post(`${businessId}/messages`, body);
   }
 
   /** Show a typing indicator for 25s (requires a recent inbound message id). */
@@ -290,18 +285,10 @@ export class WhatsAppClient extends BaseMetaClient<
   // =========================================================================
 
   async sendTemplate(to: string, template: TemplateMessage): Promise<SendResult> {
-    const response = await this.graphApi.post<WhatsAppSendResponse>(
-      `${this.config.phoneNumberId}/messages`,
-      {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to,
-        type: 'template',
-        template,
-      },
-    );
-
-    return this.toSendResult(to, response);
+    return this.postMessage(to, {
+      type: 'template',
+      template,
+    });
   }
 
   /**
@@ -336,77 +323,53 @@ export class WhatsAppClient extends BaseMetaClient<
       );
     }
 
-    const response = await this.graphApi.post<WhatsAppSendResponse>(
-      `${this.config.phoneNumberId}/messages`,
-      {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to,
-        type: 'interactive',
-        interactive: {
-          type: 'list',
-          header: list.header,
-          body: list.body,
-          footer: list.footer,
-          action: {
-            button: list.button,
-            sections: list.sections,
-          },
+    return this.postMessage(to, {
+      type: 'interactive',
+      interactive: {
+        type: 'list',
+        header: list.header,
+        body: list.body,
+        footer: list.footer,
+        action: {
+          button: list.button,
+          sections: list.sections,
         },
       },
-    );
-
-    return this.toSendResult(to, response);
+    });
   }
 
   async sendInteractiveButtons(to: string, msg: ButtonMessage): Promise<SendResult> {
-    const response = await this.graphApi.post<WhatsAppSendResponse>(
-      `${this.config.phoneNumberId}/messages`,
-      {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to,
-        type: 'interactive',
-        interactive: {
-          type: 'button',
-          header: msg.header,
-          body: msg.body,
-          footer: msg.footer,
-          action: {
-            buttons: msg.buttons.slice(0, 3).map((b) => ({
-              type: 'reply',
-              reply: { id: b.id, title: b.title.slice(0, 20) },
-            })),
-          },
+    return this.postMessage(to, {
+      type: 'interactive',
+      interactive: {
+        type: 'button',
+        header: msg.header,
+        body: msg.body,
+        footer: msg.footer,
+        action: {
+          buttons: msg.buttons.slice(0, 3).map((b) => ({
+            type: 'reply',
+            reply: { id: b.id, title: b.title.slice(0, 20) },
+          })),
         },
       },
-    );
-
-    return this.toSendResult(to, response);
+    });
   }
 
   async sendCTAButton(to: string, cta: CTAButtonMessage): Promise<SendResult> {
-    const response = await this.graphApi.post<WhatsAppSendResponse>(
-      `${this.config.phoneNumberId}/messages`,
-      {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to,
-        type: 'interactive',
-        interactive: {
-          type: 'cta_url',
-          header: cta.header,
-          body: cta.body,
-          footer: cta.footer,
-          action: {
-            name: cta.name,
-            parameters: cta.parameters,
-          },
+    return this.postMessage(to, {
+      type: 'interactive',
+      interactive: {
+        type: 'cta_url',
+        header: cta.header,
+        body: cta.body,
+        footer: cta.footer,
+        action: {
+          name: cta.name,
+          parameters: cta.parameters,
         },
       },
-    );
-
-    return this.toSendResult(to, response);
+    });
   }
 
   async sendInteractiveFlow(to: string, flow: FlowInteractiveInput): Promise<SendResult> {
@@ -421,26 +384,18 @@ export class WhatsAppClient extends BaseMetaClient<
       parameters.flow_token = flow.flowToken;
     }
 
-    const response = await this.graphApi.post<WhatsAppSendResponse>(
-      `${this.config.phoneNumberId}/messages`,
-      {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to,
-        type: 'interactive',
-        interactive: {
-          type: 'flow',
-          body: flow.body,
-          footer: flow.footer,
-          action: {
-            name: 'flow',
-            parameters,
-          },
+    return this.postMessage(to, {
+      type: 'interactive',
+      interactive: {
+        type: 'flow',
+        body: flow.body,
+        footer: flow.footer,
+        action: {
+          name: 'flow',
+          parameters,
         },
       },
-    );
-
-    return this.toSendResult(to, response);
+    });
   }
 
   // =========================================================================
@@ -455,26 +410,18 @@ export class WhatsAppClient extends BaseMetaClient<
    * as inbound `type: "order"` messages — see {@link parseInboundOrder}.
    */
   async sendProduct(to: string, product: ProductMessage): Promise<SendResult> {
-    const response = await this.graphApi.post<WhatsAppSendResponse>(
-      `${this.config.phoneNumberId}/messages`,
-      {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to,
-        type: 'interactive',
-        interactive: {
-          type: 'product',
-          body: product.body,
-          footer: product.footer,
-          action: {
-            catalog_id: product.catalogId,
-            product_retailer_id: product.productRetailerId,
-          },
+    return this.postMessage(to, {
+      type: 'interactive',
+      interactive: {
+        type: 'product',
+        body: product.body,
+        footer: product.footer,
+        action: {
+          catalog_id: product.catalogId,
+          product_retailer_id: product.productRetailerId,
         },
       },
-    );
-
-    return this.toSendResult(to, response);
+    });
   }
 
   /**
@@ -490,32 +437,24 @@ export class WhatsAppClient extends BaseMetaClient<
   async sendProductList(to: string, list: ProductListMessage): Promise<SendResult> {
     this.validateProductList(list);
 
-    const response = await this.graphApi.post<WhatsAppSendResponse>(
-      `${this.config.phoneNumberId}/messages`,
-      {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to,
-        type: 'interactive',
-        interactive: {
-          type: 'product_list',
-          header: list.header,
-          body: list.body,
-          footer: list.footer,
-          action: {
-            catalog_id: list.catalogId,
-            sections: list.sections.map((section) => ({
-              title: section.title,
-              product_items: section.productRetailerIds.map((id) => ({
-                product_retailer_id: id,
-              })),
+    return this.postMessage(to, {
+      type: 'interactive',
+      interactive: {
+        type: 'product_list',
+        header: list.header,
+        body: list.body,
+        footer: list.footer,
+        action: {
+          catalog_id: list.catalogId,
+          sections: list.sections.map((section) => ({
+            title: section.title,
+            product_items: section.productRetailerIds.map((id) => ({
+              product_retailer_id: id,
             })),
-          },
+          })),
         },
       },
-    );
-
-    return this.toSendResult(to, response);
+    });
   }
 
   /**
@@ -525,28 +464,20 @@ export class WhatsAppClient extends BaseMetaClient<
    * **View catalog** button that opens the full catalog within WhatsApp.
    */
   async sendCatalog(to: string, catalog: CatalogMessage): Promise<SendResult> {
-    const response = await this.graphApi.post<WhatsAppSendResponse>(
-      `${this.config.phoneNumberId}/messages`,
-      {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to,
-        type: 'interactive',
-        interactive: {
-          type: 'catalog_message',
-          body: catalog.body,
-          footer: catalog.footer,
-          action: {
-            name: 'catalog_message',
-            parameters: catalog.thumbnailProductRetailerId
-              ? { thumbnail_product_retailer_id: catalog.thumbnailProductRetailerId }
-              : undefined,
-          },
+    return this.postMessage(to, {
+      type: 'interactive',
+      interactive: {
+        type: 'catalog_message',
+        body: catalog.body,
+        footer: catalog.footer,
+        action: {
+          name: 'catalog_message',
+          parameters: catalog.thumbnailProductRetailerId
+            ? { thumbnail_product_retailer_id: catalog.thumbnailProductRetailerId }
+            : undefined,
         },
       },
-    );
-
-    return this.toSendResult(to, response);
+    });
   }
 
   /**
@@ -557,30 +488,22 @@ export class WhatsAppClient extends BaseMetaClient<
    * `nfm_reply` interactive message — see {@link parseInboundAddress}.
    */
   async sendAddressRequest(to: string, address: AddressMessage): Promise<SendResult> {
-    const response = await this.graphApi.post<WhatsAppSendResponse>(
-      `${this.config.phoneNumberId}/messages`,
-      {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to,
-        type: 'interactive',
-        interactive: {
-          type: 'address_message',
-          body: address.body,
-          action: {
-            name: 'address_message',
-            parameters: {
-              country: address.country,
-              values: address.values,
-              saved_addresses: address.savedAddresses,
-              validation_errors: address.validationErrors,
-            },
+    return this.postMessage(to, {
+      type: 'interactive',
+      interactive: {
+        type: 'address_message',
+        body: address.body,
+        action: {
+          name: 'address_message',
+          parameters: {
+            country: address.country,
+            values: address.values,
+            saved_addresses: address.savedAddresses,
+            validation_errors: address.validationErrors,
           },
         },
       },
-    );
-
-    return this.toSendResult(to, response);
+    });
   }
 
   // =========================================================================
@@ -588,48 +511,24 @@ export class WhatsAppClient extends BaseMetaClient<
   // =========================================================================
 
   async sendReaction(to: string, messageId: string, emoji: string): Promise<SendResult> {
-    const response = await this.graphApi.post<WhatsAppSendResponse>(
-      `${this.config.phoneNumberId}/messages`,
-      {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to,
-        type: 'reaction',
-        reaction: { message_id: messageId, emoji },
-      },
-    );
-
-    return this.toSendResult(to, response);
+    return this.postMessage(to, {
+      type: 'reaction',
+      reaction: { message_id: messageId, emoji },
+    });
   }
 
   async sendLocation(to: string, location: LocationPayload): Promise<SendResult> {
-    const response = await this.graphApi.post<WhatsAppSendResponse>(
-      `${this.config.phoneNumberId}/messages`,
-      {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to,
-        type: 'location',
-        location,
-      },
-    );
-
-    return this.toSendResult(to, response);
+    return this.postMessage(to, {
+      type: 'location',
+      location,
+    });
   }
 
   async sendContacts(to: string, contacts: ContactPayload[]): Promise<SendResult> {
-    const response = await this.graphApi.post<WhatsAppSendResponse>(
-      `${this.config.phoneNumberId}/messages`,
-      {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to,
-        type: 'contacts',
-        contacts,
-      },
-    );
-
-    return this.toSendResult(to, response);
+    return this.postMessage(to, {
+      type: 'contacts',
+      contacts,
+    });
   }
 
   // =========================================================================
@@ -763,6 +662,25 @@ export class WhatsAppClient extends BaseMetaClient<
     file: Buffer | ReadableStream,
     options: MediaUploadOptions,
   ): Promise<MediaHandle> {
+    return this.uploadMediaAs(this.config.phoneNumberId, file, options);
+  }
+
+  private mediaStrategyFor(phoneNumberId: string): MediaStrategy {
+    let strategy = this.mediaStrategies.get(phoneNumberId);
+    if (!strategy) {
+      strategy = new FileHashDedupStrategy(
+        new UploadStrategy((file, opts) => this.uploadMediaAs(phoneNumberId, file, opts)),
+      );
+      this.mediaStrategies.set(phoneNumberId, strategy);
+    }
+    return strategy;
+  }
+
+  private async uploadMediaAs(
+    phoneNumberId: string,
+    file: Buffer | ReadableStream,
+    options: MediaUploadOptions,
+  ): Promise<MediaHandle> {
     const buffer = Buffer.isBuffer(file) ? file : await streamToBuffer(file);
     const blob = new Blob([buffer], { type: options.mimeType });
 
@@ -772,7 +690,7 @@ export class WhatsAppClient extends BaseMetaClient<
     formData.append('type', options.mimeType);
 
     const response = await this.graphApi.postFormData<{ id: string }>(
-      `${this.config.phoneNumberId}/media`,
+      `${phoneNumberId}/media`,
       formData,
     );
 
@@ -797,7 +715,10 @@ export class WhatsAppClient extends BaseMetaClient<
   // =========================================================================
 
   protected toInboundMessage(msg: NormalizedMessage): InboundMessage {
-    const threadId = `whatsapp:${this.config.phoneNumberId}:${msg.from}`;
+    const threadId = encodeMetaThreadId('whatsapp', {
+      businessId: msg.phoneNumberId || this.config.phoneNumberId,
+      userId: msg.from,
+    });
 
     return {
       id: msg.id,
@@ -847,7 +768,10 @@ export class WhatsAppClient extends BaseMetaClient<
       status: status.status as StatusUpdate['status'],
       timestamp: new Date(parseInt(status.timestamp, 10) * 1000),
       recipientId: status.recipientId,
-      threadId: `whatsapp:${status.phoneNumberId}:${status.recipientId}`,
+      threadId: encodeMetaThreadId('whatsapp', {
+        businessId: status.phoneNumberId || this.config.phoneNumberId,
+        userId: status.recipientId,
+      }),
       error: status.errors?.[0]
         ? {
             code: String(status.errors[0].code),
@@ -919,13 +843,29 @@ export class WhatsAppClient extends BaseMetaClient<
     }
   }
 
-  private toSendResult(to: string, response: WhatsAppSendResponse): SendResult {
+  /** The one place a message leaves: resolves who it goes to and which number sends it. */
+  private async postMessage(to: string, message: Record<string, unknown>): Promise<SendResult> {
+    const address = this.resolveAddress(to);
+    const response = await this.graphApi.post<WhatsAppSendResponse>(
+      `${address.businessId}/messages`,
+      {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: address.userId,
+        ...message,
+      },
+    );
+
     return {
       messageId: response.messages[0]?.id ?? '',
-      threadId: `whatsapp:${this.config.phoneNumberId}:${to}`,
+      threadId: encodeMetaThreadId('whatsapp', address),
       timestamp: new Date(),
       raw: response,
     };
+  }
+
+  private resolveAddress(to: string): MetaThreadAddress {
+    return resolveMetaAddress('whatsapp', to, this.config.phoneNumberId);
   }
 
   private mapMessageType(type: string): InboundMessage['type'] {
@@ -978,18 +918,10 @@ export class WhatsAppClient extends BaseMetaClient<
   }
 
   private async sendSingleText(to: string, text: string): Promise<SendResult> {
-    const response = await this.graphApi.post<WhatsAppSendResponse>(
-      `${this.config.phoneNumberId}/messages`,
-      {
-        messaging_product: 'whatsapp',
-        recipient_type: 'individual',
-        to,
-        type: 'text',
-        text: { preview_url: false, body: text },
-      },
-    );
-
-    return this.toSendResult(to, response);
+    return this.postMessage(to, {
+      type: 'text',
+      text: { preview_url: false, body: text },
+    });
   }
 
   private resolveMediaType(mimeType: string): string {
