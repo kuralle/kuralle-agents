@@ -37,7 +37,7 @@ Everything in Kuralle is one primitive: `defineAgent`. There is no `FlowAgent`,
 fill in*. So the smallest agent is just an identity, an instruction, and a model:
 
 ```bash
-npm install @kuralle-agents/core @ai-sdk/openai ai zod
+npm install @kuralle-agents/core @ai-sdk/openai@^4 ai@^7 zod@^4.1.8
 ```
 
 ```typescript

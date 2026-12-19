@@ -5,10 +5,10 @@ Hono router that exposes a Kuralle `Runtime` over HTTP, SSE, and WebSocket.
 ## Install
 
 ```bash
-npm install @kuralle-agents/hono-server @kuralle-agents/core ai
+npm install @kuralle-agents/hono-server @kuralle-agents/core ai@^7 zod@^4.1.8
 ```
 
-Peers: `@kuralle-agents/core`, `ai@^6`.
+Install the matching version of `@kuralle-agents/core` with AI SDK 7 and Zod 4.1.8 or later in the 4.x series.
 
 ## What it does
 

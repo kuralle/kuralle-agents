@@ -121,7 +121,7 @@ Full guide: `packages/config/guide/README.md`
 
 ## Publish
 
-All 30 packages version together (`"fixed"` in `.changeset/config.json`). Dev uses Bun; publish uses pnpm (handles `workspace:*` → exact version replacement).
+All public packages version together (`"fixed"` in `.changeset/config.json`). Dev uses Bun; publish uses pnpm (handles `workspace:*` → exact version replacement).
 
 ```bash
 # Describe the change and pick bump type
@@ -131,7 +131,7 @@ pnpm changeset
 pnpm release
 
 # Or step by step:
-pnpm changeset:version    # bump versions + changelogs
+pnpm changeset:version    # bump versions, then update the root CHANGELOG.md and bun.lock
 pnpm changeset:publish    # build + publish via pnpm
 ```
 

@@ -5,7 +5,7 @@ Run Kuralle agents on Cloudflare Workers using Durable Objects — CF owns persi
 ## Install
 
 ```bash
-npm install @kuralle-agents/cf-agent
+npm install @kuralle-agents/cf-agent agents@^0.37.1 zod@^4.1.8
 ```
 
 Peers: `agents` (Cloudflare Agents SDK), `zod`.
@@ -107,7 +107,7 @@ The DO also serves `GET/POST/DELETE /api/stored/flows` — the same contract as 
 
 ## Conversation ownership
 
-Chat, scheduled wakes and resumed approvals share the Kuralle runtime configuration. The Durable Object supplies storage, alarms and client connections. Install matching versions of `agents` (0.37.0 or newer) and `@cloudflare/ai-chat` (0.13.x).
+Chat, scheduled wakes and resumed approvals share the Kuralle runtime configuration. The Durable Object supplies storage, alarms and client connections. Install matching versions of `agents` (>=0.37.0 and <1.0.0) and `@cloudflare/ai-chat` (0.13.x).
 
 ## Related
 

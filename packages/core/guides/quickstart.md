@@ -7,7 +7,7 @@ Build your first Kuralle agent in minutes.
 1. Install Kuralle and its peers. The `ai` package is the Vercel AI SDK; bring your own provider.
 
    ```bash
-   npm install @kuralle-agents/core @ai-sdk/openai ai zod
+   npm install @kuralle-agents/core @ai-sdk/openai@^4 ai@^7 zod@^4.1.8
    ```
 
 2. Set your API key.

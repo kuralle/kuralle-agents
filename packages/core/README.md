@@ -2,13 +2,7 @@
 
 The runtime and primitives for building conversational AI agents with structured flows, routing, and durable tool execution.
 
-> **0.23.1 requires `ai@^7`.** This release moves every `@kuralle-agents/*` package from the AI SDK v6
-> peer range to `^7.0.0`. It ships as a patch, so `^0.23.0` picks it up automatically — if you pin
-> `ai@6` you will see a peer-resolution error on install, and if you do not pin `ai` at all you will
-> silently move to v7. Upgrade `ai` alongside it.
->
-> Also breaking: `CompactionResult` from `compactMessages` no longer embeds the compaction summary in
-> `messages`. Read `result.summary` instead, and note `afterTokens` now counts only the retained tail.
+> [Upgrading to 0.27](https://github.com/kuralle/kuralle-agents/blob/v0.27.0/apps/docs/src/content/docs/upgrade-0-27.mdx) covers the built-in conversation loop, multilingual answer matching and recovery after interrupted tools.
 
 ## Install
 
@@ -16,7 +10,7 @@ The runtime and primitives for building conversational AI agents with structured
 npm install @kuralle-agents/core
 ```
 
-Peers: `ai@^7 zod@^4` and a provider, e.g. `@ai-sdk/openai`.
+Peers: `ai@^7 zod@^4.1.8` and a provider, e.g. `@ai-sdk/openai`.
 
 Core drives each conversation on Node.js, Bun and Workers. It calls the model through AI SDK, enforces tool policy and resumes journaled work after approval.
 

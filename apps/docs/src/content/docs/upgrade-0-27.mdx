@@ -1,0 +1,67 @@
+---
+title: Upgrade to Kuralle 0.27
+description: Migrate from Pi, check multilingual answers, and recover interrupted tools on Node.js and Cloudflare.
+---
+
+Upgrade the Kuralle packages in your application together. For an OpenAI application, start with
+
+```bash
+npm install @kuralle-agents/core@^0.27.0 ai@^7 @ai-sdk/openai@^4 zod@^4.1.8
+```
+
+## Replace the Pi driver
+
+If you used `@kuralle-agents/pi-driver`, remove that dependency and its provider setup. Configure your agent’s model with its AI SDK provider. Omit the driver option to use the default, or pass a driver explicitly if you set a step limit.
+
+```ts
+import { TextDriver } from '@kuralle-agents/core';
+
+const driver = new TextDriver({ maxSteps: 5 });
+```
+
+The built-in `ConversationLoop` requests one inference at a time. Kuralle handles tool execution, approvals, streaming and continuation. Use `limits.maxToolCalls` to bound tool calls separately from model steps. A single step can request multiple tools.
+
+## Check the replies your flows accept
+
+Local extraction works on fields the flow declares. Suppose a delivery flow offers Friday and Saturday. Configure a resolver on the missing field, using your schema’s values as keys.
+
+```ts
+const day = {
+  field: 'day',
+  kind: 'enum_check' as const,
+  values: ['friday', 'saturday'],
+  aliases: {
+    friday: ['viernes', 'வெள்ளி', 'සිකුරාදා'],
+    saturday: ['sábado', 'சனி', 'සෙනසුරාදා'],
+  },
+};
+```
+
+| Reply | Local result with the default settings |
+| --- | --- |
+| `viernes` | `friday` |
+| `சனி` | `saturday` |
+| `සිකුරාදා` | `friday` |
+| `¿viernes?` | No complete answer |
+| `viernes o sábado` | No unique answer |
+
+A miss leaves work for extraction or clarification. An agent that needs free-form replies can still use the model. Review fields that previously relied on prefixes or a value inside a sentence. With `match: 'mention'`, a question or negation can look like a selection. The English negation heuristic has limited coverage in other languages.
+
+Numeric ranges accept digits such as `３` and `٣`. Decimal fractions use a period. On a `confirmGate`, supplying `answers` replaces the default vocabulary. Include both lists, for example `{ affirm: ['yes', 'sí', 'はい'], decline: ['no', 'いいえ'] }`. Tool approvals still require an authorized signal.
+
+See the [complete collect example](/guides/flows/) and [evaluation with 52 locales](https://github.com/kuralle/kuralle-agents/blob/v0.27.0/research/kuralle-agent-framework-audit/CONVERSATION-LOOP.md).
+
+## Separate corrections from retries
+
+Reuse the original input’s `idempotencyKey` on redelivery. For a correction, send a new key and set `supersedes` to the pending input’s key in the same user and session. The latest completed input can return its result again without streaming a second reply.
+
+A remote write may succeed just before a worker stops. Forward `ctx.effectKey` to services that support idempotency. If Kuralle raises `UncertainEffectError`, use the key to look up the outcome and reconcile the journal. Set `retryPending: true` only when repeating the operation is safe. Test this by stopping a worker after the remote service accepts a write and before the result is saved.
+
+For a write that should finish after a correction, use `interruptible: false`. The tool timeout still applies. See [tool recovery](/guides/tools/).
+
+## Choose the host
+
+- **Node.js** — Keep `createRuntime`. Share a `TurnCoordinator` across runtimes that serve the same session in one process. Route each session to one writer when using multiple processes.
+- **Cloudflare** — Install `@kuralle-agents/cf-agent@^0.27.0` and `agents@^0.37.1`. Use `KuralleAgent` for integrated chat or [createDurableRuntime in your own Durable Object](https://github.com/kuralle/kuralle-agents/blob/v0.27.0/packages/cf-agent/README.md). Authenticate callers and route the same tenant and thread to the same object.
+
+See the [release history](https://github.com/kuralle/kuralle-agents/blob/main/CHANGELOG.md).

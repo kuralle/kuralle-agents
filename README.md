@@ -31,10 +31,12 @@ One tagless primitive (`defineAgent`) derives its behavior from the fields you s
 ## Installation
 
 ```bash
-npm install @kuralle-agents/core @ai-sdk/openai ai zod
+npm install @kuralle-agents/core @ai-sdk/openai@^4 ai@^7 zod@^4.1.8
 ```
 
-Peer dependencies: `ai@^6`, `zod`. Bring your own provider package (`@ai-sdk/openai`, `@ai-sdk/anthropic`, etc.).
+Core requires AI SDK 7 and Zod 4.1.8 or later in the 4.x series. Choose the provider package for your model.
+
+[Upgrading from 0.26? Review driver, extraction and recovery changes.](apps/docs/src/content/docs/upgrade-0-27.mdx)
 
 ## Your first agent
 

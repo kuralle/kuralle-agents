@@ -8,7 +8,7 @@ Pre-built AI SDK tools for grounded retrieval and answering in Kuralle agents.
 npm install @kuralle-agents/tools
 ```
 
-Peers: `@kuralle-agents/core @kuralle-agents/rag ai@^6 zod`.
+Peers: `@kuralle-agents/core @kuralle-agents/rag ai@^7 zod@^4.1.8`.
 
 ## What it does
 

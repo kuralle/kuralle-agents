@@ -8,7 +8,7 @@ RAG primitives for Kuralle: chunkers, embedders, vector stores, retrievers, rera
 npm install @kuralle-agents/rag
 ```
 
-Peers: `ai@^6 zod`.
+Peers: `ai@^7 zod@^4.1.8`.
 
 ## What it does
 

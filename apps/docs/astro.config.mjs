@@ -102,6 +102,7 @@ const sidebar = [
     collapsed: false,
     items: [
       { label: 'Quickstart', link: '/guides/quickstart' },
+      { label: 'Upgrade to 0.27', link: '/upgrade-0-27/' },
       { label: 'Build an Agent', link: '/guides/build-an-agent' },
       { label: 'File-authored Agents', link: '/guides/file-authored-agents' },
       { label: 'Templates', link: '/guides/templates' },
