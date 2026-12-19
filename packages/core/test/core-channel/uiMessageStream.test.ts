@@ -328,3 +328,18 @@ describe('harnessToUIMessageStream', () => {
     expect(text).toContain('"sessionId":"sess-2"');
   });
 });
+
+for (const format of ['ui', 'sse', 'ndjson'] as const) {
+  it(`cancelling a ${format} reader interrupts pending inference`, async () => {
+    const abortController = new AbortController();
+    const handle = createTurnHandle({
+      bus: createEventBus(), abortController,
+      run: () => new Promise((_, reject) => {
+        abortController.signal.addEventListener('abort', () => reject(new Error('disconnected')));
+      }),
+    });
+    const stream = format === 'ui' ? handle.toUIMessageStreamResponse().body! : handle.toResponseStream(format);
+    await stream.cancel();
+    await expect(handle).rejects.toThrow('disconnected');
+  });
+}

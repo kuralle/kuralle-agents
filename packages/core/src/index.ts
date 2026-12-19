@@ -773,3 +773,4 @@ export {
 export type { Policy, PolicyDecision, PolicyRequest } from './runtime/policies/toolPolicy.js';
 
 export { TurnCoordinator } from './runtime/TurnCoordinator.js';
+export { settledTurnEvents } from './events/TurnHandle.js';

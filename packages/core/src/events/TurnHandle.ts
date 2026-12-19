@@ -124,14 +124,39 @@ export function createTurnHandle(options: TurnHandleOptions): TurnHandle {
     events: bus.events(),
     runId,
     toResponseStream(format: 'sse' | 'ndjson' = 'sse'): ReadableStream {
-      return createResponseStream(bus.events(), format);
+      const encoder = new TextEncoder();
+      const parts = bus.events()[Symbol.asyncIterator]();
+      return new ReadableStream({
+        async pull(controller) {
+          const part = await parts.next();
+          if (part.done) {
+            controller.close();
+            return;
+          }
+          const data = JSON.stringify(part.value);
+          controller.enqueue(encoder.encode(format === 'sse' ? `data: ${data}\n\n` : `${data}\n`));
+        },
+        cancel() { handle.cancel('reader disconnected'); },
+      });
     },
     toUIMessageStreamResponse(opts?: { sessionId?: string }): Response {
       const response = createUIMessageStreamResponse({
-        stream: harnessToUIMessageStream(bus.events(), opts),
+        stream: harnessToUIMessageStream(settledTurnEvents(handle), opts),
       });
       applyNoBufferingHeaders(response.headers);
-      return response;
+      if (!response.body) return response;
+      const reader = response.body.getReader();
+      return new Response(new ReadableStream({
+        async pull(controller) {
+          const chunk = await reader.read();
+          if (chunk.done) controller.close();
+          else controller.enqueue(chunk.value);
+        },
+        cancel(reason) {
+          handle.cancel('reader disconnected');
+          return reader.cancel(reason);
+        },
+      }), response);
     },
     cancel(reason?: string): void {
       abortController.abort(reason);
@@ -142,24 +167,8 @@ export function createTurnHandle(options: TurnHandleOptions): TurnHandle {
   return handle;
 }
 
-function createResponseStream(
-  events: AsyncIterable<StreamPart>,
-  format: 'sse' | 'ndjson',
-): ReadableStream {
-  const encoder = new TextEncoder();
-  return new ReadableStream({
-    async start(controller) {
-      try {
-        for await (const part of events) {
-          const payload = format === 'sse'
-            ? `data: ${JSON.stringify(part)}\n\n`
-            : `${JSON.stringify(part)}\n`;
-          controller.enqueue(encoder.encode(payload));
-        }
-        controller.close();
-      } catch (error) {
-        controller.error(error);
-      }
-    },
-  });
+// A closed bus can mean either success or failure. Consumers acknowledging work need both halves.
+export async function* settledTurnEvents(handle: TurnHandle): AsyncGenerator<StreamPart> {
+  yield* handle.events;
+  await handle;
 }
