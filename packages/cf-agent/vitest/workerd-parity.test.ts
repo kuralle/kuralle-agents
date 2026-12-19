@@ -66,3 +66,16 @@ describe('SqlSessionEventLog workerd parity', () => {
     expect(after.events.map(stripForParity)).toEqual(before.events.map(stripForParity));
   });
 });
+
+it('a plain Lifecycle Durable Object keeps one journal across runtime rebuilds', async () => {
+  const { TEST_LOOP } = env as unknown as { TEST_LOOP: DurableObjectNamespace };
+  const stub = TEST_LOOP.get(TEST_LOOP.idFromName('loop'));
+  const send = async (body: string) => {
+    const response = await stub.fetch('https://do.test/', { method: 'POST', body });
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  expect(await send('வணக்கம்')).toEqual({ text: '1' });
+  expect(await send('வணக்கம்')).toEqual({ text: '' });
+  expect(await send('こんにちは')).toEqual({ text: '2' });
+});

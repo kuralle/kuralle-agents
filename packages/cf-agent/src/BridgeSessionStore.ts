@@ -1,4 +1,4 @@
-import type { Session, SessionStore, SessionDurableRuns } from '@kuralle-agents/core';
+import type { RunStore, Session, SessionStore, SessionDurableRuns } from '@kuralle-agents/core';
 import { DURABLE_RUNS_KEY } from '@kuralle-agents/core';
 import { getToolName, isToolUIPart, type TextPart, type ToolCallPart, type UIMessage } from 'ai';
 import type { OrchestrationState, SqlExecutor } from './types.js';
@@ -23,18 +23,19 @@ type SessionWithRuns = Session & { [DURABLE_RUNS_KEY]?: SessionDurableRuns };
  */
 export class BridgeSessionStore implements SessionStore {
   private orchestration: OrchestrationStore;
-  private cfMessages: UIMessage[];
+  private cfMessages?: UIMessage[];
+  private journal?: RunStore;
   private sessionId: string;
   private defaultAgentId: string;
 
   constructor(options: {
     sqlExecutor: SqlExecutor;
-    cfMessages: UIMessage[];
     sessionId: string;
     defaultAgentId: string;
-  }) {
+  } & ({ cfMessages: UIMessage[] } | { journal: RunStore })) {
     this.orchestration = new OrchestrationStore(options.sqlExecutor);
-    this.cfMessages = options.cfMessages;
+    if ('cfMessages' in options) this.cfMessages = options.cfMessages;
+    else this.journal = options.journal;
     this.sessionId = options.sessionId;
     this.defaultAgentId = options.defaultAgentId;
   }
@@ -45,13 +46,14 @@ export class BridgeSessionStore implements SessionStore {
    */
   async get(id: string): Promise<Session | null> {
     const key = id || this.sessionId;
-    return this.snapshot(key, await this.orchestration.get(key));
+    const run = await this.journal?.getRunState(key);
+    return this.snapshot(key, await this.orchestration.get(key), run?.messages);
   }
 
-  private snapshot(key: string, orchState: OrchestrationState | null): Session {
+  private snapshot(key: string, orchState: OrchestrationState | null, history: Session['messages'] = []): Session {
 
     // Convert CF UIMessages to Kuralle ModelMessages
-    const messages = convertUIMessagesToModelMessages(this.cfMessages);
+    const messages = this.cfMessages ? convertUIMessagesToModelMessages(this.cfMessages) : history;
 
     const session: SessionWithRuns = {
       id: key,
@@ -97,7 +99,7 @@ export class BridgeSessionStore implements SessionStore {
       metadata: session.metadata,
       version: session.version ?? 0,
     };
-    return this.snapshot(session.id, await this.orchestration.save(session.id, state));
+    return this.snapshot(session.id, await this.orchestration.save(session.id, state), session.messages);
   }
 
   async delete(id: string): Promise<void> {

@@ -21,7 +21,6 @@
 
 import { AIChatAgent } from '@cloudflare/ai-chat';
 import {
-  createRuntime,
   isWakeJob,
   isSweepJob,
   sweepJob,
@@ -45,11 +44,11 @@ import type {
   Scheduler,
   WakeJobPayload,
 } from '@kuralle-agents/core';
-import type { StreamPart, TurnHandle } from '@kuralle-agents/core';
+import type { StreamPart } from '@kuralle-agents/core';
 import { harnessToUIMessageStream, settledTurnEvents, TurnCoordinator } from '@kuralle-agents/core';
 import type { GenerateTextOnFinishCallback, ToolSet, UIMessage } from 'ai';
 import type { OnChatMessageOptions } from '@cloudflare/ai-chat';
-import { BridgeSessionStore } from './BridgeSessionStore.js';
+import { createDurableRuntime } from './createDurableRuntime.js';
 import { OrchestrationStore } from './OrchestrationStore.js';
 import { SqlPersistentMemoryStore } from './SqlPersistentMemoryStore.js';
 import { SqlRunStore } from './SqlRunStore.js';
@@ -59,7 +58,6 @@ import { durableAgentSurface } from './durable-agent-surface.js';
 import { lastUserInputFromMessages } from './cfMessageInput.js';
 import { SqlFlowDefinitionsStore } from './SqlFlowDefinitionsStore.js';
 import { dispatchStoredFlowsRequest } from './storedFlowsHttp.js';
-import { SqlExtractedValueStore } from './SqlExtractedValueStore.js';
 import { SqlSessionEventLog } from './SqlSessionEventLog.js';
 import { dispatchSessionRequest, type SessionPrincipal } from './sessionHttp.js';
 
@@ -101,7 +99,6 @@ export abstract class KuralleAgent<
   private lastHttpInterrupt: HitlInterrupt | undefined;
   private sessionEventLog: SqlSessionEventLog | null = null;
   private readonly turns = new TurnCoordinator();
-  private activeTurnHandle: TurnHandle | null = null;
 
   private ensureHttpInterruptTable(): void {
     this.getSql()`CREATE TABLE IF NOT EXISTS kuralle_http_interrupts (
@@ -248,22 +245,6 @@ export abstract class KuralleAgent<
     return this.sessionEventLog;
   }
 
-  private trackTurn(handle: TurnHandle): TurnHandle {
-    this.activeTurnHandle = handle;
-    void handle.finally(() => {
-      if (this.activeTurnHandle === handle) {
-        this.activeTurnHandle = null;
-      }
-    });
-    return handle;
-  }
-
-  private cancelActiveTurn(): boolean {
-    if (!this.activeTurnHandle) return false;
-    this.activeTurnHandle.cancel('session-cancel');
-    return true;
-  }
-
   /**
    * Who a `/resume` decision is attributed to in the durable audit log.
    *
@@ -370,13 +351,13 @@ export abstract class KuralleAgent<
     const built = await this.buildRuntime();
     this.runtime = built.runtime;
 
-    const handle = this.trackTurn(this.runtime.run({
+    const handle = this.runtime.run({
       ...lastUserMessage,
       sessionId,
       userId: (options?.body as { userId?: string } | undefined)?.userId,
       abortSignal: options?.abortSignal,
       deployment: built.deployment,
-    }));
+    });
 
     const owner = this;
     async function* parts(): AsyncGenerator<StreamPart> {
@@ -407,36 +388,17 @@ export abstract class KuralleAgent<
     const sessionId = this.getSessionId();
     const definition = await this.resolveRuntimeDefinition();
     const defaultAgentId = definition.defaultAgentId;
-    const sessionStore = new BridgeSessionStore({
-      sqlExecutor: this.getSql(),
-      cfMessages: this.messages,
-      sessionId,
-      defaultAgentId,
-    });
-    const extraConfig = this.getRuntimeConfig();
-    const runtimeConfig = { ...extraConfig, ...definition.config };
-    const workingMemoryStore = this.getWorkingMemoryStore();
-    const runStore = runtimeConfig.runStore ?? await this.durableRunStore();
-    const flowDefinitionsStore =
-      runtimeConfig.flowDefinitionsStore ?? this.getFlowDefinitionsStore();
-    const eventLog = runtimeConfig.eventLog ?? this.getSessionEventLog();
-    const extractedValueStore =
-      runtimeConfig.extractedValueStore ?? new SqlExtractedValueStore(this.getSql());
-    const runtime = createRuntime({
-      ...runtimeConfig,
+    const config = { ...this.getRuntimeConfig(), ...definition.config };
+    const runtime = await createDurableRuntime(this.getSql(), sessionId, {
+      ...config,
       coordinator: this.turns,
       agents: definition.agents,
       defaultAgentId,
-      sessionStore,
-      runStore,
-      flowDefinitionsStore,
-      eventLog,
-      extractedValueStore,
-      ...(workingMemoryStore && !runtimeConfig.defaultWorkingMemoryStore
-        ? { defaultWorkingMemoryStore: workingMemoryStore }
-        : {}),
-    });
-    await runtime.loadDynamicFlows({ agentId: defaultAgentId });
+      runStore: config.runStore ?? await this.durableRunStore(),
+      flowDefinitionsStore: config.flowDefinitionsStore ?? this.getFlowDefinitionsStore(),
+      eventLog: config.eventLog ?? this.getSessionEventLog(),
+      defaultWorkingMemoryStore: config.defaultWorkingMemoryStore ?? this.getWorkingMemoryStore(),
+    }, this.messages);
     return {
       runtime,
       deployment: definition.deployment,
@@ -458,11 +420,11 @@ export abstract class KuralleAgent<
   protected async resumeWithSignal(signal: SignalDelivery): Promise<{ text: string }> {
     const sessionId = this.getSessionId();
     const built = await this.buildRuntime();
-    const handle = this.trackTurn(built.runtime.run({
+    const handle = built.runtime.run({
       sessionId,
       signalDelivery: signal,
       deployment: built.deployment,
-    }));
+    });
 
     let text = '';
     for await (const part of handle.events) {
@@ -559,11 +521,11 @@ export abstract class KuralleAgent<
 
     const { reason, payload } = job.payload as unknown as WakeJobPayload;
     const built = await this.buildRuntime();
-    const handle = this.trackTurn(built.runtime.run({
+    const handle = built.runtime.run({
       sessionId: this.getSessionId(),
       wake: { reason, payload },
       deployment: built.deployment,
-    }));
+    });
 
     let text = '';
     for await (const part of handle.events) {
@@ -636,7 +598,7 @@ export abstract class KuralleAgent<
       boundAgentId: (await this.buildRuntime()).runtime.getDefaultAgentId(),
       eventLog: this.getSessionEventLog(),
       sql: this.getSql(),
-      cancelTurn: () => this.cancelActiveTurn(),
+      cancelTurn: () => this.turns.abortSession(this.getSessionId(), 'session-cancel'),
       resolvePrincipal: (req) => this.resolveSessionPrincipal(req),
     });
     if (sessionRoute) return sessionRoute;

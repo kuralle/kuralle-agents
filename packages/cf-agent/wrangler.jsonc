@@ -13,6 +13,7 @@
   ],
   "durable_objects": {
     "bindings": [
+      { "name": "TEST_LOOP", "class_name": "TestLoop" },
       { "name": "TEST_MEMORY_DO", "class_name": "TestMemoryDO" },
       { "name": "TEST_WAKE_AGENT", "class_name": "TestWakeAgent" },
       { "name": "TEST_APPROVAL_AGENT", "class_name": "TestApprovalAgent" },
@@ -25,6 +26,7 @@
     { "tag": "v2", "new_sqlite_classes": ["TestWakeAgent"] },
     { "tag": "v3", "new_sqlite_classes": ["TestApprovalAgent"] },
     { "tag": "v4", "new_sqlite_classes": ["TestStoredFlowsAgent"] },
-    { "tag": "v5", "new_sqlite_classes": ["TestThreadStoredFlowsAgent"] }
+    { "tag": "v5", "new_sqlite_classes": ["TestThreadStoredFlowsAgent"] },
+    { "tag": "v6", "new_sqlite_classes": ["TestLoop"] }
   ]
 }

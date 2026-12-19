@@ -33,7 +33,10 @@ export class TurnCoordinator {
     };
   }
 
-  abortSession(session: string, reason?: string): void {
-    for (const turn of [...(this.active.get(session) ?? [])]) turn.controller.abort(reason);
+  abortSession(session: string, reason?: string): boolean {
+    const turns = this.active.get(session);
+    if (!turns) return false;
+    for (const turn of [...turns]) turn.controller.abort(reason);
+    return true;
   }
 }

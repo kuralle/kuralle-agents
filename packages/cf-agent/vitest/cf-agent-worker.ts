@@ -1,3 +1,7 @@
+import { Lifecycle } from 'agents/lifecycle';
+import { ConversationLoop, TextDriver, TurnCoordinator } from '@kuralle-agents/core';
+import { createDurableRuntime } from '../src/createDurableRuntime.js';
+
 import { DurableObject } from 'cloudflare:workers';
 import type { ChannelDriver, HarnessConfig, Policy, ScheduledJob } from '@kuralle-agents/core';
 import {
@@ -387,3 +391,25 @@ export default {
     return new Response('ok');
   },
 };
+
+export class TestLoop extends DurableObject {
+  readonly lifecycle = Lifecycle.install(this);
+  private readonly coordinator = new TurnCoordinator();
+
+  async onRequest(request: Request): Promise<Response> {
+    const sessionId = this.ctx.id.toString();
+    const driver = new TextDriver({
+      modelLoop: new ConversationLoop(async ({ messages }, emit) => {
+        emit(String(messages.filter(m => m.role === 'user').length));
+        return { calls: [], messages: [], finishReason: 'stop' };
+      }),
+    });
+    const runtime = await createDurableRuntime(createSqlExecutor(this.ctx.storage.sql), sessionId, {
+      agents: [defineAgent({ id: 'desk', instructions: 'Count turns', model: {} as LanguageModel })],
+      defaultAgentId: 'desk', coordinator: this.coordinator, driver,
+    });
+    const id = await request.text();
+    const result = await runtime.run({ input: id, idempotencyKey: id, sessionId });
+    return Response.json({ text: result.text });
+  }
+}

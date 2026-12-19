@@ -78,3 +78,4 @@ export type {
   StreamPart,
   Session,
 } from '@kuralle-agents/core';
+export { createDurableRuntime } from './createDurableRuntime.js';
