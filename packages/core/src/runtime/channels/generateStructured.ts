@@ -5,6 +5,7 @@ import {
   type LanguageModel,
   type LanguageModelUsage,
   type ModelMessage,
+  type TelemetryOptions,
 } from 'ai';
 import type { z } from 'zod';
 
@@ -33,6 +34,8 @@ export type GenerateStructuredOptions<T> = {
   system?: string;
   temperature?: number;
   abortSignal?: AbortSignal;
+  /** Required so that a new call site decides it: `undefined` means no run context is at hand. */
+  telemetry: TelemetryOptions | undefined;
   providerOptions?: Parameters<typeof generateText>[0]['providerOptions'];
 } & ({ prompt: string; messages?: never } | { messages: ModelMessage[]; prompt?: never });
 

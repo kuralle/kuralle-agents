@@ -1,7 +1,7 @@
 import { UncertainEffectError } from '../tools/effect/errors.js';
 import { admitInput, type InputBlock } from './policies/agentTurn.js';
 import { randomUUID } from 'node:crypto';
-import type { ModelMessage, TranscriptionModel } from 'ai';
+import type { ModelMessage, TelemetryOptions, TranscriptionModel } from 'ai';
 import { transcribeAudioParts, type UserInputContent } from './userInput.js';
 import type { Session } from '../types/session.js';
 import type { SessionStore } from '../session/SessionStore.js';
@@ -52,6 +52,7 @@ export interface OpenRunOptions {
   /** Stable key for this inbound user message; duplicate webhook retries are ignored (H2). */
   idempotencyKey?: string;
   transcriptionModel?: TranscriptionModel;
+  telemetry?: TelemetryOptions;
   defaultAgentId: string;
   sessionStore: SessionStore;
   /**
@@ -267,7 +268,7 @@ export async function openRun(
   let effectiveInput =
     rawInput === undefined
       ? undefined
-      : await transcribeAudioParts(rawInput, options.transcriptionModel);
+      : await transcribeAudioParts(rawInput, options.transcriptionModel, options.telemetry);
   const hasInput =
     typeof effectiveInput === 'string'
       ? effectiveInput.length > 0
@@ -276,12 +277,12 @@ export async function openRun(
   let blocked: InputBlock | undefined;
   if (hasInput && effectiveInput !== undefined) {
     const draft: ModelMessage[] = [...runState.messages, { role: 'user', content: effectiveInput }];
-    blocked = await admitInput(agent, session, draft, options.abortSignal);
+    blocked = await admitInput(agent, session, draft, options.abortSignal, options.telemetry);
     const accepted = draft.at(-1);
     effectiveInput = !blocked && accepted?.role === 'user' ? accepted.content : undefined;
   } else if ((options.historyDelta?.length || (mintedThisCall && options.seedMessages?.length)) &&
       runState.messages.at(-1)?.role === 'user') {
-    blocked = await admitInput(agent, session, runState.messages, options.abortSignal);
+    blocked = await admitInput(agent, session, runState.messages, options.abortSignal, options.telemetry);
   }
   if (!blocked && options.selection?.formData) {
     runState.state = { ...runState.state, ...stripInternalKeys(options.selection.formData) };

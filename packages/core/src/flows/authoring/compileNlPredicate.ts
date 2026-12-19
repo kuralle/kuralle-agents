@@ -69,6 +69,7 @@ function asProvider(provider: NlPredicateProvider | LanguageModel): NlPredicateP
         system,
         prompt,
         temperature: 0,
+        telemetry: undefined,
       });
       return object;
     },

@@ -1,7 +1,7 @@
 import { UncertainEffectError } from '../tools/effect/errors.js';
 import { admitInput, announceInputBlock } from './policies/agentTurn.js';
 import { randomUUID } from 'node:crypto';
-import type { LanguageModel, ModelMessage, TranscriptionModel } from 'ai';
+import type { LanguageModel, ModelMessage, TelemetryOptions, TranscriptionModel } from 'ai';
 import type { UserInputContent } from './userInput.js';
 import type { Session } from '../types/session.js';
 import type { SessionEventLog } from '../events/SessionEventLog.js';
@@ -218,7 +218,7 @@ export interface HarnessConfig {
   /**
    * Opt-in AI SDK OpenTelemetry (`@ai-sdk/otel`). Omitted or disabled: Kuralle does
    * not register an integration and model calls emit no SDK spans. Enabled: registers
-   * once at runtime construction and passes per-call `telemetry` options where wired.
+   * once at runtime construction and passes `recordInputs` / `recordOutputs` to every model call.
    */
   aiSdkTelemetry?: AiSdkTelemetryConfig | boolean;
   /**
@@ -303,6 +303,7 @@ export class Runtime {
   private readonly maxHandoffs: number;
   private readonly terminalHandoffTargets: Set<string>;
   private readonly hooks?: Hooks;
+  private readonly telemetry?: TelemetryOptions;
   private readonly coordinator: TurnCoordinator;
   private readonly traceStore?: TraceStore;
   private readonly traceSinks: TraceSink[];
@@ -344,6 +345,7 @@ export class Runtime {
     this.extractedValueStore = resolveExtractedValueStore(config.extractedValueStore);
     this.runStoreOverride = config.runStore;
     ensureAiSdkTelemetryRegistered(config.aiSdkTelemetry);
+    this.telemetry = resolveAiSdkTelemetryOptions(config.aiSdkTelemetry, 'kuralle.run');
   }
 
   private runStoreFor(sessionId: string): RunStore {
@@ -557,7 +559,7 @@ export class Runtime {
         getSkill: openingSurface.getSkill,
         signalDelivery: opts.signalDelivery,
         flowGateJudge: this.config.flowGateJudge,
-        telemetry: resolveAiSdkTelemetryOptions(this.config.aiSdkTelemetry, 'kuralle.run'),
+        telemetry: this.telemetry,
       });
 
       // Session retrieval cache (G6): created once per run, persists across
@@ -777,7 +779,7 @@ export class Runtime {
             runCtx.runState.activeAgentId = loopResult.to;
             activeAgent = this.liveAgent(target);
             if (opened.turnInput) {
-              blocked = await admitInput(target, runCtx.session, runCtx.runState.messages, runCtx.abortSignal);
+              blocked = await admitInput(target, runCtx.session, runCtx.runState.messages, runCtx.abortSignal, runCtx.telemetry);
               if (blocked) {
                 announceInputBlock(runCtx, blocked);
                 break;
@@ -980,6 +982,7 @@ export class Runtime {
                         sessionId: runCtx.session.id,
                         userId: runCtx.session.userId,
                         emit: runCtx.emit,
+                        telemetry: runCtx.telemetry,
                       },
                       abortSignal: abortController.signal,
                     });
@@ -1046,6 +1049,7 @@ export class Runtime {
           signalDelivery: opts.signalDelivery,
           idempotencyKey: opts.idempotencyKey,
           transcriptionModel: this.config.transcriptionModel,
+          telemetry: this.telemetry,
           defaultAgentId: this.config.defaultAgentId,
           sessionStore: this.sessionStore,
           runStore: this.runStoreOverride,
@@ -1388,6 +1392,7 @@ export class Runtime {
       force,
       lastPromptTokens: readLastPromptTokens(runCtx.runState.state),
       priorSummary: readSystemNote(runCtx.runState, 'compaction-summary'),
+      telemetry: runCtx.telemetry,
     });
 
     if (!result.compacted) {
@@ -1541,6 +1546,7 @@ export class Runtime {
       category: info.category,
       config,
       model,
+      telemetry: runCtx.telemetry,
     });
 
     let outcome: EscalationOutcome;

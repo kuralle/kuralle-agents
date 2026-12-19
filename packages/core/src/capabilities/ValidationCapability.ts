@@ -1,3 +1,4 @@
+import type { TelemetryOptions } from 'ai';
 import type { EscalationReason } from '../escalation/types.js';
 import type { Session, SourceRef, ToolCallRecord } from '../types/index.js';
 
@@ -21,6 +22,8 @@ export interface ValidateInput {
    *  does not capture. `{}` when the turn ran outside a flow. */
   readonly state: Readonly<Record<string, unknown>>;
   readonly abortSignal?: AbortSignal;
+  /** Pass to model calls this makes, so they follow the runtime's telemetry settings. */
+  readonly telemetry?: TelemetryOptions;
 }
 
 export type ValidateDecision =

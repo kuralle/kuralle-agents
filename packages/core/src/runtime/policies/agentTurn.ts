@@ -1,6 +1,6 @@
 import type { AgentConfig } from '../../types/agentConfig.js';
 import type { Session } from '../../types/session.js';
-import type { ModelMessage } from 'ai';
+import type { ModelMessage, TelemetryOptions } from 'ai';
 import type { TurnControl } from '../../types/channel.js';
 import type { ToolCallRecord } from '../../types/session.js';
 import type { SourceRef } from '../../types/knowledge.js';
@@ -142,6 +142,7 @@ async function runValidationPolicies(
       knowledgeCitations,
       state: ctx.runState.state,
       abortSignal: ctx.abortSignal,
+      telemetry: ctx.telemetry,
     });
 
     recordValidationDecision(ctx, policy.name, decision);
@@ -188,6 +189,7 @@ export async function admitInput(
   session: Session,
   messages: ModelMessage[],
   abortSignal?: AbortSignal,
+  telemetry?: TelemetryOptions,
 ): Promise<InputBlock | undefined> {
   const processors = agent.guardrails?.input ?? [];
   const policies = agent.refine ?? [];
@@ -199,7 +201,7 @@ export async function admitInput(
   const original = userTextProjection(message.content);
   const result = await runInputProcessors({
     processors, input: original, messages,
-    context: { session, agentId: agent.id, abortSignal },
+    context: { session, agentId: agent.id, abortSignal, telemetry },
   });
   if (result.blocked) {
     messages.splice(index, 1);
@@ -262,6 +264,7 @@ export async function applyPostTurnPolicies(
         agentId: ctx.runState.activeAgentId,
         toolCallHistory: toolCallsMade,
         abortSignal: ctx.abortSignal,
+        telemetry: ctx.telemetry,
       },
     });
     if (outcome.blocked) {

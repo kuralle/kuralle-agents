@@ -1,5 +1,5 @@
 import { z, type ZodTypeAny } from 'zod';
-import type { LanguageModel, ModelMessage } from 'ai';
+import type { LanguageModel, ModelMessage, TelemetryOptions } from 'ai';
 import { applyPromptCache } from '../../runtime/promptCache.js';
 import { instrumentedGenerateStructured } from '../../runtime/channels/instrumentModelCall.js';
 import { resolveWorkingMemoryOwner } from '../../runtime/grounding/workingMemory.js';
@@ -14,7 +14,7 @@ export interface RunExtractorsOptions {
   store: ExtractedValueStore;
   model: LanguageModel;
   messages: ModelMessage[];
-  ctx: ExtractorRuntimeContext & { emit: (part: StreamPart) => void };
+  ctx: ExtractorRuntimeContext & { emit: (part: StreamPart) => void; telemetry?: TelemetryOptions };
   abortSignal?: AbortSignal;
 }
 

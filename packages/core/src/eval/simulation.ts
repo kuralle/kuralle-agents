@@ -65,6 +65,7 @@ async function nextUserTurn(
     model,
     schema: userTurnSchema,
     temperature: 0.7,
+    telemetry: undefined,
     system: [
       'You are role-playing a customer talking to a business chat agent. Stay fully in character.',
       `Who you are: ${persona.profile}`,
@@ -217,6 +218,7 @@ export function createJudge(options: CreateJudgeOptions): ConversationJudge {
         model: options.model,
         schema: judgeSchema,
         temperature: 0,
+        telemetry: undefined,
         system: [
           'You are an evaluation judge for customer-facing conversational agents.',
           'Score the AGENT (not the user) on each dimension from 1 (poor) to 5 (excellent), with a one-sentence rationale each:',

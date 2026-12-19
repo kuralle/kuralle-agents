@@ -1,4 +1,4 @@
-import { generateText, type LanguageModel, type ModelMessage } from 'ai';
+import { generateText, type LanguageModel, type ModelMessage, type TelemetryOptions } from 'ai';
 import type { Session, SessionMetadata } from '../types/session.js';
 import type { RunState } from '../runtime/durable/types.js';
 import type {
@@ -51,6 +51,7 @@ export interface BuildEscalationRequestOptions {
   /** Resolved summary model (config.model → controlModel → model → defaultModel). */
   model?: LanguageModel;
   abortSignal?: AbortSignal;
+  telemetry?: TelemetryOptions;
 }
 
 export async function buildEscalationRequest(
@@ -83,6 +84,7 @@ export async function buildEscalationRequest(
         system: SUMMARY_PROMPT,
         prompt: `Escalation reason: ${reason}\n\nConversation:\n${transcript}`,
         abortSignal: options.abortSignal,
+        telemetry: options.telemetry,
       });
       summary = result.text.trim() || undefined;
     } catch {

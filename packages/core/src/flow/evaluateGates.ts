@@ -1,4 +1,4 @@
-import type { LanguageModel } from 'ai';
+import type { LanguageModel, TelemetryOptions } from 'ai';
 import { generateStructured } from '../runtime/channels/generateStructured.js';
 import { z } from 'zod';
 import {
@@ -53,6 +53,7 @@ function modelIdOf(model: { modelId?: unknown } | unknown): string {
 
 export function asFlowGateJudgeProvider(
   provider: FlowGateJudgeProvider | LanguageModel,
+  telemetry?: TelemetryOptions,
 ): FlowGateJudgeProvider {
   if (isFlowGateJudgeProvider(provider)) return provider;
   const model = provider;
@@ -65,6 +66,7 @@ export function asFlowGateJudgeProvider(
         system,
         prompt,
         temperature: 0,
+        telemetry,
       });
       return object;
     },
@@ -109,6 +111,7 @@ async function evaluateJudgeGate(
   gate: Extract<FlowGateSpec, { kind: 'judge' }>,
   ctx: PredicateContext,
   judge: FlowGateJudgeProvider | LanguageModel | undefined,
+  telemetry?: TelemetryOptions,
 ): Promise<FlowGateVerdict> {
   if (judge === undefined) {
     return executionErrorVerdict(gate, 'Judge gate has no provider.');
@@ -119,7 +122,7 @@ async function evaluateJudgeGate(
     `Allow-listed run record:\n${JSON.stringify(payload)}`,
   ].join('\n\n');
   try {
-    const resolved = asFlowGateJudgeProvider(judge);
+    const resolved = asFlowGateJudgeProvider(judge, telemetry);
     const generated = await resolved.judge({
       schema: flowGateJudgeResultSchema,
       system: FLOW_GATE_JUDGE_SYSTEM,
@@ -166,6 +169,7 @@ export async function evaluateFlowGates(args: {
   state: FlowState;
   requestContext?: unknown;
   judge?: FlowGateJudgeProvider | LanguageModel;
+  telemetry?: TelemetryOptions;
 }): Promise<FlowVerificationRecord | undefined> {
   if (!args.gates || args.gates.length === 0) return undefined;
   const ctx = gateScopeFromState(args.state, args.requestContext);
@@ -174,7 +178,7 @@ export async function evaluateFlowGates(args: {
     if (gate.kind === 'predicate') {
       verdicts.push(evaluatePredicateGate(gate, ctx));
     } else {
-      verdicts.push(await evaluateJudgeGate(gate, ctx, args.judge));
+      verdicts.push(await evaluateJudgeGate(gate, ctx, args.judge, args.telemetry));
     }
   }
   const blocked = verdicts.some(gateFailureIsBlocking);

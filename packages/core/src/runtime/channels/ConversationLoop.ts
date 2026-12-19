@@ -1,4 +1,4 @@
-import type { FinishReason, LanguageModelUsage, ModelMessage } from 'ai';
+import type { FinishReason, LanguageModelUsage, ModelMessage, TelemetryOptions } from 'ai';
 import type { TurnIncompletePayload } from '../../types/stream.js';
 import { isControlFlowSignal } from '../controlFlowSignal.js';
 import { aiSdkStep } from './aiSdkStep.js';
@@ -8,7 +8,7 @@ import { addTurnUsage, languageModelId } from './turnUsage.js';
 
 type Request = Pick<ModelTurnLoopInput,
   'model' | 'messages' | 'tools' | 'system' | 'volatileSystemBlocks' | 'temperature' | 'purpose'
-> & { sessionId: string; abortSignal?: AbortSignal };
+> & { sessionId: string; abortSignal?: AbortSignal; telemetry?: TelemetryOptions };
 
 export interface StepResult {
   finishReason: FinishReason;
@@ -53,7 +53,7 @@ export class ConversationLoop implements ModelTurnLoop {
       try {
         result = await this.infer({
           purpose, model, system, volatileSystemBlocks, temperature, messages, tools,
-          sessionId: ctx.session.id, abortSignal,
+          sessionId: ctx.session.id, abortSignal, telemetry: ctx.telemetry,
         }, delta => {
           if (abortSignal?.aborted || !delta) return;
           hadText = true;

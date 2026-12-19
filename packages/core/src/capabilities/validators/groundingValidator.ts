@@ -82,6 +82,7 @@ export function createGroundingValidator(options: GroundingValidatorOptions): Va
           schema: verdictSchema,
           temperature: 0,
           abortSignal: input.abortSignal,
+          telemetry: input.telemetry,
           system: [
             'You are a grounding judge for a customer-facing agent. Decide whether the assistant reply',
             'claims any COMPLETED action or specific fact that the evidence below does not support.',

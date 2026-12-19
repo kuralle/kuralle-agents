@@ -420,6 +420,7 @@ async function applyTerminalGates(
     gates: flow.gates,
     state: currentFlowState(run),
     judge: ctx.flowGateJudge,
+    telemetry: ctx.telemetry,
   });
   if (verification) {
     run.verification = verification;
@@ -545,6 +546,7 @@ async function dispatchGenerateReplySegment(
       data: transition.data,
       emit: ctx.emit,
       abortSignal: ctx.abortSignal,
+      telemetry: ctx.telemetry,
     });
     await ctx.runStore.putRunState(run);
   }
@@ -838,6 +840,7 @@ export async function runFlow(
           data: transition.data,
           emit: ctx.emit,
           abortSignal: ctx.abortSignal,
+          telemetry: ctx.telemetry,
         });
         await ctx.runStore.putRunState(run);
         node = escalateNode;
@@ -862,6 +865,7 @@ export async function runFlow(
       data: transition.data,
       emit: ctx.emit,
       abortSignal: ctx.abortSignal,
+      telemetry: ctx.telemetry,
     });
     await ctx.runStore.putRunState(run);
     node = target;

@@ -105,7 +105,7 @@ export async function runCollectDigression(
     const input = {
       agent, run, model: agent.routing?.model ?? ctx.controlModel,
       excludeFlowNames: [activeFlowName],
-      emit: ctx.emit, abortSignal: ctx.abortSignal, runStore: ctx.runStore,
+      emit: ctx.emit, abortSignal: ctx.abortSignal, runStore: ctx.runStore, telemetry: ctx.telemetry,
     };
     if (options.select) selection = await options.select(input);
     else {

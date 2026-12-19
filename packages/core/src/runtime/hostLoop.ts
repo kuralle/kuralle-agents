@@ -104,6 +104,7 @@ async function runPureDispatcher(
     emit: ctx.emit,
     abortSignal: ctx.abortSignal,
     runStore: ctx.runStore,
+    telemetry: ctx.telemetry,
   });
 
   return await executeHostControl(agent, run, driver, ctx, resolveHostControl(undefined, verdict, agent, run, false));
@@ -185,7 +186,7 @@ async function runAnsweringAgent(
 
   const classifyTurn = () => startHostControlGuard({
     agent, run, model: controlModel, classify, emit: ctx.emit.bind(ctx),
-    abortSignal: ctx.abortSignal, runStore: ctx.runStore,
+    abortSignal: ctx.abortSignal, runStore: ctx.runStore, telemetry: ctx.telemetry,
   });
 
   // Binding routes must be decided before speaking. A validated transfer

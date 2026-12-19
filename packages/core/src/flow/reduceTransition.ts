@@ -1,4 +1,4 @@
-import type { LanguageModel } from 'ai';
+import type { LanguageModel, TelemetryOptions } from 'ai';
 import type { Flow, FlowNode } from '../types/flow.js';
 import type { RunState } from '../runtime/durable/types.js';
 import type { StreamPart } from '../types/stream.js';
@@ -14,6 +14,7 @@ export interface ReduceTransitionInput {
   data?: Record<string, unknown>;
   emit: (part: StreamPart) => void;
   abortSignal?: AbortSignal;
+  telemetry?: TelemetryOptions;
 }
 
 function resolveNodeContext(toNode: FlowNode, flow: Flow): ReturnType<typeof resolveContextStrategy> {
@@ -24,7 +25,7 @@ function resolveNodeContext(toNode: FlowNode, flow: Flow): ReturnType<typeof res
 }
 
 export async function reduceTransition(input: ReduceTransitionInput): Promise<void> {
-  const { fromNodeId, toNode, run, flow, model, data, emit, abortSignal } = input;
+  const { fromNodeId, toNode, run, flow, model, data, emit, abortSignal, telemetry } = input;
   const state = currentFlowState(run);
 
   emit({ channel: 'internal', type: 'node-exit', payload: { nodeName: fromNodeId } });
@@ -41,6 +42,7 @@ export async function reduceTransition(input: ReduceTransitionInput): Promise<vo
     flow,
     model,
     abortSignal,
+    telemetry,
   });
 
   if (data) {

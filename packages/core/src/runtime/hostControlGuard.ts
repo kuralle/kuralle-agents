@@ -1,4 +1,4 @@
-import type { LanguageModel } from 'ai';
+import type { LanguageModel, TelemetryOptions } from 'ai';
 import type { AgentConfig } from '../types/agentConfig.js';
 import type { TurnControl } from '../types/channel.js';
 import type { RunState } from './durable/types.js';
@@ -20,6 +20,7 @@ export function startHostControlGuard(options: {
   emit?: (part: import('../types/stream.js').StreamPart) => void;
   abortSignal?: AbortSignal;
   runStore?: RunStore;
+  telemetry?: TelemetryOptions;
 }): Promise<HostGuardVerdict> {
   const classify = options.classify ?? classifyHostTarget;
   return classify({
@@ -30,6 +31,7 @@ export function startHostControlGuard(options: {
     emit: options.emit,
     abortSignal: options.abortSignal,
     runStore: options.runStore,
+    telemetry: options.telemetry,
   });
 }
 

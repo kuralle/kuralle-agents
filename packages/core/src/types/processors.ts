@@ -1,4 +1,4 @@
-import type { ModelMessage } from 'ai';
+import type { ModelMessage, TelemetryOptions } from 'ai';
 import type { Session, AgentContext, ToolCallRecord } from './session.js';
 
 export type ProcessorAction = 'allow' | 'modify' | 'block';
@@ -13,6 +13,8 @@ export interface ProcessorContext {
   flowContext?: FlowPromptContext;
   toolCallHistory?: ToolCallRecord[];
   abortSignal?: AbortSignal;
+  /** Pass to model calls this makes, so they follow the runtime's telemetry settings. */
+  telemetry?: TelemetryOptions;
 }
 
 export interface InputProcessorResult {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { LanguageModel, ModelMessage } from 'ai';
+import type { LanguageModel, ModelMessage, TelemetryOptions } from 'ai';
 import type { AgentConfig } from '../types/agentConfig.js';
 import type { Flow } from '../types/flow.js';
 import type { Route } from '../types/route.js';
@@ -51,6 +51,7 @@ export interface ClassifyHostOptions {
   emit?: (part: StreamPart) => void;
   abortSignal?: AbortSignal;
   runStore?: RunStore;
+  telemetry?: TelemetryOptions;
 }
 
 export async function classifyHostTarget(options: ClassifyHostOptions): Promise<HostGuardVerdict> {
@@ -106,6 +107,7 @@ export async function classifyHostTarget(options: ClassifyHostOptions): Promise<
       {
         emit: options.emit ?? (() => {}),
         abortSignal: options.abortSignal,
+        telemetry: options.telemetry,
         runState: run,
         runStore: options.runStore,
       },

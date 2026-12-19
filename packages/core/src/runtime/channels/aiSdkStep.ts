@@ -6,7 +6,7 @@ import type { ModelStep } from './ConversationLoop.js';
 
 /** One inference. Tools are declarations only. The conversation owns their execution. */
 export const aiSdkStep: ModelStep = async (request, emit) => {
-  const { model, sessionId, messages, tools, system, volatileSystemBlocks, temperature, abortSignal } = request;
+  const { model, sessionId, messages, tools, system, volatileSystemBlocks, temperature, abortSignal, telemetry } = request;
   const cached = applyPromptCache({ model, sessionId, messages, tools, stableSystem: system, volatileSystemBlocks });
   assertNoSystemRoleInModelMessages(cached.messages, 'streamText');
   const surface = cached.tools ?? tools;
@@ -22,6 +22,7 @@ export const aiSdkStep: ModelStep = async (request, emit) => {
     temperature: supportedTemperature(model, temperature),
     abortSignal,
     providerOptions: cached.providerOptions,
+    telemetry,
   });
   for await (const part of result.stream) {
     abortSignal?.throwIfAborted();

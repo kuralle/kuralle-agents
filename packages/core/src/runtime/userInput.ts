@@ -5,6 +5,7 @@ import {
   type TranscriptionModel,
   type FilePart,
   type DataContent,
+  type TelemetryOptions,
 } from 'ai';
 
 /**
@@ -118,6 +119,7 @@ export function hasMediaParts(input: UserInputContent): boolean {
 export async function transcribeAudioParts(
   input: UserInputContent,
   transcriptionModel: TranscriptionModel | undefined,
+  telemetry?: TelemetryOptions,
 ): Promise<UserInputContent> {
   if (!transcriptionModel || typeof input === 'string') return input;
   if (!input.some((p) => isFilePart(p) && isAudioPart(p))) return input;
@@ -128,6 +130,7 @@ export async function transcribeAudioParts(
       const { text } = await transcribe({
         model: transcriptionModel,
         audio: audioSource(part.data),
+        telemetry,
       });
       if (text.trim()) out.push({ type: 'text', text });
     } else {

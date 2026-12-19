@@ -9,7 +9,7 @@ Evidence: **R** = reproduced by running it. **S** = found by reading the source.
 |---|---|---|---|---|---|
 | 1 | messaging-meta | WhatsApp customers without a phone number share one session | critical | R | fixed |
 | 2 | messaging-meta | Replies are addressed to the thread ID, and leave from the wrong business number | critical | R | fixed |
-| 3 | core | Telemetry exports content that `recordInputs` / `recordOutputs` forbid | high | R | open |
+| 3 | core | Telemetry exports content that `recordInputs` / `recordOutputs` forbid | high | R | fixed |
 | 4 | redis-store | `fromNodeRedis` and `fromIORedis` lose every client method | high | R | fixed |
 | 5 | core | Image and voice turns retrieve with the previous question | high | R | fixed |
 | 6 | rag, vectorize-store | Search results carry empty text | high | R | fixed |

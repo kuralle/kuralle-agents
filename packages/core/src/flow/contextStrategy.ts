@@ -1,4 +1,4 @@
-import { generateText, type LanguageModel, type ModelMessage } from 'ai';
+import { generateText, type LanguageModel, type ModelMessage, type TelemetryOptions } from 'ai';
 import type { ContextStrategy } from '../types/context.js';
 import type { Flow } from '../types/flow.js';
 import type { RunState } from '../runtime/durable/types.js';
@@ -12,6 +12,7 @@ export interface ApplyContextStrategyOptions {
   model: LanguageModel;
   summaryPrompt?: string;
   abortSignal?: AbortSignal;
+  telemetry?: TelemetryOptions;
 }
 
 function trimToLastUser(messages: ModelMessage[]): ModelMessage[] {
@@ -30,6 +31,7 @@ async function summarizeMessages(
   prompt: string,
   abortSignal?: AbortSignal,
   priorSummary?: string,
+  telemetry?: TelemetryOptions,
 ): Promise<string | null> {
   if (messages.length === 0 && !priorSummary) {
     return null;
@@ -53,6 +55,7 @@ async function summarizeMessages(
           }
         : { messages }),
       abortSignal,
+      telemetry,
     });
     return result.text.trim() || null;
   } catch {
@@ -61,7 +64,7 @@ async function summarizeMessages(
 }
 
 export async function applyContextStrategy(options: ApplyContextStrategyOptions): Promise<void> {
-  const { strategy, run, flow, model, abortSignal } = options;
+  const { strategy, run, flow, model, abortSignal, telemetry } = options;
   const summaryPrompt =
     options.summaryPrompt ??
     'Summarize the key points from this conversation in 2-3 sentences.';
@@ -81,6 +84,7 @@ export async function applyContextStrategy(options: ApplyContextStrategyOptions)
         summaryPrompt,
         abortSignal,
         priorSummary,
+        telemetry,
       );
       if (summary) {
         addSystemNote(run, `Previous conversation summary: ${summary}`, {

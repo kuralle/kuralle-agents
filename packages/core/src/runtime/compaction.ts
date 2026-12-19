@@ -1,4 +1,4 @@
-import { generateText, type LanguageModel, type ModelMessage } from 'ai';
+import { generateText, type LanguageModel, type ModelMessage, type TelemetryOptions } from 'ai';
 import { estimateTokenCount } from './ContextBudget.js';
 
 /**
@@ -105,6 +105,7 @@ export interface CompactMessagesOptions {
   /** Skip the threshold check (overflow recovery). */
   force?: boolean;
   abortSignal?: AbortSignal;
+  telemetry?: TelemetryOptions;
   /** Real last-turn prompt tokens when available (replaces chars/4 for threshold). */
   lastPromptTokens?: number;
   /** Prior compaction summary — folded into the summarizer input so facts chain across rounds. */
@@ -117,7 +118,7 @@ export interface CompactMessagesOptions {
  * pairs are never split across the summary boundary.
  */
 export async function compactMessages(options: CompactMessagesOptions): Promise<CompactionResult> {
-  const { messages, model, config, force, abortSignal, lastPromptTokens, priorSummary } = options;
+  const { messages, model, config, force, abortSignal, lastPromptTokens, priorSummary, telemetry } = options;
   const triggerTokens = config.triggerTokens ?? DEFAULT_COMPACTION_TRIGGER_TOKENS;
   const keepRecent = config.keepRecentMessages ?? DEFAULT_COMPACTION_KEEP_RECENT;
 
@@ -157,6 +158,7 @@ export async function compactMessages(options: CompactMessagesOptions): Promise<
       system: config.summaryPrompt ?? DEFAULT_SUMMARY_PROMPT,
       prompt,
       abortSignal,
+      telemetry,
     });
     summary = result.text.trim();
     if (!summary) {

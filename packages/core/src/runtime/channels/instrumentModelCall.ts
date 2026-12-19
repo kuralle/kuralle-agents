@@ -23,7 +23,7 @@ export interface InstrumentedGenerateStructuredOptions<T> {
  * control-path model calls are visible in traces and token reconciliation.
  */
 export async function instrumentedGenerateStructured<T>(
-  ctx: Pick<RunContext, 'emit' | 'abortSignal'> & Partial<Pick<RunContext, 'runState' | 'runStore'>>,
+  ctx: Pick<RunContext, 'emit' | 'abortSignal'> & Partial<Pick<RunContext, 'runState' | 'runStore' | 'telemetry'>>,
   options: InstrumentedGenerateStructuredOptions<T>,
 ): Promise<T> {
   const callId = crypto.randomUUID();
@@ -48,6 +48,7 @@ export async function instrumentedGenerateStructured<T>(
       ...(options.system !== undefined ? { system: options.system } : {}),
       ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
       abortSignal: options.abortSignal ?? ctx.abortSignal,
+      telemetry: ctx.telemetry,
       ...(options.providerOptions ? { providerOptions: options.providerOptions } : {}),
     };
     const { object, usage } =

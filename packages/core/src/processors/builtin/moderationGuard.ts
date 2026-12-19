@@ -1,7 +1,7 @@
 import { generateStructured } from '../../runtime/channels/generateStructured.js';
 import { z } from 'zod';
 import type { LanguageModel } from 'ai';
-import type { InputProcessor, OutputProcessor } from '../../types/processors.js';
+import type { InputProcessor, OutputProcessor, ProcessorContext } from '../../types/processors.js';
 
 export interface ModerationGuardOptions {
   /** Classifier model. Use a small/fast model — this runs on every turn it guards. */
@@ -38,13 +38,14 @@ async function classify(
   categories: string[],
   role: 'user message' | 'assistant response',
   text: string,
-  abortSignal?: AbortSignal,
+  context: ProcessorContext,
 ): Promise<z.infer<typeof moderationSchema>> {
   const { object } = await generateStructured({
     model,
     schema: moderationSchema,
     temperature: 0,
-    abortSignal,
+    abortSignal: context.abortSignal,
+    telemetry: context.telemetry,
     system: [
       `You are a content-policy classifier. Flag the ${role} ONLY if it clearly falls into one of these categories:`,
       ...categories.map((category) => `- ${category}`),
@@ -70,7 +71,7 @@ export function createModerationGuard(options: ModerationGuardOptions): InputPro
     process: async ({ input, context }) => {
       let verdict: z.infer<typeof moderationSchema>;
       try {
-        verdict = await classify(options.model, categories, 'user message', input, context.abortSignal);
+        verdict = await classify(options.model, categories, 'user message', input, context);
       } catch {
         if (onError === 'block') {
           return {
@@ -104,7 +105,7 @@ export function createModerationOutputGuard(options: ModerationGuardOptions): Ou
     process: async ({ text, context }) => {
       let verdict: z.infer<typeof moderationSchema>;
       try {
-        verdict = await classify(options.model, categories, 'assistant response', text, context.abortSignal);
+        verdict = await classify(options.model, categories, 'assistant response', text, context);
       } catch {
         if (onError === 'block') {
           return {
