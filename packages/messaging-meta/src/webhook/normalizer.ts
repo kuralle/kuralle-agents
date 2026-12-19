@@ -43,7 +43,11 @@ export interface NormalizedWebhookError {
 export interface NormalizedMessage {
   /** Platform message ID. */
   id: string;
-  /** Sender identifier (phone number for WhatsApp, PSID for Messenger/Instagram). */
+  /**
+   * Sender identifier: PSID on Messenger and Instagram; on WhatsApp the phone number, or the
+   * business-scoped user ID when Meta withholds the number (customers who use a username).
+   * Empty when Meta sent neither.
+   */
   from: string;
   /** Unix timestamp (seconds) as a string. */
   timestamp: string;
@@ -189,7 +193,11 @@ interface RawChange {
 interface RawChangeValue {
   messaging_product?: string;
   metadata?: { phone_number_id?: string; display_phone_number?: string };
-  contacts?: Array<{ profile?: { name?: string }; wa_id?: string }>;
+  contacts?: Array<{
+    profile?: { name?: string; username?: string };
+    wa_id?: string;
+    user_id?: string;
+  }>;
   messages?: RawWhatsAppMessage[];
   statuses?: RawWhatsAppStatus[];
   errors?: Array<Record<string, unknown>>;
@@ -198,6 +206,7 @@ interface RawChangeValue {
 interface RawWhatsAppMessage {
   id?: string;
   from?: string;
+  from_user_id?: string;
   timestamp?: string;
   type?: string;
   text?: { body?: string };
@@ -225,6 +234,7 @@ interface RawWhatsAppMessage {
 interface RawWhatsAppStatus {
   id?: string;
   recipient_id?: string;
+  recipient_user_id?: string;
   recipient_type?: string;
   biz_opaque_callback_data?: string;
   status?: string;
@@ -336,18 +346,22 @@ function normalizeWhatsAppWebhook(payload: RawPayload): NormalizedWebhookEvents 
       // Build a contact-name lookup from the contacts array.
       const contactNames = new Map<string, string>();
       for (const contact of value.contacts ?? []) {
-        if (contact.wa_id && contact.profile?.name) {
-          contactNames.set(contact.wa_id, contact.profile.name);
-        }
+        const name = contact.profile?.name ?? contact.profile?.username;
+        if (!name) continue;
+        if (contact.wa_id) contactNames.set(contact.wa_id, name);
+        if (contact.user_id) contactNames.set(contact.user_id, name);
       }
 
       // --- Messages ---
       for (const msg of value.messages ?? []) {
+        // The phone number comes first so conversations that already have one keep their ID.
+        const from = msg.from || msg.from_user_id || '';
+
         // Reactions are delivered as messages with type "reaction" — split them out.
         if (msg.type === 'reaction' && msg.reaction) {
           result.reactions.push({
             messageId: msg.reaction.message_id ?? '',
-            from: msg.from ?? '',
+            from,
             emoji: msg.reaction.emoji ?? '',
             phoneNumberId,
             timestamp: msg.timestamp ?? '',
@@ -357,11 +371,11 @@ function normalizeWhatsAppWebhook(payload: RawPayload): NormalizedWebhookEvents 
 
         const normalized: NormalizedMessage = {
           id: msg.id ?? '',
-          from: msg.from ?? '',
+          from,
           timestamp: msg.timestamp ?? '',
           type: msg.type ?? 'unknown',
           phoneNumberId,
-          contactName: contactNames.get(msg.from ?? ''),
+          contactName: contactNames.get(from),
         };
 
         // Attach type-specific payload.
@@ -407,7 +421,7 @@ function normalizeWhatsAppWebhook(payload: RawPayload): NormalizedWebhookEvents 
       for (const status of value.statuses ?? []) {
         const normalizedStatus: NormalizedStatus = {
           id: status.id ?? '',
-          recipientId: status.recipient_id ?? '',
+          recipientId: status.recipient_id || status.recipient_user_id || '',
           status: normalizeStatusValue(status.status),
           timestamp: status.timestamp ?? '',
           phoneNumberId,

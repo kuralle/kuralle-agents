@@ -97,6 +97,15 @@ type WhatsAppOutbound = Record<string, unknown>;
 /** Internal config — base-client common fields threaded through the public config. */
 type InternalWhatsAppConfig = WhatsAppClientConfig & BaseMetaClientConfig;
 
+/**
+ * Meta identifies customers who hide their phone number by a business-scoped user ID such as
+ * `US.13491208655302741918`: a country code, a dot, then letters or digits. The Cloud API takes
+ * those in `recipient` and phone numbers in `to`.
+ */
+function isBusinessScopedUserId(userId: string): boolean {
+  return /^[A-Z]{2}\./.test(userId);
+}
+
 // ---------------------------------------------------------------------------
 // Factory
 // ---------------------------------------------------------------------------
@@ -728,7 +737,7 @@ export class WhatsAppClient extends BaseMetaClient<
       from: {
         id: msg.from,
         name: msg.contactName,
-        phone: msg.from,
+        phone: isBusinessScopedUserId(msg.from) ? undefined : msg.from,
       },
       timestamp: new Date(parseInt(msg.timestamp, 10) * 1000),
       type: this.mapMessageType(msg.type),
@@ -851,7 +860,9 @@ export class WhatsAppClient extends BaseMetaClient<
       {
         messaging_product: 'whatsapp',
         recipient_type: 'individual',
-        to: address.userId,
+        ...(isBusinessScopedUserId(address.userId)
+          ? { recipient: address.userId }
+          : { to: address.userId }),
         ...message,
       },
     );

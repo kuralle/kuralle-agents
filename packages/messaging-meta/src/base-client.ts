@@ -241,7 +241,8 @@ export abstract class BaseMetaClient<
     const errors: HandlerDispatchError[] = [];
 
     for (const msg of events.messages) {
-      const inbound = this.toInboundMessage(msg);
+      const inbound = convertEvent('message', msg.id, errors, () => this.toInboundMessage(msg));
+      if (!inbound) continue;
       for (const handler of this.messageHandlers) {
         try {
           await handler(inbound, msg as TInbound);
@@ -252,7 +253,8 @@ export abstract class BaseMetaClient<
     }
 
     for (const status of events.statuses) {
-      const update = this.toStatusUpdate(status);
+      const update = convertEvent('status', status.id, errors, () => this.toStatusUpdate(status));
+      if (!update) continue;
       for (const handler of this.statusHandlers) {
         try {
           await handler(update);
@@ -263,7 +265,8 @@ export abstract class BaseMetaClient<
     }
 
     for (const reaction of events.reactions) {
-      const data = this.toReactionData(reaction);
+      const data = convertEvent('reaction', reaction.messageId, errors, () => this.toReactionData(reaction));
+      if (!data) continue;
       for (const handler of this.reactionHandlers) {
         try {
           await handler(data);
@@ -274,5 +277,23 @@ export abstract class BaseMetaClient<
     }
 
     return errors;
+  }
+}
+
+/**
+ * Convert one event. An event that cannot be converted, such as a message from a sender
+ * Meta did not identify, is reported and skipped so the rest of the delivery still runs.
+ */
+function convertEvent<T>(
+  kind: HandlerDispatchError['kind'],
+  eventId: string,
+  errors: HandlerDispatchError[],
+  toEvent: () => T,
+): T | undefined {
+  try {
+    return toEvent();
+  } catch (err) {
+    errors.push({ kind, eventId, error: err as Error });
+    return undefined;
   }
 }

@@ -11,6 +11,7 @@
 import type { MediaCache } from '@kuralle-agents/messaging';
 import type { Logger } from '../graph-api/client.js';
 import type { RetryConfig, RateLimiterConfig } from '@kuralle-agents/http-client';
+import type { HandlerErrorCallback } from '../base-client.js';
 
 // ====================================
 // CONFIGURATION
@@ -33,6 +34,8 @@ export interface WhatsAppClientConfig {
   phoneNumberId: string;
   /** Custom verify token for webhook subscription validation. */
   verifyToken: string;
+  /** Called with events that a handler failed on, or that name no sender and were skipped. */
+  onHandlerError?: HandlerErrorCallback;
   /** Graph API version (e.g. `"v24.0"`). Default `"v24.0"`. */
   apiVersion?: string;
   /** Base URL for the Graph API. Default `"https://graph.facebook.com"`. */
