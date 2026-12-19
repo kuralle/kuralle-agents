@@ -116,7 +116,7 @@ provider line that pairs with `ai@7`. Keep `zod` on one major across the project
 mismatches that are hard to read.
 
 > To start from a complete app instead, run `npm create kuralle-agents@latest`. Its
-> templates use Kuralle 0.27.1 and AI SDK 7.
+> templates use Kuralle 0.28.0 and AI SDK 7.
 
 ## Step 4 — Write the agent
 

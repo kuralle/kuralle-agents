@@ -1,5 +1,9 @@
 # Changelog
 
+## create-kuralle-agents 0.28.1
+
+New projects start from templates on Kuralle 0.28.0. No other package changed.
+
 ## 0.28.0 — One package fewer
 
 ### Breaking

@@ -31,7 +31,7 @@ With no arguments, the CLI asks where to create the project and which template t
 
 > **How it works**
 >
-> Templates live in the public [`kuralle/starter`](https://github.com/kuralle/starter) repo. The CLI downloads the one you pick with [`@bluwy/giget-core`](https://github.com/bluwy/giget-core) — the same downloader `create-hono` uses — pinned to a fixed revision. Templates use Kuralle 0.27.1 and AI SDK 7, with their own `package.json` and lockfile. Browse or contribute templates there.
+> Templates live in the public [`kuralle/starter`](https://github.com/kuralle/starter) repo. The CLI downloads the one you pick with [`@bluwy/giget-core`](https://github.com/bluwy/giget-core) — the same downloader `create-hono` uses — pinned to a fixed revision. Templates use Kuralle 0.28.0 and AI SDK 7, with their own `package.json` and lockfile. Browse or contribute templates there.
 
 ## Templates
 

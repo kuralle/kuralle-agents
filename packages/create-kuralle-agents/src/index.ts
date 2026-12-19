@@ -11,7 +11,7 @@ import * as p from '@clack/prompts';
 import pc from 'picocolors';
 
 const STARTER_REPO = 'kuralle/starter';
-const STARTER_REF = 'faf6fc46741a48732639833d9bcce58d07990f38';
+const STARTER_REF = '18b438590b294d113b3ed92570dbaca0278356a7';
 
 type ManifestEntry = { id: string; title: string; description: string };
 
