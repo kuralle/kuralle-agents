@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -278,7 +279,7 @@ describe('promise to pay', () => {
     expect((await say('1988 4821, 5000 on the 20th')).reply).toBe('Sahi hai?');
     const { reply } = await say('haan');
     expect(await live(backend)).toEqual([]);
-    expect(reply).toBe('Yeh abhi nahi hua hai. Kya main ise abhi kar doon?');
+    expect(reply).toBe('Aapka payment ka vaada abhi record nahi hua hai: ₹5,000.00, 2027-01-20. Kya main ise record kar doon?');
     expect((await say('haan kar do')).reply).toBe('[promise_recorded] Record ho gaya.'); // True this time, so it stands.
     expect(await live(backend)).toEqual([5000]);
   });
@@ -319,6 +320,27 @@ describe('promise to pay', () => {
   });
 });
 
+describe('a request to stop', () => {
+  test('covers everyone who shares the phone, for good', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'lending-'));
+    try {
+      const path = join(dir, 'shared.sqlite');
+      const { service, backend } = setup({ path, steps: [{ tool: 'stop_contact', input: {} }, { text: 'Stopped.' }] });
+      const raw = new Database(path);
+      raw.run('UPDATE customers SET phone = (SELECT phone FROM customers WHERE id = ?) WHERE id = ?', [DEMO.hindiPostDue.id, DEMO.englishPreDue.id]);
+      raw.close();
+      await service.startDueOutreach();
+      const conversationId = await conversationIdFor(backend, DEMO.hindiPostDue.id);
+      await service.receiveMessage({ conversationId, text: 'stop for ever', messageId: '1' });
+      for (const { id } of [DEMO.hindiPostDue, DEMO.englishPreDue]) {
+        expect((await backend.getCustomer(id))?.contactStopped).toBe(true);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('what a reply claims', () => {
   const NOT_DONE = 'Yeh abhi nahi hua hai. Kya main ise abhi kar doon?';
 
@@ -331,6 +353,11 @@ describe('what a reply claims', () => {
     expect((await say('waive it')).reply).toBe(NOT_DONE);
     expect((await say('stop')).reply).toBe(NOT_DONE);
     expect((await say('stop!')).reply).toBe('[contact_stopped] [colleague_or_case] Stopped.');
+  });
+
+  test('the front desk never names a promise, even to deny one', async () => {
+    const { say } = await chat([{ text: '[promise_recorded] Your promise is recorded.' }]);
+    expect((await say('hello')).reply).toBe(NOT_DONE);
   });
 
   test('a promised update is replaced by the case id to ask with', async () => {

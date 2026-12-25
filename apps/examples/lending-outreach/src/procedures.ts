@@ -15,7 +15,7 @@ import {
 
 const rupees = z.number().positive().refine(hasAtMostTwoDecimals, 'Use at most two decimal places.');
 
-const promiseState = z.object({
+export const promiseState = z.object({
   amountRupees: rupees.describe('Amount in rupees.'),
   payBy: z.string().refine(isIsoDate, 'Use YYYY-MM-DD.').describe('YYYY-MM-DD'),
   method: z.enum(['upi', 'bank_transfer', 'debit_card', 'cash_branch']),
@@ -24,7 +24,10 @@ const promiseState = z.object({
 export function buildPromiseToPayProcedure(backend: LendingBackend, clock: Clock, policy: ContactPolicy) {
   return defineProcedure<z.infer<typeof promiseState>>({
     id: 'promise_to_pay',
-    description: 'Record a promise to pay an amount by a date.',
+    // The model sees only this line until it calls one of the procedure's tools.
+    description:
+      'Record a promise to pay an amount by a date. When the customer names an amount or a date, call promise_to_pay__update before you reply: ' +
+      'a yes to details that are not saved does not count, and they would have to confirm twice.',
     stateSchema: promiseState,
     instructions:
       'Collect the amount, the date and the payment method. Save each detail with promise_to_pay__update as soon as you have it, ' +
@@ -66,7 +69,7 @@ export function buildPromiseToPayProcedure(backend: LendingBackend, clock: Clock
   });
 }
 
-const leadState = z.object({
+export const leadState = z.object({
   productId: z.string().min(1).describe('An id from list_products.'),
   amountRupees: rupees,
   monthlyIncomeRupees: rupees,
@@ -77,7 +80,9 @@ const leadState = z.object({
 export function buildLeadProcedure(backend: LendingBackend, clock: Clock) {
   return defineProcedure<z.infer<typeof leadState>>({
     id: 'lead',
-    description: 'Submit a loan enquiry for a colleague to follow up.',
+    description:
+      'Submit a loan enquiry for a colleague to follow up. When the customer gives a detail for it, call lead__update before you reply: ' +
+      'a yes to details that are not saved does not count, and they would have to confirm twice.',
     stateSchema: leadState,
     instructions:
       'Collect the product, amount, monthly income, employment and consent to be contacted. Save each detail with lead__update as soon as you have it, ' +

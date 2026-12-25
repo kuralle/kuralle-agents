@@ -709,7 +709,8 @@ export class SqliteLendingBackend implements LendingBackend {
   async stopContact(input: { conversationId: string; createdAt: string }): Promise<CaseRecord> {
     return this.database.transaction(() => {
       const conversation = this.mustConversation(input.conversationId);
-      this.run('UPDATE customers SET contact_stopped = 1 WHERE id = ?', conversation.customerId);
+      const { phone } = this.mustCustomer(conversation.customerId);
+      this.run('UPDATE customers SET contact_stopped = 1 WHERE phone = ?', phone);
       return this.openCase({
         conversation,
         kind: 'stop_contact',

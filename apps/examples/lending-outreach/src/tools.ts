@@ -63,7 +63,7 @@ function buildAnyoneTools(backend: LendingBackend, clock: Clock) {
     }),
     stop_contact: defineTool({
       name: 'stop_contact',
-      description: 'Stop every message we start to this number, until a colleague has spoken with the customer.',
+      description: 'Stop every message we start to this number, for good. Nothing starts them again unless the customer asks a colleague for that. We still answer if they write.',
       input: z.object({}),
       execute: async (_input, ctx) => {
         const opened = await backend.stopContact({ conversationId: conversationIdFrom(ctx), createdAt: now() });
@@ -120,7 +120,7 @@ function buildAvoidHoursTool(backend: LendingBackend) {
 function buildWrongPersonTool(backend: LendingBackend, clock: Clock, changesDesk: boolean) {
   return defineTool({
     name: 'report_wrong_person',
-    description: 'The person here is not the account holder. Stops our messages to this number until a colleague has checked it.',
+    description: 'The person here is not the account holder. Stops our messages to this number for good, unless a colleague finds that it was a mistake.',
     input: z.object({}),
     execute: async (_input, ctx) => {
       const opened = await backend.reportWrongPerson({

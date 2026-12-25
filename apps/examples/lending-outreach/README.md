@@ -79,7 +79,7 @@ The obligations come from RBI/2026-27/230 (NBFC Responsible Business Conduct Thi
 | 100Y(8), 100AA Approved text, named sender, grievance officer | `src/templates.ts`. Tests fail if a collections template hints at a debt. |
 | 100P Keep the time, number and content | `contacts` and `messages`. Nothing deletes them. |
 | 100Z No false statement of the debt | The service reads the account and gives it to the agent with every message (`src/account.ts`), so a payment made mid-chat is never missed. No tool changes what is owed. |
-| A request to stop | `stop_contact` blocks every campaign until a person clears it. `opt_out` blocks loan offers. |
+| A request to stop | `stop_contact` blocks every campaign to that phone number, for everyone who shares it. Nothing lifts it by itself. `opt_out` blocks loan offers. |
 | Wrong number | `report_wrong_person` blocks every customer record with that number. |
 | Contact limit | `ContactPolicy.maxContactsPerDay` and `maxContactsPerWeek`. |
 | Never say something was done when it was not | `src/truth.ts` checks every reply. A model reads what the reply claims (a promise recorded, a case opened, contact stopped, an update to come); the database decides whether it is true; our own text replaces a false one. This adds one small model call per reply. |
