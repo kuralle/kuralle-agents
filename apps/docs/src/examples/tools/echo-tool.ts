@@ -10,7 +10,7 @@ const echo = defineTool({
   execute: async ({ text }) => ({ echoed: text }),
 });
 
-// Wire durable tools on the agent; flow nodes use buildToolSet for model-visible schema.
+// Attach the tool to an agent with `tools: { echo }`.
 const agent = defineAgent({
   id: 'support',
   instructions: 'Use the echo tool when asked.',

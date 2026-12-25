@@ -1,46 +1,53 @@
 import { openai } from '@ai-sdk/openai';
-import { defineAgent, defineTool, buildToolSet, defineFlow, reply } from '@kuralle-agents/core';
+import { defineAgent, defineProcedure, defineTool } from '@kuralle-agents/core';
 import { z } from 'zod';
 
-// Minimal: chat agent with no flows or routing
-const chatAgent = defineAgent({
+const model = openai('gpt-6-luna');
+
+// Conversation only
+export const chatAgent = defineAgent({
   id: 'chat',
   instructions: 'You are a helpful assistant.',
-  model: openai('gpt-6-luna'),
+  model,
 });
 
-// Tool agent: model-visible tools + durable executors
+// With a tool
 const lookup = defineTool({
   name: 'lookup',
   description: 'Look up a product by ID',
   input: z.object({ id: z.string() }),
+  retryPending: true, // Safe to repeat, because it only reads.
   execute: async ({ id }) => ({ name: `Product ${id}`, price: 49.99 }),
 });
 
-const toolAgent = defineAgent({
+export const catalogAgent = defineAgent({
   id: 'catalog',
   instructions: 'Answer product questions using the lookup tool.',
-  model: openai('gpt-6-luna'),
+  model,
   tools: { lookup },
 });
 
-// Flow agent: behavior driven by the flow graph, not the instructions alone
-const done = reply({
-  id: 'done',
-  instructions: 'Confirm and end the conversation.',
-  next: () => ({ end: 'complete' }),
+// With a procedure
+const returns = defineProcedure<{ orderId: string; reason: string }>({
+  id: 'returns',
+  description: 'Return a delivered order',
+  stateSchema: z.object({
+    orderId: z.string().min(1),
+    reason: z.enum(['damaged', 'late', 'wrong_item']),
+  }),
+  instructions: 'Ask for the order id and the reason, then open the return.',
+  actions: {
+    open: {
+      description: 'Open the return',
+      completesProcedure: true,
+      execute: async ({ state }) => ({ returnId: `RET-${state.orderId}` }),
+    },
+  },
 });
 
-const flowAgent = defineAgent({
-  id: 'booking',
-  instructions: 'You guide users through a booking.',
-  model: openai('gpt-6-luna'),
-  flows: [
-    defineFlow({
-      name: 'booking',
-      description: 'Guide the user through the booking process',
-      start: done,
-      nodes: [done],
-    }),
-  ],
+export const returnsAgent = defineAgent({
+  id: 'returns-desk',
+  instructions: 'You help customers return orders.',
+  model,
+  procedures: [returns],
 });

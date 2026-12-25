@@ -58,14 +58,12 @@ See `packages/messaging-meta/examples/whatsapp-server/README.md` and the [Engage
 | `POST` | `/api/chat/sse` | AI SDK `UIMessageStream` (default, `useChat`-compatible). `?format=raw` for legacy `StreamPart` JSON-SSE |
 | `POST` | `/api/chat/stream` | Chunked text stream |
 | `POST` | `/api/chat/resume` | Deliver an approval or signal to a paused run. Streams `StreamPart` SSE |
-| `GET` | `/agents/chat/:sessionId` | WebSocket widget endpoint |
+| `GET` | `/agents/chat/:sessionId` | WebSocket chat endpoint |
 | `GET` | `/ws/:sessionId` | WebSocket turn endpoint |
 | `GET` | `/api/session/:id` | Fetch session |
 | `DELETE` | `/api/session/:id` | Delete session |
-| `POST` | `/api/session/:id/compress` | Compact the conversation history now |
-| `POST`, `GET` | `/api/sessions/:id/outcome` | Set or read the conversation outcome |
 | `GET` | `/api/sessions/:id/audit` | Read the audit log |
-| `POST` | `/api/sessions/:id/csat` | Record a satisfaction score from 1 to 5 |
+| `GET` | `/api/agent/:agentId` | Describe an agent |
 | `GET` | `/health` | Health check |
 
 These routes do not authenticate callers. Add your own middleware before you expose them.
@@ -139,7 +137,7 @@ history.
 
 The public native endpoint is `/agents/support-agent/{instance}`. One instance name resolves to one Durable Object and therefore one single-writer session boundary. Authenticate and authorize that instance name at your Worker boundary; do not accept an arbitrary tenant id merely because it matches the URL shape.
 
-Flows, tools, derived routing, and persistent [`SqlFileSystem`](/guides/workspace/#on-cloudflare-a-persistent-workspace-inside-a-cf-agent) work through this same `KuralleAgent` runtime.
+Procedures, tools, routing, and persistent [`SqlFileSystem`](/guides/workspace/#on-cloudflare-a-persistent-workspace-inside-a-cf-agent) work through this same `KuralleAgent` runtime.
 
 ### Use your own Durable Object
 
@@ -177,7 +175,7 @@ Your outer Worker must authenticate the caller and route each tenant and thread 
 
 ## Drive a deployed agent from the CLI
 
-Kuralle's CLI can save either the completion-oriented HTTP endpoint or the native Cloudflare Agents transport:
+Save the deployment once, then read memory, print history, or cancel a turn from the terminal:
 
 ```bash
 # Next.js, Hono, or a Worker exposing POST /api/chat
@@ -188,10 +186,10 @@ kuralle connect https://my-agent.workers.dev \
   --transport cloudflare \
   --agent-name support-agent
 
-bunx kuralle-tui https://my-agent.example.com --session customer-42
+kuralle history --session customer-42 --token "$TOKEN"
 ```
 
-The hosted runtime owns credentials, state, tools, and workspaces. The CLI stores only the non-secret server/transport selection. Provide a bearer token with `KURALLE_TOKEN`; see the [Agent CLI guide](/guides/cli-agent) and [Chat TUI guide](/guides/cli-chat).
+The hosted runtime owns credentials, state, tools, and workspaces. The CLI saves the server and transport, never the token. See the [Agent CLI guide](/guides/cli-agent#connect-hosted-commands). To send messages to a deployment, use its HTTP routes or `@kuralle-agents/client`.
 
 ## The deployment thread route
 
@@ -225,7 +223,7 @@ The wire is negotiated, not sniffed — a client parses the format it asked for:
 | Query | Wire | For |
 |-------|------|-----|
 | *(none)* | AI SDK `UIMessageStream` | browsers, `useChat` |
-| `?format=events` | `LoggedEvent` NDJSON, the encoding `/events` serves | `@kuralle-agents/client`, the CLI and TUI |
+| `?format=events` | `LoggedEvent` NDJSON, the encoding `/events` serves | `@kuralle-agents/client` and the CLI |
 | `?format=raw` | named-event `StreamPart` SSE | pre-0.24 non-browser consumers |
 
 `?format=events` carries the session log's envelope — `index`, `eventId` and `at`
@@ -278,11 +276,10 @@ approve as anyone.
 `@kuralle-agents/client` calls this for you — `session.respond([...])`.
 
 <Aside type="caution" title="Transient parts never reach `message.parts`">
-`data-kuralle-node`, `-flow`, `-control` and `-flow-*` are written with
+`data-kuralle-control` and `-custom` are written with
 `transient: true`, so they arrive via `useChat({ onData })` and are dropped from
 message history. Reading them off `message.parts` produces a panel that renders
-nothing. The persistent parts — `-handoff`, `-interactive`, `-safety`,
-`-outcome` — do stay in `message.parts`.
+nothing. The persistent parts — `-handoff`, `-interactive`, and `-safety` — do stay in `message.parts`.
 </Aside>
 
 ## HTTP streaming
@@ -303,7 +300,7 @@ export function useSupportChat(sessionId: string) {
 }
 ```
 
-Kuralle flow/safety/interactive events arrive as `data-kuralle-*` parts — read persistent parts from `message.parts` and transient ones from `useChat({ onData })`. The [Quickstart](/guides/quickstart#web-ui-with-usechat) lists each part. The server uses the chat `id` as the session id.
+Kuralle handoff, safety, and interactive events arrive as `data-kuralle-*` parts — read persistent parts from `message.parts` and transient ones from `useChat({ onData })`. The [Quickstart](/guides/quickstart#web-ui-with-usechat) lists each part. The server uses the chat `id` as the session id.
 
 ### Proxies and buffering
 

@@ -1,12 +1,18 @@
 ---
 title: Sessions & State
-description: Persist conversation history and per-agent state across restarts.
+description: Save conversation history and procedure state with the memory, Postgres, or Durable Object session stores, or your own.
 ---
 
-import { Aside, Code } from '@astrojs/starlight/components';
-import redisStoreExample from '../../../examples/sessions/redis-store.ts?raw';
+import { Aside } from '@astrojs/starlight/components';
 
 A `SessionStore` saves conversation history and agent state. Each `runtime.run()` call loads the session and saves progress as the turn runs, so a restarted process can continue from the last saved point.
+
+| Store | Package | Use it for |
+|---|---|---|
+| `MemoryStore` | `@kuralle-agents/core` | Development and tests. The default. |
+| `PostgresSessionStore` | `@kuralle-agents/postgres-store` | Node.js and Bun in production |
+| `BridgeSessionStore` | `@kuralle-agents/cf-agent` | Cloudflare Durable Objects. `KuralleAgent` sets it up for you. |
+| Your own | — | Any other database. See [Custom stores](#custom-stores). |
 
 ## Default: MemoryStore
 
@@ -23,16 +29,6 @@ const runtime = createRuntime({
 ```
 
 Sessions live in memory and are lost on process restart.
-
-## Redis
-
-For persistent sessions, pass a `RedisSessionStore` from `@kuralle-agents/redis-store`:
-
-```bash
-npm install @kuralle-agents/redis-store redis
-```
-
-<Code code={redisStoreExample} lang="typescript" title="redis-store.ts" />
 
 ## Postgres
 
@@ -74,9 +70,11 @@ async function chat(input: string) {
 }
 ```
 
-## Flow state
+## Procedure state
 
-Flow state — active flow, current node, collected fields — lives on the durable run. With the default `SessionRunStore`, runs (state plus effect journal) persist inside the session under a `durableRuns` key, so when you swap session stores, flow state moves with the rest of the session automatically. A dedicated `runStore` on the harness config (e.g. `PostgresRunStore`) journals runs outside the session instead — see [Durable Execution](/guides/durable-execution).
+The values a [Guarded Procedure](/guides/procedures) collects belong to the conversation's run. By default the run, including its journal, is saved inside the session. Changing the session store therefore moves everything together.
+
+To keep the run and journal in their own tables, set `runStore` on `createRuntime`, for example to `PostgresRunStore`. See [Durable Execution](/guides/durable-execution#choose-storage-and-route-sessions).
 
 ## Custom stores
 
@@ -117,5 +115,5 @@ export class MapSessionStore implements SessionStore {
 In a database, make the version check and the write one atomic operation. Return the saved session from `save` so Kuralle can make its next versioned write without reading the session again. Stores that return nothing still work.
 
 <Aside type="note">
-  With more than one server process, use Redis or Postgres and send each session to one process at a time. Version checks protect saved state, but they do not stop two processes from calling the same remote service. See [Choose storage and route sessions](/guides/durable-execution#choose-storage-and-route-sessions).
+  With more than one server process, use Postgres or another shared store, and send each session to one process at a time. Version checks protect saved state, but they do not stop two processes from calling the same remote service. See [Choose storage and route sessions](/guides/durable-execution#choose-storage-and-route-sessions).
 </Aside>

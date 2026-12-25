@@ -2,7 +2,7 @@
 
 Guidance for Claude Code (claude.ai/code) in this repository.
 
-Every architectural claim below was checked against source on 2026-07-27. Claims that could
+Every architectural claim below was checked against source on 2026-12-25. Claims that could
 not be verified were removed rather than left standing. If you find one that has drifted,
 fix the code or fix this file — do not leave it.
 
@@ -10,30 +10,29 @@ General working standards live in the global `~/.claude/CLAUDE.md` and are not r
 
 ## What Kuralle is
 
-A **TypeScript framework for building conversational AI agents** with structured flows,
+A **TypeScript framework for building conversational AI agents** with guarded procedures,
 routing, and durable tool execution. Monorepo on Bun workspaces, built on the Vercel AI SDK
 (OpenAI, Anthropic, Google, xAI).
 
 - **Agents** — one tagless primitive: `defineAgent({ id, model, instructions, tools?,
-  globalTools?, flows?, routes?, routing?, agents?, handoffs?, policy? })`. Behaviour is
-  derived from which fields you populate: `flows[]` → flow agent, `routes` + `routing` →
+  globalTools?, procedures?, routes?, routing?, agents?, handoffs?, policy? })`. Behaviour is
+  derived from which fields you populate: `procedures[]` → guarded processes, `routes` →
   triage, `agents[]` → composition.
-- **Flows** — node graphs via `defineFlow` + `reply` / `collect` / `action` / `decide`. Each
-  node returns its next transition; targets are registered nodes referenced by id (`defineFlow`
-  validates structure at definition time). Flows also have a declarative JSON dialect —
-  `FlowDefinition` in `packages/core/src/flows/definition/` (predicate DSL, mapping configs,
-  `${...}` templates) — validated in collect mode with repair actions, rehydrated via
-  `rehydrateFlow`, registered live via `runtime.addDynamicFlows` / the versioned
-  `FlowDefinitionsStore` / `POST /api/stored/flows` (Policy: `stored-flows:read|write`), and
-  supplied inline in deployment artifacts (`flows/*.flow.json`) or Agent Plugin `flows/`
-  directories. Flow runs are durable: `RunOptions.kind: 'flow'` mints a run with its own
-  journal (`TurnHandle.runId`), digest-pinned against redefinition (`FlowDriftError`), with
-  crash recovery + deadline sweeping over `RunStore` backends (Postgres, DO SQLite).
-  See the [dynamic flows guide](https://agents.kuralle.com/guides/dynamic-flows).
+- **Guarded Procedures** — `defineProcedure({ id, description, stateSchema, instructions, actions })`
+  in `packages/core/src/harness/procedure.ts`. The model collects the state in any order through
+  `<id>__update`; each action is a tool `<id>__<action>` that runs only when the state is valid,
+  `canRun` returns `true`, and, with `requiresConfirmation`, the user has had a turn since the last
+  change. `effect` (`read` | `idempotent_write` | `non_idempotent_write`) decides how an interrupted
+  call is recovered. There is no flow graph. See the
+  [procedures guide](https://agents.kuralle.com/guides/procedures).
+- **Turn loop** — one `ConversationLoop` runs every turn. The system prompt stays stable for prompt
+  caching, and procedure state is added at the end. See the
+  [harness guide](https://agents.kuralle.com/guides/conversational-harness).
 - **Runtime** — `createRuntime(...)` → `Runtime`; `runtime.run({ input, sessionId })` →
   `TurnHandle` (`.events` AsyncIterable, awaitable result,
   `toResponseStream('sse' | 'ndjson')`). Orchestrates sessions, history, handoffs, streaming,
-  hooks. Flow state (`activeFlow` / `activeNode`) lives on the run state.
+  hooks. Each conversation has one run, and `runId === sessionId`. Procedure state lives on the
+  run state (`readProcedureValues`).
 - **Tools** — `defineTool({ name, description, input: <zod>, execute })` creates a durable
   effect tool. `buildToolSet(...)` exposes it to the model while the durable executor runs it
   against an effect log: a finished step replays without re-executing. A call interrupted
@@ -51,7 +50,8 @@ routing, and durable tool execution. Monorepo on Bun workspaces, built on the Ve
   `HarnessConfig` (runtime default) or `AgentConfig` (per-agent, which is what a delegated
   read-only worker needs). `needsApproval: true` is sugar for a policy returning `ask`.
   See `/guides/policy`.
-- **Sessions** — `SessionStore` interface; backends: Memory (default), Redis, Postgres.
+- **Sessions** — `SessionStore` interface; backends: Memory (default), Postgres,
+  Durable Object SQLite.
 - **Runtimes** — Node/Bun via `@kuralle-agents/hono-server`; Cloudflare Workers/Durable
   Objects via `@kuralle-agents/cf-agent`.
 - **Voice** — out of scope; it lives in a separate repo. Inbound voice notes remain supported
@@ -59,18 +59,20 @@ routing, and durable tool execution. Monorepo on Bun workspaces, built on the Ve
 
 ## Design rules
 
-- **SOP lives in flows, not prompts.** Pasting >20 lines of procedure into a system prompt
-  means it belongs in a flow.
+- **Guard actions, not conversations.** The model chooses the order of the conversation. An action
+  that must not run early is a `defineProcedure` action with `canRun` or `requiresConfirmation`.
+- **No control by word matching.** Behaviour must hold in every language, so do not add phrase
+  lists, regular expressions, or intent keywords to the turn loop.
 - **Enforce at the tool boundary, not in the prompt.** Repeatedly demonstrated under
-  adversarial testing: every safety property enforced by a tool boundary or a typed
-  transition held; every property that depended on the model recalling or finding something
-  failed. If a rule matters, make it structural.
+  adversarial testing: every safety property enforced by a tool boundary held; every property
+  that depended on the model recalling or finding something failed. If a rule matters, make it structural.
 - **Pure dispatchers route silently by derived shape** — there is no `routing.mode`, and
   dispatch never leaks to the user.
-- **Grounding is explicit if promised** — CAG tools + retrieval for always-grounded agents.
+- **Grounding is explicit if promised** — `knowledge` with `autoRetrieve: true` and a retriever the
+  application supplies. Kuralle ships no vector store.
 - **Tools return data.** Control results (`toolDeniedResult`, `toolErrorResult`) are the one
   exception: they carry a `message` the model reads to decide what to say next. Ordinary
-  tools must not return conversational text; flow control comes from node transitions.
+  tools must not return conversational text.
 
 ## Commands
 
@@ -91,15 +93,14 @@ pnpm changeset           # describe the change
 pnpm release             # version + build + publish (all packages version together)
 ```
 
-E2E tests: see `packages/e2e-tests/README.md`.
-
 ## Adding a feature
 
 1. Start in `@kuralle-agents/core` for primitives or runtime changes; types under
    `packages/core/src/types/`.
-2. Update the runtime / flow execution paths; keep streaming semantics stable
+2. Update the runtime (`packages/core/src/runtime/`) or the harness
+   (`packages/core/src/harness/`); keep streaming semantics stable
    (`text-delta`, tool events, `done`).
-3. Add a runnable example under `packages/core/examples/` — and **run it live**, not just
+3. Add a runnable example under the package's `examples/` — and **run it live**, not just
    typecheck it.
 4. Update the docs (`apps/docs/`, package READMEs, `skills/`) in the same change,
    then run `bun run docs:sync-guides` — `packages/core/guides/` is generated from
@@ -149,7 +150,7 @@ E2E tests: see `packages/e2e-tests/README.md`.
   `CHANGELOG.md` and `dist`. Check `npm pack --dry-run` when adding docs to a package.
 - **An app with no `tsconfig.json` is invisible to the type gate.** `apps/examples/*` and
   `apps/playground/*` are both swept by `typecheck:all` now, but a sweep only sees configs
-  that exist — `fs-demo-vercel` imported a package it never declared and nothing noticed
+  that exist — one demo imported a package it never declared and nothing noticed
   until it was given one. The sweep reports such apps as `UNSWEPT`; do not ignore that line.
 
 ## Key docs

@@ -394,7 +394,7 @@
     },
     "packages/cf-agent": {
       "name": "@kuralle-agents/cf-agent",
-      "version": "0.28.0",
+      "version": "0.29.0",
       "dependencies": {
         "@cloudflare/ai-chat": "^0.13.0",
         "@kuralle-agents/core": "workspace:*",
@@ -417,7 +417,7 @@
     },
     "packages/cli": {
       "name": "@kuralle-agents/cli",
-      "version": "0.28.0",
+      "version": "0.29.0",
       "bin": {
         "kuralle": "./dist/cli.js",
       },
@@ -450,7 +450,7 @@
     },
     "packages/client": {
       "name": "@kuralle-agents/client",
-      "version": "0.28.0",
+      "version": "0.29.0",
       "dependencies": {
         "@kuralle-agents/core": "workspace:*",
         "dotenv": "^16.4.0",
@@ -464,7 +464,7 @@
     },
     "packages/commerce": {
       "name": "@kuralle-agents/commerce",
-      "version": "0.28.0",
+      "version": "0.29.0",
       "dependencies": {
         "@kuralle-agents/core": "workspace:*",
       },
@@ -482,7 +482,7 @@
     },
     "packages/core": {
       "name": "@kuralle-agents/core",
-      "version": "0.28.0",
+      "version": "0.29.0",
       "dependencies": {
         "@ai-sdk/otel": "^1.0.76",
         "@opentelemetry/api": "^1.9.0",
@@ -508,7 +508,7 @@
     },
     "packages/deployment": {
       "name": "@kuralle-agents/deployment",
-      "version": "0.28.0",
+      "version": "0.29.0",
       "dependencies": {
         "@kuralle-agents/core": "workspace:*",
         "@kuralle-agents/fs": "workspace:*",
@@ -527,7 +527,7 @@
     },
     "packages/engagement": {
       "name": "@kuralle-agents/engagement",
-      "version": "0.28.0",
+      "version": "0.29.0",
       "dependencies": {
         "@kuralle-agents/core": "workspace:*",
         "@kuralle-agents/messaging": "workspace:*",
@@ -543,7 +543,7 @@
     },
     "packages/fs": {
       "name": "@kuralle-agents/fs",
-      "version": "0.28.0",
+      "version": "0.29.0",
       "dependencies": {
         "@kuralle-agents/core": "workspace:*",
       },
@@ -562,7 +562,7 @@
     },
     "packages/hono-server": {
       "name": "@kuralle-agents/hono-server",
-      "version": "0.28.0",
+      "version": "0.29.0",
       "dependencies": {
         "@hono/node-server": "^2.0.12",
         "@kuralle-agents/deployment": "workspace:*",
@@ -590,7 +590,7 @@
     },
     "packages/http-client": {
       "name": "@kuralle-agents/http-client",
-      "version": "0.28.0",
+      "version": "0.29.0",
       "devDependencies": {
         "@types/node": "^22.13.4",
         "typescript": "^5.8.2",
@@ -598,7 +598,7 @@
     },
     "packages/mcp": {
       "name": "@kuralle-agents/mcp",
-      "version": "0.28.0",
+      "version": "0.29.0",
       "dependencies": {
         "@kuralle-agents/core": "workspace:*",
         "@kuralle-agents/plugins": "workspace:*",
@@ -617,7 +617,7 @@
     },
     "packages/messaging": {
       "name": "@kuralle-agents/messaging",
-      "version": "0.28.0",
+      "version": "0.29.0",
       "dependencies": {
         "@kuralle-agents/core": "workspace:*",
         "hono": "^4.7.4",
@@ -629,7 +629,7 @@
     },
     "packages/messaging-meta": {
       "name": "@kuralle-agents/messaging-meta",
-      "version": "0.28.0",
+      "version": "0.29.0",
       "dependencies": {
         "@kuralle-agents/http-client": "workspace:*",
         "@kuralle-agents/messaging": "workspace:*",
@@ -655,7 +655,7 @@
     },
     "packages/plugins": {
       "name": "@kuralle-agents/plugins",
-      "version": "0.28.0",
+      "version": "0.29.0",
       "dependencies": {
         "@kuralle-agents/core": "workspace:*",
         "@kuralle-agents/fs": "workspace:*",
@@ -676,7 +676,7 @@
     },
     "packages/postgres-store": {
       "name": "@kuralle-agents/postgres-store",
-      "version": "0.28.0",
+      "version": "0.29.0",
       "dependencies": {
         "@kuralle-agents/deployment": "workspace:*",
       },
@@ -695,7 +695,7 @@
     },
     "packages/trace-ui": {
       "name": "@kuralle-agents/trace-ui",
-      "version": "0.28.0",
+      "version": "0.29.0",
       "dependencies": {
         "@kuralle-agents/core": "workspace:*",
       },

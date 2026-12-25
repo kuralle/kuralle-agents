@@ -1,17 +1,15 @@
 # Durable Execution
 
-Prevent repeated side effects, recover interrupted tool calls, and pause runs for approval.
+Prevent repeated side effects, recover interrupted tool calls, and pause a conversation for approval.
 
 Kuralle saves a record of each side effect before it runs and again when it finishes. When a run is retried or resumed, a finished effect returns its saved result instead of running again.
 
 This gives you two guarantees:
 
 - **No silent repeats.** A tool that finished is not called again within the same run. A tool that may or may not have finished stops the run with `UncertainEffectError` so you can check the outcome first.
-- **Durable pauses.** A run can wait for a human approval or an external signal, then continue later, including in another process.
+- **Durable pauses.** A run can wait for a person's approval, then continue later, including in another process.
 
-> **Note**
->
-> Every tool in an agent's `tools` is recorded automatically. You need the rules on this page when you write `action` nodes, call remote services that change data, or run more than one server process.
+Kuralle records every tool and every [procedure](./procedures.md) action automatically. Read this page when a tool changes data in another system, when a person must approve a call, or when you run more than one server process.
 
 ## What happens when a tool is called twice
 
@@ -39,7 +37,7 @@ flowchart TD
 
 A `running` step means the process stopped, or the journal write failed, after the tool started. The remote service may already have accepted the change, so Kuralle does not guess.
 
-A tool with `replay: false` runs on every call and never reuses a saved result. An unfinished earlier call still raises `UncertainEffectError`.
+A tool with `replay: false` runs on every call and never reuses a saved result. An unfinished earlier call still raises `UncertainEffectError`, even with `retryPending: true`.
 
 ### Choose the right recovery setting
 
@@ -48,6 +46,8 @@ A tool with `replay: false` runs on every call and never reuses a saved result. 
 | Reads data | `retryPending: true` |
 | Writes to a service that deduplicates by key | Forward `ctx.effectKey` to the service and set `retryPending: true` |
 | Writes to a service without idempotency support | Leave `retryPending` unset and [recover the call yourself](#recover-an-uncertain-tool-call) |
+
+Procedure actions set this through [`effect`](./procedures.md#classify-the-effect) instead.
 
 ```typescript
 import { defineTool } from '@kuralle-agents/core';
@@ -75,13 +75,25 @@ const chargeCard = defineTool({
 
 ## Recover an uncertain tool call
 
-Use this procedure when a turn rejects with `UncertainEffectError`. It applies to conversation runs and flow runs. You need access to the runtime's run store and to the remote service the tool called.
+**Purpose:** get a conversation working again after a turn failed with `UncertainEffectError`, without repeating the side effect.
 
-1. Read `toolName` and `effectKey` from the error, and the run id from `handle.runId`.
-2. Look up the operation in the remote service by `effectKey`, or by a business id such as the order number.
-3. If the operation happened, save its result on the step. Use the same shape the tool returns.
-4. If it did not happen, perform it once yourself with the same key, then save that result.
-5. Continue the run. Re-enter a flow run with `runtime.run({ sessionId, runId })`. In a conversation run, the user's next message opens normally, but the model does not see the recovered result. Tell the user the outcome yourself, or pass it in `callerInstructions`.
+**When to use it:** `await handle` threw `UncertainEffectError`. Until you finish, every new message in that session throws the same error. Kuralle does this so that the only record of a possible side effect is not lost.
+
+**Before you start:** you need the `sessionId`, access to the runtime, and a way to look up the operation in the remote service.
+
+1. Read `toolName` and `effectKey` from the error. A conversation's run id is its session id.
+
+2. Decide whether the call is safe to repeat.
+   - **Safe** (`retryPending: true`, or a procedure action with `effect: 'idempotent_write'`): re-enter the run with `runtime.run({ sessionId, runId: sessionId })`. The interrupted call runs again with the same key. You are done.
+   - **Not safe:** continue with step 3.
+
+3. Look up the operation in the remote service by `effectKey`, or by a business id such as the order number.
+
+4. If the operation did not happen, either perform it once yourself with the same key, or record it as failed in step 5.
+
+5. Save the outcome with `finalizeStep`. Use the same result shape the tool returns.
+
+6. Send the user's next message with `callerInstructions` that state the outcome. The model has not seen it.
 
 ```typescript
 import { UncertainEffectError, type Runtime } from '@kuralle-agents/core';
@@ -90,41 +102,38 @@ interface Charge {
   chargeId: string;
 }
 
-export async function checkoutSafely(
+/** Records the real outcome of an interrupted charge and returns a note for the next turn. */
+export async function settleCharge(
   runtime: Runtime,
   sessionId: string,
+  error: UncertainEffectError,
   findCharge: (effectKey: string) => Promise<Charge | undefined>,
-) {
-  const handle = runtime.run({ sessionId, kind: 'flow', flowName: 'checkout', input: 'Pay now' });
-
-  try {
-    return await handle;
-  } catch (error) {
-    if (!(error instanceof UncertainEffectError)) throw error;
-
-    const charge = await findCharge(error.effectKey);
-    if (!charge) throw error; // Nothing confirmed. Send this to an operator.
-
-    const runId = await handle.runId;
-    await runtime.getRunStore(sessionId).finalizeStep(runId, error.effectKey, {
-      status: 'finished',
-      result: charge,
-      finishedAt: Date.now(),
-    });
-    return await runtime.run({ sessionId, runId });
-  }
+): Promise<string> {
+  const charge = await findCharge(error.effectKey);
+  await runtime.getRunStore(sessionId).finalizeStep(
+    sessionId,
+    error.effectKey,
+    charge
+      ? { status: 'finished', result: charge, finishedAt: Date.now() }
+      : {
+          status: 'error',
+          error: { name: 'ChargeNotFound', message: 'The charge did not go through.' },
+          finishedAt: Date.now(),
+        },
+  );
+  return charge
+    ? `The earlier payment succeeded. Charge id: ${charge.chargeId}. Do not charge again.`
+    : 'The earlier payment did not go through. Ask the customer whether to try again.';
 }
 ```
 
-**Expected result:** the run continues from the saved result and the tool is not called again.
+**Expected result:** the next `runtime.run({ sessionId, input, callerInstructions: note })` completes, and the tool is not called for the old operation.
 
 **If it does not work:**
 
-- **The same error returns.** The step is still `running`. Check that you passed the `runId` from the handle and the `effectKey` from the error.
+- **The same error returns.** The step is still `running`. Check that you passed the `effectKey` from this error, not from an earlier one.
 - **`StepNotFoundError`.** You are using a different run store from the one the runtime uses. Call `runtime.getRunStore(sessionId)`.
-- **The user's next message also fails.** This is expected until the step is saved. Kuralle will not discard the only record of a possible side effect.
-
-Saving the step with `status: 'error'` abandons the operation. A flow `action` that replays it receives the error.
+- **`findCharge` cannot tell.** Do not guess. Leave the step as it is and send the case to a person.
 
 ## Retry and correct user messages
 
@@ -147,27 +156,17 @@ runtime.run({
 ```
 
 - **Redelivery.** An accepted message does not run twice. For the most recent completed message, `await handle` returns the original text again without streaming it. Reusing that key for different content throws.
-- **Correction.** `supersedes` stops the pending turn with that key in the same session and for the same user. It needs a new `idempotencyKey` and applies to conversation messages, not to signals or flow runs.
+- **Correction.** `supersedes` stops the pending turn with that key in the same session and for the same user. It needs a new `idempotencyKey` and applies to user messages, not to approval decisions.
 
 A correction cannot undo a remote write that has already happened. Set `interruptible: false` on a write that should finish even when the user changes their mind. Its `timeoutMs` still applies.
 
-## Write action nodes that replay correctly
+## Keep tools safe to replay
 
-Inside an `action` node, `ctx` provides these recorded operations:
+A run that is re-entered asks the model again and matches each call against the journal. These rules keep the match reliable:
 
-| Operation | Purpose |
-|---|---|
-| `ctx.tool(name, args)` | Run a tool |
-| `ctx.approve(request)` | Wait for a human decision |
-| `ctx.signal(name)` | Wait for an external event |
-| `ctx.now()` | Read the clock |
-| `ctx.uuid()` | Generate an id |
-
-> **Caution**
->
-> **Effects must run in the same order on every replay.** Do not branch on `Date.now()`, `Math.random()`, or an unrecorded read. Use `ctx.now()` and `ctx.uuid()`, and put external reads in a tool.
-
-Saved errors are replayed too. Put retries for temporary failures inside the tool's `execute`.
+- Use `ctx.now()` and `ctx.uuid()` inside a tool when the value affects what you send to another service. They are recorded, while `Date.now()` and `crypto.randomUUID()` are not.
+- Put retries for temporary failures inside `execute`. A saved error is replayed, not retried.
+- Call another tool from `execute` with `ctx.tool(name, args)`. The inner call gets its own journal entry.
 
 ### Idempotency keys
 
@@ -175,11 +174,11 @@ By default, a tool call's key is a hash of the run, the call's position in that 
 
 Override the key with `idempotencyKey: (args) => string` on `defineTool` when the arguments include a value that changes between attempts, such as a nonce. Return a value that identifies one business operation, such as an order id. Two calls with the same key in a run count as the same call.
 
-Each new user message outside a flow starts a new scope, so asking for the same thing again runs the tool again. Messages that continue an active flow stay in the same scope.
+Each new user message starts a new scope, so asking for the same thing again runs the tool again. To make repeats harmless across turns, send your service a key built from the business details. See [Finish a procedure](./procedures.md#finish-a-procedure).
 
 ### Parallel tool calls
 
-Use `Promise.all` in an `action` node. Each call gets its own place in the journal:
+Use `Promise.all` inside `execute` to call several tools at once. Each call gets its own place in the journal:
 
 ```typescript
 const [inventory, shipping, tax] = await Promise.all([
@@ -189,11 +188,9 @@ const [inventory, shipping, tax] = await Promise.all([
 ]);
 ```
 
-If you pass explicit `callsite` and `index` options, reserve the callsites first with `ctx.reserveCallsites(count)` and use distinct indices.
-
 ## Pause and resume
 
-`ctx.approve()` and `ctx.signal()` save the run, set its status to `paused`, emit a `paused` event, and end the turn. A tool with `needsApproval: true` pauses the same way before its `execute` runs, whether the model or an `action` node called it.
+A tool or procedure action with `needsApproval: true` pauses the conversation before `execute` runs. So does a [`Policy`](./policy.md) that returns `ask`. Kuralle saves the run, sets its status to `paused`, emits a `paused` event, and ends the turn.
 
 ```mermaid
 sequenceDiagram
@@ -213,13 +210,12 @@ sequenceDiagram
 Read the pending request, then deliver the decision:
 
 ```typescript
-const run = await runtime.getRun(runId, sessionId);
+const run = await runtime.getRun(sessionId, sessionId); // The run id is the session id.
 const pending = run?.waitingFor;
 if (!pending) throw new Error('This run is not waiting for a decision');
 
 await runtime.run({
   sessionId,
-  runId,
   signalDelivery: {
     signalId: 'decision-123', // Unique per decision. A repeat is ignored.
     requestId: pending.requestId,
@@ -230,7 +226,7 @@ await runtime.run({
 });
 ```
 
-An approval takes `decision` and no `payload`. A custom `ctx.signal()` takes `payload` and no `decision`; the payload must match the signal's schema.
+An approval has no deadline. The conversation waits until you deliver a decision.
 
 > **Caution**
 >
@@ -240,144 +236,102 @@ An approval takes `decision` and no `payload`. A custom `ctx.signal()` takes `pa
 
 ### When approval is denied
 
-A denied tool never runs. What happens next depends on who called it.
-
-**The model called it.** The model receives this result and the turn continues:
+A denied tool never runs. The model receives this result and the turn continues, so the agent can tell the user:
 
 ```json
 { "__denied": true, "toolName": "issue_refund", "deniedBy": "supervisor",
   "message": "The \"issue_refund\" action was not approved by supervisor. Tell the user it was declined; do not retry it." }
 ```
 
-The agent can then tell the user the request was declined. No error event is emitted.
+No error event is emitted. If your own tool code made the call with `ctx.tool`, it throws `ToolApprovalDeniedError` instead.
 
-**A flow `action` node called it.** `ctx.tool` throws `ToolApprovalDeniedError`. Catch it, or ask first and choose the next step yourself:
+### Example: approve a refund
 
-```typescript
-const decision = await ctx.approve({ title: 'Approve refund' });
-if (!decision.approved) return { handoff: 'human', reason: 'declined' };
-```
+The agent collects the order and amount, then waits for a supervisor before it issues the refund.
 
-## Durable flow runs
-
-Every session has one **conversation run**, opened by a plain `runtime.run({ input, sessionId })`. A **flow run** executes one flow separately, with its own id and journal. Start one with `kind: 'flow'`:
+`refund-approval.ts`:
 
 ```typescript
-const handle = runtime.run({
-  sessionId,
-  kind: 'flow',
-  flowName: 'refund',
-  input: 'Refund order #814 to the original card.',
+import { openai } from '@ai-sdk/openai';
+import { createRuntime, defineAgent, defineProcedure } from '@kuralle-agents/core';
+import { z } from 'zod';
+
+const refund = defineProcedure<{ orderId: string; amount: number }>({
+  id: 'refund',
+  description: 'Refund a customer order',
+  stateSchema: z.object({
+    orderId: z.string().min(1),
+    amount: z.number().positive(),
+  }),
+  instructions: 'Ask for the order id and the refund amount, then issue the refund.',
+  actions: {
+    issue: {
+      description: 'Issue the refund',
+      // The run pauses here until a person approves or denies the call.
+      needsApproval: true,
+      effect: 'non_idempotent_write',
+      completesProcedure: true,
+      execute: async ({ state }) => ({ refunded: state.amount, orderId: state.orderId }),
+    },
+  },
 });
-const runId = await handle.runId;
+
+const agent = defineAgent({
+  id: 'refunds',
+  instructions: 'You process customer refund requests.',
+  model: openai('gpt-6-luna'),
+  procedures: [refund],
+});
+
+export const runtime = createRuntime({ agents: [agent], defaultAgentId: 'refunds' });
+
+/** Call this from your own authenticated approval screen. */
+export async function decide(sessionId: string, decision: 'approve' | 'deny', approverId: string) {
+  // A conversation has one run, and its id is the session id.
+  const run = await runtime.getRun(sessionId, sessionId);
+  const pending = run?.waitingFor;
+  if (!pending) throw new Error('This conversation is not waiting for a decision');
+
+  return runtime.run({
+    sessionId,
+    signalDelivery: {
+      signalId: crypto.randomUUID(),
+      requestId: pending.requestId,
+      name: pending.signalName,
+      decision,
+      actor: { id: approverId, type: 'user' },
+    },
+  });
+}
 ```
 
-`handle.runId` resolves when the run opens, before the turn finishes. Save it so you can resume even if the turn throws. Later calls name the run:
+## Wait for an external event
+
+To react to something outside the conversation, such as a payment confirmed by a webhook, let the turn end and wake the agent when the event arrives:
 
 ```typescript
-runtime.run({ sessionId, runId });                  // re-enter (e.g. after a crash)
-runtime.run({ sessionId, runId, signalDelivery });  // resolve its pending approval
-await runtime.getRun(runId, sessionId);             // status, activeFlow, activeNode, waitingFor
+export async function onPaymentConfirmed(sessionId: string, eventId: string, orderId: string) {
+  await runtime.run({
+    sessionId,
+    idempotencyKey: eventId, // A repeated webhook is ignored.
+    wake: { reason: 'payment confirmed', payload: { orderId } },
+  });
+}
 ```
 
-An unknown `runId`, or one from another session, throws. A `runId` always resumes and takes priority over `kind`. `flowName` applies only when the run is created.
+Verify the webhook before you call `runtime.run`. The agent speaks first in this turn, so send its reply through your channel. Give the agent a tool that reads the payment status, and do not treat the wake note as proof of payment.
 
-A run records a digest of the flow it started with. If the definition changes before the run resumes, Kuralle throws `FlowDriftError` (with `recovery: ['restart', 'abandon']`) instead of running a different graph. See [Dynamic Flows](./dynamic-flows.md#durability-parked-runs-pin-their-digest).
+## Recover conversations after a crash
 
-### Leases, crash recovery, and deadline sweeps
-
-An open run holds an **execution lease** that lasts 30 seconds by default. Kuralle renews it when it saves the run and clears it when the turn closes. An expired lease on a `running` run means its process probably crashed. Between turns a conversation run is `idle`, and a flow run becomes `finished` when its flow ends, so the sweep leaves both alone. Use these functions to recover runs:
+An open run holds an **execution lease** that lasts 30 seconds by default. Kuralle renews it when it saves the run and clears it when the turn closes. An expired lease on a `running` run means its process probably crashed. Between turns a run is `idle`, so recovery leaves it alone. Use these functions:
 
 | Function | What it does |
 |---|---|
 | `recoverOrphanedRuns(runtime)` | Re-enters `running` runs whose lease has expired; skips live leases. Throws an `AggregateError` if any run fails, including runs with an [uncertain tool call](#recover-an-uncertain-tool-call) |
-| `sweepDeadlines(runtime)` | Delivers a structured deny (`reason: 'deadline-expired'`) to `paused` runs whose `waitingFor.deadline` has passed |
+| `sweepDeadlines(runtime)` | Denies `paused` runs whose `waitingFor.deadline` has passed. Approvals have no deadline, so it skips them |
 | `startRunSweeper(scheduler, opts?)` | Enqueues the recurring sweep job; pair it with `createSweepJobRunner(runtime)` as that scheduler's executor, which runs both sweeps on each tick |
 
 Run **exactly one sweeper per run store**. Run locks work only inside one process, so two sweepers can recover the same run at once.
-
-For a complete example, see [`e2e-kill-resume`](https://github.com/kuralle/kuralle-agents/tree/main/packages/hono-server/examples/e2e-kill-resume). It stops a Postgres-backed server during a flow, restarts it, and resumes the same run.
-
-## Example: a refund flow with an approval gate
-
-The flow collects an amount, pauses for a supervisor's decision, and runs the refund tool after approval.
-
-`approval-flow.ts`:
-
-```typescript
-import { openai } from '@ai-sdk/openai';
-import { defineAgent, defineFlow, action, collect, reply, defineTool } from '@kuralle-agents/core';
-import { z } from 'zod';
-
-const processRefund = defineTool({
-  name: 'processRefund',
-  description: 'Issue a refund to the customer',
-  input: z.object({ amount: z.number() }),
-  execute: async ({ amount }) => ({ refunded: amount }),
-});
-
-const confirmed = reply({
-  id: 'confirmed',
-  instructions: 'Tell the customer the refund was approved and processed, then end.',
-  next: () => ({ end: 'refunded' }),
-});
-
-const declined = reply({
-  id: 'declined',
-  instructions: 'Tell the customer the refund was declined by a supervisor, then end.',
-  next: () => ({ end: 'declined' }),
-});
-
-// An `action` node runs no model turn. It pauses for human approval — a durable
-// signal that survives a process restart — then runs the refund tool.
-const issueRefund = action({
-  id: 'issue_refund',
-  run: async (state, ctx) => {
-    const amount = Number(state.amount);
-
-    // Suspends the run: status -> 'paused', a SuspendError unwinds the turn,
-    // and the run is persisted. It resumes only when an `__approval` signal is
-    // delivered via runtime.run({ signalDelivery }).
-    const decision = await ctx.approve({
-      title: `Approve $${amount} refund?`,
-      description: `Customer requested a refund of $${amount}.`,
-    });
-
-    if (!decision.approved) {
-      return declined;
-    }
-
-    // Once this call finishes, a resumed run reuses its saved result. If the
-    // process stops mid-call, the run throws UncertainEffectError instead of
-    // refunding again.
-    const receipt = await ctx.tool('processRefund', { amount });
-    return { goto: confirmed.id, data: { receipt } };
-  },
-});
-
-const collectAmount = collect({
-  id: 'collect_amount',
-  schema: z.object({ amount: z.number() }),
-  required: ['amount'],
-  ask: (missing) => `What ${missing.join(' and ')} should the refund be for?`,
-  onComplete: () => issueRefund,
-});
-
-export const refundAgent = defineAgent({
-  id: 'refunds',
-  instructions: 'You process customer refund requests.',
-  model: openai('gpt-6-luna'),
-  tools: { processRefund },
-  flows: [
-    defineFlow({
-      name: 'refund',
-      description: 'Collect a refund amount, get supervisor approval, then refund',
-      start: collectAmount,
-      nodes: [collectAmount, issueRefund, confirmed, declined],
-    }),
-  ],
-});
-```
 
 ## Choose storage and route sessions
 
@@ -398,13 +352,13 @@ const coordinator = new TurnCoordinator();
 export const runtimeFor = (config: HarnessConfig) => createRuntime({ ...config, coordinator });
 ```
 
-Redis and Postgres stores reject stale writes with `StaleWriteError`. That protects saved state, but it does not stop two processes from calling a remote service at the same time.
+The Postgres stores reject stale writes with `StaleWriteError`. That protects saved state, but it does not stop two processes from calling a remote service at the same time.
 
-The journal keeps the steps of the current scope. Kuralle removes older conversation steps when a new message starts outside a flow. Long-running flows keep their steps until they end.
+The journal keeps the steps of the current message. Kuralle removes older steps when the next message starts.
 
 ## Related
 
 - [Tools](./tools.md) — define tools and their recovery settings.
-- [Flow Execution Model](./flow-execution.md) — `action` nodes, where you call `ctx.approve` / `ctx.tool` directly.
-- [Dynamic Flows](./dynamic-flows.md) — JSON flow definitions, versioning, and the digest a flow run pins.
+- [Guarded Procedures](./procedures.md) — preconditions, confirmation, and effect classes.
+- [Tool Policy](./policy.md) — ask for approval based on a call's arguments.
 - [Sessions & State](./sessions.md) — the backend that persists the run log.

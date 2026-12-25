@@ -10,7 +10,7 @@ npm install @kuralle-agents/engagement @kuralle-agents/messaging @kuralle-agents
 
 ## What it does
 
-`@kuralle-agents/engagement` sits between **`createMessagingRouter`** (`@kuralle-agents/messaging`) and your **Runtime** (`@kuralle-agents/core`). You write flows and agents once; per-channel behavior (24h windows, template recovery, button/list rendering, inbound id routing) lives in **`ChannelPolicy`** adapters, not in bot code.
+`@kuralle-agents/engagement` sits between **`createMessagingRouter`** (`@kuralle-agents/messaging`) and your **Runtime** (`@kuralle-agents/core`). You write agents and procedures once; per-channel behavior (24h windows, template recovery, button/list rendering, inbound id routing) lives in **`ChannelPolicy`** adapters, not in bot code.
 
 ## `engagement({ policies })`
 
@@ -87,14 +87,14 @@ import { whatsappPolicy, webPolicy, instagramPolicy } from '@kuralle-agents/enga
 
 ## Authoring: choices and smart send
 
-- **`withChoices(node, options)`** — attaches `ChoiceOption[]` to a `collect`/`decide` node; the runtime emits `{ type: 'interactive', nodeId, options, prompt }` for `interactiveRenderer`.
-- **`smartSend(...)`** — action node that invokes the shared closed-window strategist (WhatsApp templates when the window is closed).
+- **Menus** — a tool emits `{ type: 'interactive', channel: 'internal', payload: { nodeId, prompt, options } }` with `ctx.emit`, and `interactiveRenderer` turns it into buttons or a list. See [Interactive choices](https://agents.kuralle.com/guides/engagement#interactive-choices). `withChoices(target, options)` only adds a `choices` field to an object; it does not show a menu.
+- **`smartSend(strategist, { id, message, … })`** — returns an async function that decides how to send a message, such as a WhatsApp template when the window is closed. Call it from a tool.
 - Inbound routing uses **stable option ids** (`billing`, `support`, …), not display labels — `resolveInbound` maps button/list/postback payloads to `selection.id`.
 
 ## Consent, ownership, proactive
 
 - **`sessionConsentStore` / `consentGate`** — opt-in/opt-out and STOP handling (customer-keyed).
-- **`sessionOwnershipStore` / `ownershipGate`** — bot vs human thread ownership; human-owned inbound does not run flows.
+- **`sessionOwnershipStore` / `ownershipGate`** — bot vs human thread ownership; messages to a human-owned thread do not start a turn.
 - **`createBroadcasts` / `createDrip`** — campaign ledger idempotency and drip schedules (see exports in `src/index.ts`).
 - **`createOwnershipEscalationHandler` / `resolveEscalation`** — the channel side of `HarnessConfig.escalation`: claim the thread for the human + notify on escalation; release + resume the bot (with the resolution in context) when the human is done.
 - The `Scheduler` contract is owned by `@kuralle-agents/core` (re-exported here) — drips, broadcasts, and runtime wake turns (`RunOptions.wake`) share backends: in-process timers in dev, Cloudflare DO alarms via `@kuralle-agents/cf-agent`.
@@ -111,4 +111,4 @@ Offline E2E: `packages/engagement/test/same-bot-across-channels.test.ts`.
 
 - **`@kuralle-agents/messaging`** — `createMessagingRouter`, `OutboundPipeline`, `windowGuard`, `WindowStore`
 - **`@kuralle-agents/messaging-meta`** — WhatsApp and Instagram clients
-- **`@kuralle-agents/core`** — agents, flows, runtime
+- **`@kuralle-agents/core`** — agents, procedures, runtime

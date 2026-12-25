@@ -4,30 +4,18 @@ Drive Kuralle agents from scripts and other agents with the kuralle JSON contrac
 
 This guide shows you how to use `@kuralle-agents/cli`, the package that provides the `kuralle`
 binary for agents, scripts, and CI. Turn output is JSON on stdout, status-discriminated, and paired
-with an exit code an agent can act on. For the human chat surface, use the separate
-[`kuralle-tui` guide](./cli-chat.md).
+with an exit code an agent can act on.
 
 ```bash
 npm install -g @kuralle-agents/cli
 ```
 
-`kuralle chat` is retained as a usage-error stub so an old invocation fails clearly. It does not
-start a chat:
-
-```bash
-kuralle chat
-```
-
-It writes `interactive chat moved to kuralle-tui — install @kuralle-agents/tui (requires Bun)` to
-stderr and exits `2`.
-
 ## Choose a command
 
-`kuralle --help` currently exposes these commands:
+`kuralle` has these commands:
 
 | Command | Purpose |
 | --- | --- |
-| `chat` | Interactive chat (moved to `kuralle-tui`) |
 | `send` | One turn against a persisted session |
 | `schema` | Print the TurnResult JSON Schema |
 | `resume` | Resume a session after human escalation resolution |
@@ -209,7 +197,8 @@ Both commands print JSON. `history` returns the session `TurnView`; `cancel` ret
 ## Connect hosted commands
 
 Save a hosted target for `memory`, `history`, and `cancel`. These three then use it unless you pass
-`--local`. `send` always runs a local agent; use `kuralle-tui` for hosted chat.
+`--local`. `send` always runs a local agent. To send a message to a deployment, call its
+[HTTP routes](./deployment.md#the-deployment-thread-route) or use `@kuralle-agents/client`.
 
 ```bash
 kuralle connect https://my-agent.example.com --agent-name support
@@ -218,7 +207,6 @@ kuralle disconnect
 ```
 
 The saved connection contains the server, transport, and optional agent name. Credentials are not saved. Pass `--token <token>` to `memory`, `history`, or `cancel`.
-(`kuralle-tui` reads `KURALLE_TOKEN`.)
 
 > **Match the deployment's version**
 >
@@ -231,17 +219,8 @@ The saved connection contains the server, transport, and optional agent name. Cr
 artifact creation, and starting a built Node artifact. See the command descriptions above and the
 [deployment guide](./deployment.md) for the surrounding runtime setup.
 
-## Migrate from the old CLI surface
+## Related
 
-The human-facing chat binary is now [`kuralle-tui`](./cli-chat.md). For an agent-facing
-integration, keep the `kuralle` binary and consume its JSON contract:
-
-| Old surface | New surface |
-| --- | --- |
-| `kuralle chat` | `kuralle-tui` |
-| prose stdout | JSON |
-| `--approve` / `--deny` | `--respond` (signals still use `--resume --signal <name> --payload <json>`) |
-| `--auto` | piped `--resume` |
-
-The TUI’s slash commands, rail, Bun runtime requirement, and approval panel are documented in the
-[chat guide](./cli-chat.md).
+- [Deployment](./deployment.md) — HTTP routes and the deployment thread API.
+- [Observability](./observability.md) — traces, exporters, and the trace viewer.
+- [Durable Execution](./durable-execution.md#pause-and-resume) — how approvals pause a run.

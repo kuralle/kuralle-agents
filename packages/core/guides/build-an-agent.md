@@ -25,8 +25,9 @@ Pin the idea to a single sentence before you write code. Ours:
 
 That sentence already tells us what we'll need, and we'll meet each piece as it comes up:
 read a prescription (**multimodal input**), tell them what's in stock (a **tool** that
-checks inventory), build a cart (**durable tools + session state**), take payment (a
-**flow** that **suspends** for a human action and **resumes**). We'll also route, remember,
+checks inventory), build a cart (**durable tools + session state**), place the order (a
+**Guarded Procedure** that waits for the customer to confirm), take payment (**wake** the
+agent when the payment arrives). We'll also route, remember,
 and ground along the way. Don't worry about all those words yet — they'll each earn their
 place.
 
@@ -78,7 +79,7 @@ The interesting events as they stream by:
 |---|---|
 | `text-start` / `text-delta` / `text-end` | the assistant message, chunk by chunk |
 | `tool-call` / `tool-result` | a tool ran |
-| `paused` | the run suspended (waiting for a signal — we'll get here) |
+| `paused` | the run is waiting for a person's approval (we'll get here) |
 | `done` | the stream is over, even if the turn failed; carries `sessionId`. `await handle` throws if it failed |
 
 Keep that `sessionId` — pass it back on the next turn and the conversation continues:
@@ -91,7 +92,7 @@ To make retries safe, pass the message's id as `idempotencyKey`. See
 [Retry and correct user messages](./durable-execution.md#retry-and-correct-user-messages).
 
 The runtime persists history for you. By default that's an in-process `MemoryStore`; in
-production you'll swap it for Redis or Postgres — more on that in [Sessions & State](./sessions.md).
+production you'll swap it for Postgres or your own store — more on that in [Sessions & State](./sessions.md).
 
 ## Give it hands: tools
 
@@ -134,128 +135,95 @@ const agent = defineAgent({
 >   before its result is saved, the turn throws `UncertainEffectError` so you can check the outcome
 >   first. See [Recover an uncertain tool call](./durable-execution.md#recover-an-uncertain-tool-call). This is why you pass `defineTool` outputs to
 >   `tools` rather than handing the model a raw AI SDK tool. (If you do have a raw AI SDK tool,
->   wrap it with `wrapAiSdkTool()` so it still flows through the durable journal.)
+>   wrap it with `wrapAiSdkTool()` so its calls are recorded too.)
 
-`tools` are model-callable in an answering turn. There's a sibling field, `globalTools`,
-for *safe, always-available* tools you want visible in **every** speaking turn — even
-inside a flow (think: a returns-policy lookup the customer might ask about mid-checkout).
-Keep mutating/consequential tools in `tools`; keep `globalTools` to a small read-only
-allow-list. Full detail: [Tools](./tools.md).
+There's a sibling field, `globalTools`, for read-only tools that must stay available even when an
+agent can only hand off. Most agents need only `tools`. Full detail: [Tools](./tools.md).
 
-## Give it a procedure: flows
+## Give it a process: procedures
 
-Here's a trap worth naming early. The moment your idea has *steps* — "first check the
-prescription, then confirm the cart, then take payment" — the temptation is to write those
-steps as a long paragraph in `instructions`. Don't. Prompts can't be tested and models
-wander.
+Checkout has rules: the cart must not be empty, the address must be known, and the customer must
+agree to the total. You could write those rules in `instructions`, but then nothing stops the model
+from placing the order early.
 
-**Rule of thumb: more than ~20 lines of procedure belongs in a flow, not a prompt.**
+**Rule of thumb: if an action must not run early, put the rule in a procedure, not in the prompt.**
 
-A flow is a small graph of typed nodes. Each node owns one slice of the conversation and
-returns a *transition* to the next node:
+A [Guarded Procedure](./procedures.md) declares the details to collect and the actions they lead
+to. The model talks to the customer freely, and Kuralle blocks each action until its rules are met:
 
 ```typescript
-import { defineFlow, reply, collect, action, decide, buildToolSet } from '@kuralle-agents/core';
+import { defineProcedure } from '@kuralle-agents/core';
+import { z } from 'zod';
 
-const confirm = reply({
-  id: 'confirm',
-  instructions: 'Read back the cart and total. When the user clearly says yes, call place_order.',
-  tools: () => buildToolSet({ place_order: placeOrder }),
-  next: (turn) =>
-    turn.toolResults.some((r) => r.name === 'place_order') ? { end: 'ordered' } : 'stay',
+const checkout = defineProcedure<{ items: string[]; address: string }>({
+  id: 'checkout',
+  description: 'Place an order for the medicines in the cart.',
+  stateSchema: z.object({
+    items: z.array(z.string()).min(1),
+    address: z.string().min(5),
+  }),
+  instructions: 'Read back the items, the total, and the address. Ask the customer to confirm.',
+  actions: {
+    place_order: {
+      description: 'Place the order and send the payment link.',
+      requiresConfirmation: true, // The customer must reply after the last change.
+      effect: 'non_idempotent_write',
+      completesProcedure: true,
+      execute: async ({ state }) => orders.create(state), // your code
+    },
+  },
 });
 
-const flow = defineFlow({
-  name: 'checkout',
-  description: 'Confirm the cart and place the order.',
-  start: confirm,
-  nodes: [confirm],
+const agent = defineAgent({
+  id: 'pharmacy',
+  instructions: 'You are a pharmacy assistant. Use check_inventory before quoting stock.',
+  model: openai('gpt-6-luna'),
+  tools: { check_inventory: checkInventory },
+  procedures: [checkout],
 });
 ```
 
-The four node kinds, each for one job:
+The customer can give the address before the items, change their mind, or ask about dosage halfway
+through. You do not write a path for each case. If the model calls `place_order` too early, the call
+returns a reason such as a missing address, and the model asks for it.
 
-| Node | Does | Returns |
-|---|---|---|
-| `reply` | speaks, then moves on | a transition from `next(turn, state)` |
-| `collect` | gathers a Zod schema over one or more turns | `onComplete(data, state)` |
-| `action` | runs a side effect, no user-facing text | a transition (and can **suspend** — see below) |
-| `decide` | asks the model for a structured choice (no reply) | `decide(data, state)` |
+## Wait for people and events
 
-A node's `next`/`onComplete` returns a transition: a node to go to, `{ end: 'label' }`,
-`{ handoff: 'agentId' }`, `{ escalate: 'reason' }`, or `'stay'`. Attach the flow with
-`defineAgent({ flows: [flow] })`. The flow remembers its current node on the durable run and
-resumes there on the next turn — you don't wire that up.
+Some steps depend on something outside the chat. Both of these survive a restart.
 
-> **Tip**
->
-> Most "my flow won't advance" bugs are prompt bugs, not graph bugs: the node's
->   `instructions` keep asking a question instead of mandating the tool call that drives the
->   transition. Tell the node to *act* on agreement, not to *ask again*. See
->   [Flows](./flows.md) and the [Flow Execution Model](./flow-execution.md).
-
-## The trust primitive: durable human-in-the-loop
-
-Taking payment is the part you cannot let the model "decide" went fine. The customer leaves
-the chat, pays on an external page, and only *then* should the order complete. The
-conversation needs to **pause** and **resume** on a real-world event.
-
-There are two ways to do this. Both survive a restart:
-
-**1. Approve a tool before it runs.** Flag a tool `needsApproval` and the runtime suspends
-before executing it until a human decision arrives:
+**A person must approve.** Flag a tool or a procedure action with `needsApproval`. Kuralle pauses
+before it runs, until you deliver a decision:
 
 ```typescript
 const refund = defineTool({
   name: 'refund',
   description: 'Refund an order.',
   input: z.object({ orderId: z.string(), amount: z.number() }),
-  needsApproval: true,                 // pauses for a human yes/no before executing
+  needsApproval: true,
   execute: async ({ orderId, amount }) => api.refund(orderId, amount),
 });
 ```
 
-**2. Suspend on a named signal.** Inside an `action` node, `ctx.signal('payment', { schema })`
-pauses the run until you deliver that signal. The schema checks the payload you deliver:
+See [Pause and resume](./durable-execution.md#pause-and-resume) for how to deliver the decision.
+
+**Something must happen elsewhere.** The customer pays on another page, minutes or hours later. Let
+the turn end. When your payment provider calls your webhook, verify the call, mark the order as paid
+in your database, and wake the agent:
 
 ```typescript
-const checkout = action({
-  id: 'checkout',
-  run: async (state, ctx) => {
-    await ctx.tool('send_payment_link', { orderId: state.orderId });
-    const payment = await ctx.signal('payment', {    // the run pauses here
-      schema: z.object({ paid: z.boolean() }),
-    });
-    return payment.paid ? orderComplete : paymentFailed; // and resumes here
-  },
-});
-```
-
-When the payment provider calls your webhook, verify the call, look up the pending request, and
-deliver the signal. Use the provider's event id as `signalId` so a repeated webhook is ignored:
-
-```typescript
-export async function onPaymentConfirmed(sessionId: string, eventId: string) {
-  const run = await runtime.getRun(sessionId, sessionId); // A conversation run uses the session id.
-  const pending = run?.waitingFor;
-  if (pending?.signalName !== 'payment') return; // Already handled, or not waiting.
-
-  await runtime.run({
+export async function onPaymentConfirmed(sessionId: string, eventId: string, orderId: string) {
+  const handle = runtime.run({
     sessionId,
-    signalDelivery: {
-      signalId: eventId,
-      requestId: pending.requestId,
-      name: 'payment',
-      actor: { id: 'payment-webhook', type: 'service' },
-      payload: { paid: true },
-    },
+    idempotencyKey: eventId, // A repeated webhook is ignored.
+    wake: { reason: 'payment confirmed', payload: { orderId } },
   });
+  await handle;
 }
 ```
 
-The run picks up exactly where it left off and continues to `orderComplete`. This is the
-backbone of any regulated or money-moving workflow. Full detail:
-[Durable Execution](./durable-execution.md).
+The agent speaks first in this turn. Give it a `get_order` tool so it reads the real payment status
+before it tells the customer. Full detail:
+[Wait for an external event](./durable-execution.md#wait-for-an-external-event).
 
 ## Many jobs, one front door: routing & handoffs
 
@@ -290,7 +258,7 @@ Two different needs, two different primitives:
 
 - **Memory** — facts about *this user* that should persist across turns (allergies, a
   delivery address). Turn it on with `memory.workingMemory`; the model maintains durable
-  USER/MEMORY blocks via an auto-wired tool. Backends: in-memory, file, Redis/Upstash,
+  USER/MEMORY blocks via an auto-wired tool. Backends: in-memory, file,
   Postgres, or Cloudflare DO SQLite. See [Memory](./memory.md).
 
 - **Knowledge** — grounding the agent in *your* documents (a drug formulary, a returns
@@ -318,17 +286,15 @@ Those are power-ups for document-heavy and multi-step agents — see [Skills](./
 A pharmacy agent shouldn't leak PII or loop forever. `defineAgent` has fields for both:
 
 - `guardrails` — input/output checks (PII redaction, prompt-injection, moderation). Input checks
-  run before routing, flow actions, and saving, so a blocked message goes no further.
+  run before routing and saving, so a blocked message goes no further.
 - `limits` — ceilings on steps, turns, and tool calls so a misbehaving loop can't run away.
-- `validate` / `refine` — post-turn validation (e.g. a grounding or confidence gate) and
-  pre-turn refinement policies.
+- `validate` — checks on the finished answer, such as whether it is supported by its sources.
 
 ```typescript
 defineAgent({
   id: 'pharmacist',
   // …
   limits: { maxSteps: 8 },
-  // guardrails / validate / refine: see the relevant guides for the exact policy builders
 });
 ```
 
@@ -379,7 +345,7 @@ const runtime = createRuntime({
   agents: [triage, pharmacist, billing],
   defaultAgentId: 'triage',
   defaultModel: openai('gpt-6-luna'),  // fallback when an agent omits `model`
-  sessionStore,                          // Memory (default) | Redis | Postgres | DO SQLite
+  sessionStore,                          // Memory (default) | Postgres | DO SQLite
   transcriptionModel,                    // optional: transcribe inbound voice notes
   knowledge,                             // shared KnowledgeProvider for agents that declare `knowledge`
   hooks,                                 // lifecycle hooks for logging/metrics/tracing
@@ -454,12 +420,11 @@ export class PharmacyAgent extends KuralleAgent<Env> {
 }
 ```
 
-Flows, tools, routing, multimodal, and durable suspend/resume all behave identically on
-Cloudflare — same `defineAgent`, no runtime differences. (Durable HITL on CF: deliver a
-signal by POSTing `signalId`, `requestId`, and `name` to the agent's `…/resume` route, which
-resumes the suspended run and broadcasts the result.) See [Deployment](./deployment.md#cloudflare-workers).
+Procedures, tools, routing, multimodal input, and approvals use the same `defineAgent` on
+Cloudflare. To deliver an approval, post `signalId`, `requestId`, `name`, and `decision` to the
+agent's `…/resume` route. See [Deployment](./deployment.md#cloudflare-workers).
 
-The [Pharmacy Workspace Agent](https://github.com/kuralle/kuralle-agents/tree/main/apps/examples/pharmacy-rx-agent) runs a complete pharmacy agent on both Vercel and a Durable Object. The focused [multichannel pharmacy playground](https://github.com/kuralle/kuralle-agents/tree/main/apps/playground/pharmacy-rx-agent) isolates prescription-image and payment-signal behavior.
+The [Pharmacy Workspace Agent](https://github.com/kuralle/kuralle-agents/tree/main/apps/examples/pharmacy-rx-agent) runs a complete pharmacy agent on both Vercel and a Durable Object. The focused [multichannel pharmacy playground](https://github.com/kuralle/kuralle-agents/tree/main/apps/playground/pharmacy-rx-agent) isolates prescription-image and payment-confirmation behavior.
 
 ### Vercel — Next.js
 
@@ -503,17 +468,17 @@ there, and point `useChat` at it with `new DefaultChatTransport({ api: '/api/cha
 > **Caution**
 >
 > Serverless functions are stateless and short-lived, so on Vercel you **must** configure an
->   external `SessionStore` (Redis/Upstash or Postgres) — the default in-process `MemoryStore`
->   loses history between invocations. Long durable suspends (a payment link clicked an hour
->   later) want a persistent store too. See [Sessions & State](./sessions.md).
+>   external `SessionStore`, such as Postgres — the default in-process `MemoryStore`
+>   loses history between invocations. An approval that arrives an hour
+>   later needs one too. See [Sessions & State](./sessions.md).
 
 ## Where to go next
 
 You now have the whole map. Each stop has a guide that goes deeper than this tour:
 
 - [Agents](./agents.md) — every `defineAgent` field and how behavior is derived.
-- [Flows](./flows.md) · [Flow Execution Model](./flow-execution.md) — the node graph and how it runs.
-- [Tools](./tools.md) · [Durable Execution](./durable-execution.md) — effects, the journal, approvals, suspend/resume.
+- [Guarded Procedures](./procedures.md) — preconditions, confirmation, and effect classes.
+- [Tools](./tools.md) · [Durable Execution](./durable-execution.md) — saved calls, approvals, and recovery.
 - [Routing & Handoffs](./routing.md) — silent dispatch and explicit transfers.
 - [Sessions & State](./sessions.md) · [Memory](./memory.md) — persistence and recall.
 - [Skills](./skills.md) — bundled procedural playbooks.

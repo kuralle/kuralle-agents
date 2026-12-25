@@ -13,12 +13,12 @@ defineAgent({
   id: string,
   name?: string,
   description?: string,
-  instructions?: Instructions,           // string | AgentPrompt | (ctx) => Instructions
+  instructions?: Instructions,           // string | ({ state }) => string | Promise<string>
   model?: LanguageModel,
-  controlModel?: LanguageModel,          // deterministic routing / extraction model
+  controlModel?: LanguageModel,          // routing, memory extraction, compaction
   tools?: Record<string, AnyTool>,       // durable, model-callable effects
-  globalTools?: Record<string, AnyTool>, // safe tools visible in every speaking node
-  flows?: Flow[],
+  globalTools?: Record<string, AnyTool>, // read-only tools available on every turn
+  procedures?: ProcedureDefinition[],
   routes?: Route[],
   routing?: RoutingPolicy,
   agents?: AgentConfig[],
@@ -28,7 +28,6 @@ defineAgent({
   guardrails?: Guardrails,
   limits?: Limits,
   validate?: ValidationCapability[],
-  refine?: RefinementCapability[],
   policy?: Policy,
   workspace?: AgentWorkspaceConfig,
   skills?: SkillSource,
@@ -40,15 +39,15 @@ Behavior is derived from populated fields:
 | Populate | The agent becomes |
 |---|---|
 | `tools` | A durable tool-calling agent |
-| `flows` | A structured flow agent |
+| `procedures` | An agent that collects details and runs guarded actions |
 | `routes` + `routing` | A triage router |
 | `agents` + `handoffs` | A composition wrapper |
 | `workspace` + `skills` | A file-native, progressively instructed agent |
 
-These combine. One agent can hold tools, a flow, and routes at once.
+These combine. One agent can hold tools, procedures, and routes at once.
 
-`controlModel` defaults to `model`. Set it to pin routing, decisions, and
-extraction to a deterministic model independent of the speaking model.
+`controlModel` defaults to `model`. Set it to run routing, memory
+extraction, and compaction on a different model from the replies.
 
 `knowledge.autoRetrieve` declares who invokes retrieval, not whether retrieval
 exists. `true` (the default) pre-injects snippets into the system prompt before
@@ -113,64 +112,46 @@ its outcome with `finalizeStep`. Set `retryPending: true` only when repeating th
 call is safe. Pass `ctx.effectKey` to external services that accept one. See
 [recover an uncertain tool call](https://agents.kuralle.com/guides/durable-execution#recover-an-uncertain-tool-call).
 
-## `defineFlow` and node builders
+## `defineProcedure`
 
-`packages/core/src/types/flow.ts`.
+`packages/core/src/harness/procedure.ts`. Exported from `@kuralle-agents/core`.
 
 ```typescript
-defineFlow({
-  name: string,
-  description: string,
-  start: Node,      // entered on the first turn
-  nodes: Node[],    // every node in the flow
+defineProcedure<TState>({
+  id: string,                            // letters, digits, `_`, `-`; the tool prefix
+  description: string,                   // when to use the procedure
+  stateSchema: z.ZodObject,              // the details to collect
+  required?: string[],                   // default: fields that are not optional
+  instructions: string,                  // shown while the procedure is in progress
+  actions: Record<string, GuardedAction<TState>>,
 })
+
+interface GuardedAction<TState> {
+  description: string;
+  input?: z.ZodObject;                   // extra arguments, not stored in state
+  canRun?: (state: Partial<TState>) => true | string;   // a string blocks and explains
+  requiresConfirmation?: boolean;        // wait for a user turn after the last change
+  effect?: 'read' | 'idempotent_write' | 'non_idempotent_write';   // default idempotent_write
+  needsApproval?: boolean;               // pause for a person
+  completesProcedure?: boolean;
+  execute: (args: { state: TState; input; toolCtx? }) => Promise<unknown>;
+}
 ```
 
-`defineFlow` validates what it can see statically and throws with the full issue
-list: an inline node object used as a transition target
-(`inline-transition-target`), and a `start` missing from `nodes`. An inline
-target has no stable identity for a parked run to resume against.
+The model gets one tool to save fields, `<id>__update`, and one per action,
+`<id>__<action>`. A blocked call returns `{ ok: false, blocked: true, reason }`.
 
-The check does **not** reach inside function bodies. A node object or
-`{ goto: 'id' }` returned from `next`, `onComplete`, `run` or `decide` is checked
-only when that transition runs. Only static targets (`confirmGate` and
-`confidenceGate.onLow`) are checked at definition time. A node that nothing
-routes to fails with `unreachable-node`, unless a function transition makes the
-routes unknowable. Register every node.
+Checks run in this order: policy and approval, state schema, `canRun`,
+confirmation. Four consequences to plan for:
 
-| Builder | Job |
-|---|---|
-| `reply(node)` | Speak, then transition. `next` is optional; omit it to stay. |
-| `collect(node)` | Fill a schema over one or more turns. The question is the deterministic `ask`; the model speaks only to answer a side question. |
-| `action(node)` | Run a side effect with no user-facing reply, then transition. |
-| `decide(node)` | Ask the model for a structured decision, then branch. Requires `schema` and `decide`. |
-| `confirmGate(node)` | A `decide` node preset for confirm / decline / ambiguous. |
+- `needsApproval` can pause while fields are still missing.
+- `requiresConfirmation` counts user turns. It does not read what the user said.
+- A completed action can run again in a later turn. Use a business key to make a
+  repeat harmless.
+- `canRun` must be synchronous and free of side effects. It also runs while the
+  prompt is built, when fields may be missing.
 
-`reply` accepts `response: (state) => string` for transactional text that must
-not be model-authored. The engine emits it verbatim with no model call and marks
-the turn `rendered: 'engine'`. `instructions` stays required on the node even
-then — it is unused on a rendered turn, so keep it to one line.
-
-`collect` re-enters until every `required` field is filled, up to `maxTurns`
-(default 10). The user-facing question is the deterministic `ask(missing, state)`
-— optional `instructions(missing, state)` steers extraction only and is never
-shown. `resolvers` resolves individual fields deterministically and excludes them
-from the model's extraction schema. `verbatimFields` drops a model-extracted
-value when the user's turn does not contain it; guard only quoted fields such as
-an account id, never fields extraction is meant to rewrite.
-
-### Transitions
-
-A `next` or `onComplete` function returns a `Transition`:
-
-| Return value | Effect |
-|---|---|
-| A node object registered in `nodes` | Move to that node next turn |
-| `{ goto: 'nodeId', data? }` | Move by id, merging `data` into flow state |
-| `{ end: 'label' }` | End the flow with a label |
-| `{ handoff: 'agentId', reason? }` | Hand off to another agent |
-| `{ escalate: 'reason' }` | Escalate to a human |
-| `'stay'` | Stay on this node another turn |
+Read saved values with `readProcedureValues(runState.state, id)`.
 
 ## `createRuntime`
 
@@ -197,15 +178,12 @@ createRuntime({
   transcriptionModel?: TranscriptionModel,
   defaultWorkingMemoryStore?: PersistentMemoryStore,
   extractedValueStore?: ExtractedValueStore,
-  trackGoals?: boolean,                  // default off
   tracing?: TracingConfig,               // read-only observability, independent of session state
   aiSdkTelemetry?: AiSdkTelemetryConfig | boolean,   // opt-in @ai-sdk/otel spans
-  flowGateJudge?: FlowGateJudgeProvider | LanguageModel,  // for flow `gates` of kind `judge`
+  runStore?: RunStore,                   // defaults to the session store
+  eventLog?: SessionEventLog,
 })
 ```
-
-`flowGateJudge` has no default. A `judge` gate with no provider is an execution
-error, and it blocks even when the gate is declared advisory.
 
 Set `policy` on `HarnessConfig` for a runtime default, and on `AgentConfig` when
 one agent needs its own — which is what a delegated read-only worker needs.
@@ -236,7 +214,7 @@ Tracing is read-only observability configured independently of durable session
 state — turning it off changes what you can see, never what the agent does.
 
 Store backends follow the same split as sessions: in-memory for development,
-Postgres or Redis on a server, `SqlTraceStore` from `@kuralle-agents/cf-agent`
+Postgres on a server, `SqlTraceStore` from `@kuralle-agents/cf-agent`
 on Durable Objects. Read traces with `kuralle trace` (add `--store` for
 persisted ones) or embed `@kuralle-agents/trace-ui`.
 
@@ -250,7 +228,7 @@ For evaluation rather than production tracing, `runtime.runOnce(opts)` runs one
 turn and resolves to an `AgentTrace` you can assert against — the same options
 as `run`, but you get the trace instead of a stream. `runOnce` is also exported
 standalone from `@kuralle-agents/core`. For multi-turn evaluation, `core`
-exports `EvalRunner`, `simulateConversation`, `createJudge`, and
+exports `simulateConversation`, `createJudge`, and
 `runSimulationSuite`.
 
 ## `runtime.run` and `TurnHandle`
@@ -263,8 +241,9 @@ runtime.run({
   sessionId?: string,
   userId?: string,
   agentId?: string,
-  runId?: string,             // resume an existing run; cross-session values fail closed
-  kind?: 'flow',              // mint a new headless flow run with its own journal
+  runId?: string,             // re-enter an interrupted run; equals the sessionId
+  idempotencyKey?: string,    // the same key never runs twice
+  signalDelivery?: SignalDelivery,   // an approval decision
   wake?: WakeOptions,         // proactive turn — mutually exclusive with `input`
   callerInstructions?: string,
 })
@@ -283,11 +262,8 @@ interface TurnHandle extends Promise<TurnResult> {
 }
 ```
 
-`runId` resolves before the turn body finishes, so a caller minting
-`kind: 'flow'` can persist the id it must resume with even if the turn throws.
-
 Do not confuse `TurnHandle` with `RunHandle` — `RunHandle` is the run descriptor
-(`runId`, `status`, `activeFlow`, `activeNode`, `waitingFor`).
+(`runId`, `sessionId`, `status`, `activeAgentId`, `waitingFor`).
 
 ### Stream events
 

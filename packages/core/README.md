@@ -1,8 +1,8 @@
 # @kuralle-agents/core
 
-The runtime and primitives for building conversational AI agents with structured flows, routing, and durable tool execution.
+The runtime and primitives for building conversational AI agents with guarded procedures, routing, and durable tool execution.
 
-> [Upgrading to 0.27](https://github.com/kuralle/kuralle-agents/blob/v0.27.0/apps/docs/src/content/docs/upgrade-0-27.mdx) covers the built-in conversation loop, multilingual answer matching and recovery after interrupted tools.
+> Version 0.29 replaces flows with Guarded Procedures. See [Upgrade to 0.29](https://agents.kuralle.com/upgrade-0-29/).
 
 ## Install
 
@@ -16,31 +16,28 @@ Core drives each conversation on Node.js, Bun and Workers. It calls the model th
 
 ## What it does
 
-One tagless primitive — `defineAgent` — derives behavior from the fields you populate: attach `flows` for structured node graphs, `routes` and `routing` for triage, or `agents` for composition. The runtime handles sessions, streaming, handoffs, and durable tool execution.
+`defineAgent` is the one agent primitive. Its behavior depends on the fields you set: `procedures` for a guarded process, `routes` for triage, `agents` and `handoffs` for composition. The runtime handles sessions, streaming, handoffs, and durable tool execution.
 
 **Key exports:**
 
 - **`defineAgent`** — define an agent; behavior is derived from which fields you set.
-- **`defineFlow` + `reply` / `collect` / `action` / `decide`** — node-graph SOPs. Your procedure lives in typed code you can test.
-- **`FlowDefinition` + `validateFlowDefinition`** — the JSON flow dialect with a typed predicate DSL; validation returns machine-readable issues with repair actions.
-- **`runtime.addDynamicFlows` / `removeDynamicFlow` / `loadDynamicFlows`** — register validated definitions on a live runtime, versioned in a `FlowDefinitionsStore` (`MemoryFlowDefinitionsStore` here; Postgres, Redis, and DO-SQLite backends in the store packages).
-- **Durable flow runs** — `runtime.run({ kind: 'flow', flowName })` mints a journaled headless run; `recoverOrphanedRuns` / `sweepDeadlines` / `startRunSweeper` re-enter crashed replicas and expired deadlines.
+- **`defineProcedure`** — a multi-step process with a state schema, preconditions, confirmation, and effect classes.
+- **`recoverOrphanedRuns` / `startRunSweeper`** — continue conversations whose process stopped in the middle of a turn.
 - **`defineTool` + `buildToolSet`** — typed effect tools wired to both the model and the executor.
 - **`defineSkill` + `AgentConfig.skills`** — progressively-disclosed procedural knowledge (`SKILL.md`-shaped): name+description always in the prompt, full body on `load_skill`, bundled resources on `read_skill_resource`. Four supply modes — inline, packaged directory, filesystem path, per-tenant resolver.
-- **`createRuntime` / `Runtime`** — orchestrator: sessions, handoffs, streaming, flow state.
-- **`MemoryStore`** — in-process `SessionStore`; swap for Redis or Postgres in production.
+- **`createRuntime` / `Runtime`** — orchestrator: sessions, handoffs, streaming, approvals.
+- **`MemoryStore`** — in-process `SessionStore`; use Postgres or your own store in production.
 - **`HarnessConfig.escalation` + `resumeFromEscalation`** — the human-handoff loop: handoff brief, handler, ownership claim (via engagement), resume-with-resolution.
 - **`RunOptions.wake` + `Scheduler`** — agent-initiated turns (follow-ups, cart abandonment) on in-process timers or Cloudflare DO alarms (`@kuralle-agents/cf-agent`).
 - **`HarnessConfig.compaction`** — automatic history summarization + context-overflow recovery for long-running threads.
 - **`factsExtractor()`** — built-in cross-session fact memory via `memory.extract`; merge-on-update with `includePrevious`, preload via `memory.preload`.
 - **Built-in guardrails** — `createPromptInjectionGuard`, `createPiiInputGuard`/`OutputGuard`, `createModerationGuard`, `createGroundingValidator` (set them on `guardrails` or `validate`).
 - **Simulation eval** — `simulateConversation` + `createJudge` + `runSimulationSuite`: persona-driven simulated users scored by an LLM judge.
-- **Pending-input drain-and-merge** — `setPendingUserInput` / `consumeAllPendingUserInput`: mid-turn messages enqueue; the next `awaitUser` drains the FIFO into one merged turn (pair with `@kuralle-agents/messaging` `inboundCoalescing` for WhatsApp bursts).
 
 ## Usage
 
 ```ts
-import { createRuntime, defineAgent, defineTool, buildToolSet } from '@kuralle-agents/core';
+import { createRuntime, defineAgent, defineTool } from '@kuralle-agents/core';
 import { openai } from '@ai-sdk/openai';
 import { z } from 'zod';
 
@@ -89,8 +86,8 @@ console.log(verdict, trace.usedTool, trace.traceId);
 ```
 
 The root `turn` span records `attributes.ttftMs`, measured from trace creation to
-the first non-empty client `text-delta`. This is client-observable TTFT: routing,
-flow entry, and tool work performed before speech are intentionally included.
+the first non-empty client `text-delta`. This is client-observable TTFT: routing
+and tool work performed before speech are intentionally included.
 
 `runOnce` executes exactly one normal runtime turn and observes its existing event
 stream. Runtime tracing also captures normal `run()` calls; trace persistence is
@@ -104,11 +101,12 @@ store for durable reads and add any number of export sinks independently of
 
 ```ts
 import { createRuntime } from '@kuralle-agents/core';
-import { RedisTraceStore } from '@kuralle-agents/redis-store';
+import { PostgresTraceStore } from '@kuralle-agents/postgres-store';
+import { Pool } from 'pg';
 
-const traceStore = new RedisTraceStore({
-  client,
-  traceTtlSeconds: 7 * 24 * 60 * 60,
+const traceStore = new PostgresTraceStore({
+  client: new Pool({ connectionString: process.env.DATABASE_URL }),
+  retentionMs: 7 * 24 * 60 * 60 * 1000,
 });
 
 const runtime = createRuntime({
@@ -176,79 +174,46 @@ Two equivalent opt-in paths:
 Omit both (default) and model calls emit no AI SDK spans. The `tracer` belongs on
 the integration constructor, not on per-call `TelemetryOptions`.
 
-## Flows
+## Guarded Procedures
 
-A flow is a node graph that enforces a multi-step procedure without embedding a 600-line SOP in a system prompt.
+A procedure declares the details to collect and the actions they lead to. The model collects the details in any order. Kuralle blocks an action until its state is valid, its precondition passes, and the user has confirmed:
 
 ```ts
-import { defineAgent, defineFlow, collect, reply } from '@kuralle-agents/core';
+import { defineAgent, defineProcedure } from '@kuralle-agents/core';
 import { openai } from '@ai-sdk/openai';
 import { z } from 'zod';
 
-const confirm = reply({
-  id: 'confirm',
-  instructions: 'Confirm the booking with the collected date, then end.',
-  next: () => ({ end: 'done' }),
-});
-
-const getDate = collect({
-  id: 'get_date',
-  schema: z.object({ date: z.string() }),
-  required: ['date'],
-  instructions: (missing) => `Ask the user for: ${missing.join(', ')}`,
-  onComplete: () => confirm,   // return the next node when the data is collected
+const booking = defineProcedure<{ date: string }>({
+  id: 'booking',
+  description: 'Book an appointment',
+  stateSchema: z.object({ date: z.string().describe('YYYY-MM-DD') }),
+  instructions: 'Read the date back and ask the user to confirm.',
+  actions: {
+    book: {
+      description: 'Book the appointment',
+      requiresConfirmation: true,
+      effect: 'non_idempotent_write',
+      completesProcedure: true,
+      execute: async ({ state }) => ({ booked: true, date: state.date }),
+    },
+  },
 });
 
 const agent = defineAgent({
   id: 'booking',
   instructions: 'You are a booking agent.',
   model: openai('gpt-6-luna'),
-  flows: [
-    defineFlow({
-      name: 'booking',
-      description: 'Book an appointment',
-      start: getDate,
-      nodes: [getDate, confirm],
-    }),
-  ],
+  procedures: [booking],
 });
 ```
 
-Rule of thumb: if you're pasting more than ~20 lines of procedure into a system prompt, it belongs in a flow.
+`effect` decides what happens when a call is interrupted before its result is saved. The default, `idempotent_write`, allows a repeat. See the [procedures guide](https://agents.kuralle.com/guides/procedures).
 
-## Dynamic flows
+## Durable execution
 
-A flow is also data. `FlowDefinition` is a JSON dialect — the same `reply` / `collect` / `action` / `decide` nodes, with transitions expressed in a typed predicate DSL. `validateFlowDefinition` returns machine-readable issues with repair actions, so a UI or an agent can fix a bad definition instead of guessing. Register definitions on a live runtime:
+Kuralle records each tool call before and after it runs, and a retried turn reuses finished results. If a call was interrupted, the next turn throws `UncertainEffectError`. See [Recover an uncertain tool call](https://agents.kuralle.com/guides/durable-execution#recover-an-uncertain-tool-call).
 
-```ts
-import { createRuntime, MemoryFlowDefinitionsStore } from '@kuralle-agents/core';
-
-const runtime = createRuntime({
-  agents: [agent],
-  defaultAgentId: 'booking',
-  flowDefinitionsStore: new MemoryFlowDefinitionsStore(),
-});
-
-await runtime.addDynamicFlows([bookingFlow], { agentId: 'booking' }); // validate + version + register
-await runtime.loadDynamicFlows({ agentId: 'booking' });               // boot: reload active versions
-```
-
-The dialect also covers engine-rendered reply templates, collect `resolvers` (declarative slot extraction) and `verbatimFields` (the slots a model may not invent), and per-flow verification `gates`. Definitions are versioned in a `FlowDefinitionsStore` — Memory here, `PostgresFlowDefinitionsStore`, `RedisFlowDefinitionsStore`, or the cf-agent `SqlFlowDefinitionsStore` in production. For LLM-authored flows, `createFlowBuilderAgent` + `FLOW_BUILDER_AUTHORING_PLAYBOOK` build definitions conversationally, and `compileNlPredicate` compiles natural-language `when: { nl }` predicates with pinned provenance. Examples: `examples/flows/rehydrate-definition.ts`, `examples/flows/dynamic-registration.ts`, `examples/flows/flow-builder.ts`. Depth: the [dynamic flows guide](https://agents.kuralle.com/guides/dynamic-flows).
-
-## Durable flow runs
-
-`runtime.run({ kind: 'flow', flowName })` mints a headless flow run whose steps journal to a `RunStore` (`HarnessConfig.runStore` — `PostgresRunStore`, or the cf-agent `SqlRunStore`). `handle.runId` resolves as soon as the run opens, before the turn body finishes, so the caller can persist the id it must resume with:
-
-```ts
-const handle = runtime.run({ input, sessionId, kind: 'flow', flowName: 'booking' });
-const runId = await handle.runId;            // save this
-// after a crash or redeploy:
-await runtime.run({ sessionId, runId });     // resumes from the journal
-```
-
-If a tool call was interrupted before its result was saved, resuming throws `UncertainEffectError`. See [Recover an uncertain tool call](https://agents.kuralle.com/guides/durable-execution#recover-an-uncertain-tool-call).
-
-A replica holds an execution lease while it works a run. `recoverOrphanedRuns` re-enters `running` runs whose lease went stale, `sweepDeadlines` delivers the timeout outcome to `paused` runs past their deadline, and `startRunSweeper` schedules both. `RunStore.listRuns` / `deleteRun` cover operations.
+A process holds a lease while it runs a turn. `recoverOrphanedRuns` continues runs whose lease expired, and `startRunSweeper` does so on a schedule. Pass `runStore` to keep runs apart from sessions, for example `PostgresRunStore`.
 
 ## Routing
 
@@ -263,7 +228,7 @@ const triage = defineAgent({
 });
 ```
 
-With only `routes`/`agents` and no answering surface (no `instructions`/`flows`/`tools`), `triage` derives as a **pure dispatcher**: it silently classifies and routes. The decision is model-reasoned over the `when` descriptions and never surfaces to the user. Model every fallback as a normal route with a semantic `when` (e.g. "or anything else") — there is no `routing.default`. Optionally set `routing: { model }` to pick the control-reasoning model.
+With only `routes`/`agents` and no answering surface (no `instructions`, `tools`, or `procedures`), `triage` derives as a **pure dispatcher**: it silently classifies and routes. The decision is model-reasoned over the `when` descriptions and never surfaces to the user. Model every fallback as a normal route with a semantic `when` (e.g. "or anything else") — there is no `routing.default`. Optionally set `routing: { model }` to pick the control-reasoning model.
 
 ## Skills
 
@@ -299,16 +264,15 @@ modes and the full frontmatter contract.
 
 ```ts
 import { createRuntime } from '@kuralle-agents/core';
-import { RedisSessionStore } from '@kuralle-agents/redis-store';
-import { createClient } from 'redis';
+import { PostgresSessionStore } from '@kuralle-agents/postgres-store';
+import { Pool } from 'pg';
 
-const client = createClient({ url: process.env.REDIS_URL });
-await client.connect();
+const client = new Pool({ connectionString: process.env.DATABASE_URL });
 
 const runtime = createRuntime({
   agents: [agent],
   defaultAgentId: 'support',
-  sessionStore: new RedisSessionStore({ client }),
+  sessionStore: new PostgresSessionStore({ client }),
 });
 ```
 
@@ -321,7 +285,7 @@ const handle = runtime.run({ input: 'Hello', sessionId: 'demo' });
 return handle.toUIMessageStreamResponse({ sessionId: 'demo' });
 ```
 
-Kuralle orchestration events (flow telemetry, safety blocks, interactive choices) arrive as typed `data-kuralle-*` parts. Import `KuralleUIMessage` and `KuralleDataParts` for compile-time-safe `message.parts` and `useChat({ onData })` handlers.
+Kuralle events (handoffs, safety blocks, approval requests, interactive choices) arrive as typed `data-kuralle-*` parts. Import `KuralleUIMessage` and `KuralleDataParts` for compile-time-safe `message.parts` and `useChat({ onData })` handlers.
 
 For non-UI consumers (curl, custom transports), use `handle.toResponseStream('sse')` to emit raw `StreamPart` JSON-SSE. Or use `@kuralle-agents/hono-server` — `POST /api/chat/sse` defaults to native `UIMessageStream`; add `?format=raw` for raw `StreamPart` events.
 
@@ -329,6 +293,4 @@ For non-UI consumers (curl, custom transports), use `handle.toResponseStream('ss
 
 - [`@kuralle-agents/hono-server`](https://www.npmjs.com/package/@kuralle-agents/hono-server) — HTTP/SSE/WebSocket router for Node.js or Bun.
 - [`@kuralle-agents/cf-agent`](https://www.npmjs.com/package/@kuralle-agents/cf-agent) — Cloudflare Workers / Durable Objects integration.
-- [`@kuralle-agents/redis-store`](https://www.npmjs.com/package/@kuralle-agents/redis-store) — Redis-backed session, memory, and vector store.
-- [`@kuralle-agents/postgres-store`](https://www.npmjs.com/package/@kuralle-agents/postgres-store) — Postgres-backed session, memory, and vector store.
-- [`@kuralle-agents/rag`](https://www.npmjs.com/package/@kuralle-agents/rag) — RAG primitives: chunkers, retrievers, vector stores.
+- [`@kuralle-agents/postgres-store`](https://www.npmjs.com/package/@kuralle-agents/postgres-store) — Postgres stores for sessions, runs, memory, and traces.

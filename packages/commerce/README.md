@@ -2,7 +2,7 @@
 
 Conversational-commerce primitives for Kuralle agents: typed carts, an
 idempotent `create_order` tool, and channel mapping helpers. Tools return
-data only — flows own the conversation; the messaging layer owns rendering.
+data only — the agent owns the conversation; the messaging layer owns rendering.
 
 ## What's inside
 
@@ -10,9 +10,9 @@ data only — flows own the conversation; the messaging layer owns rendering.
 - **`ProductCatalog`** — the host-implemented product source (your backend,
   MCP server, or API). `createInMemoryCatalog(products)` for dev/tests.
 - **`createCartTools({ catalog })`** — durable `product_search`, `cart_add`,
-  `cart_remove`, `cart_view` tools. The cart lives in flow state
+  `cart_remove`, `cart_view` tools. The cart lives in run state
   (`runState.state.__cart`), so it persists with the conversation and is
-  visible to flow nodes and validators.
+  visible to your other tools and validators.
 - **`createOrderTool({ submit, ledger?, needsApproval? })`** — approval-gated,
   idempotent order placement:
   - a **content key** (hash of session + cart lines) dedupes identical
@@ -32,7 +32,7 @@ data only — flows own the conversation; the messaging layer owns rendering.
 ## Usage
 
 ```ts
-import { defineAgent, defineFlow } from '@kuralle-agents/core';
+import { defineAgent } from '@kuralle-agents/core';
 import {
   createCartTools,
   createOrderTool,
@@ -54,7 +54,6 @@ const agent = defineAgent({
   instructions: 'You help customers order from our store.',
   globalTools: { product_search: cartTools.product_search, cart_view: cartTools.cart_view },
   tools: { cart_add: cartTools.cart_add, cart_remove: cartTools.cart_remove, create_order: createOrder },
-  flows: [checkoutFlow], // gate create_order behind an explicit confirm step
 });
 ```
 
@@ -80,9 +79,10 @@ arrive via `parseInboundOrder` from `@kuralle-agents/messaging-meta/whatsapp`.
 
 ## Design rules honored
 
-- Tools return data only; confirmation wording comes from flow nodes.
-- Consequential tools (`cart_add`, `create_order`) stay flow-gated — never in
+- Tools return data only; confirmation wording comes from the agent.
+- Tools that change data (`cart_add`, `create_order`) go in `tools`, never in
   `globalTools`.
-- `create_order` requires human approval by default. Set `needsApproval:
-  false` only when a controlled flow supplies an equivalent confirmation
-  gate.
+- `create_order` requires human approval by default. To let the customer
+  confirm instead, submit the order from a
+  [Guarded Procedure](https://agents.kuralle.com/guides/procedures) action with
+  `requiresConfirmation: true`, and leave `create_order` out of `tools`.

@@ -1,6 +1,6 @@
 # @kuralle-agents/postgres-store
 
-Postgres-backed deployment, session, run, flow-definition, memory, trace, and vector stores for Kuralle.
+Postgres stores for Kuralle sessions, runs, memory, traces, and deployments.
 
 ## Install
 
@@ -8,21 +8,19 @@ Postgres-backed deployment, session, run, flow-definition, memory, trace, and ve
 npm install @kuralle-agents/postgres-store pg
 ```
 
-Peers: `@kuralle-agents/core @kuralle-agents/rag pg@^8`.
+Peers: `@kuralle-agents/core` and `pg@^8`.
 
 ## What it does
 
-Postgres-backed session, run, flow-definition, memory, trace, deployment, and pgvector stores, sharing one connection pool.
+All stores can share one connection pool.
 
 **Key exports:**
 
 - **`PostgresSessionStore`** — `SessionStore` implementation for durable session persistence.
 - **`PostgresRunStore`** — row-per-step `RunStore` (run state + journal), selected via `HarnessConfig.runStore`.
-- **`PostgresFlowDefinitionsStore`** — versioned `FlowDefinitionsStore` for dynamic `FlowDefinition`s.
 - **`PostgresTraceStore`** — independent native trace persistence and read API.
 - **`PostgresExtractedValueStore`** — durable store for extractor output (cross-session memory).
 - **`PostgresPersistentMemoryStore`** — `PersistentMemoryStore` for durable USER/MEMORY markdown blocks.
-- **`PgVectorStore`** — `VectorStoreCore` implementation using pgvector for similarity search.
 - **`PostgresDeploymentStore`** — immutable agent versions, releases, and sticky thread pins.
 
 ## Deployment store
@@ -90,28 +88,7 @@ const runtime = createRuntime({
 
 Tables: `kuralle_run_state` (PK `run_id`, index on `(status, kind)`) and `kuralle_run_steps` (PK `(run_id, index)`). `autoMigrate` defaults to `true`. Override `stateTableName` / `stepsTableName` for tests.
 
-Durable flow runs (`runtime.run({ kind: 'flow', flowName })`) journal here, and the core sweepers (`recoverOrphanedRuns` / `sweepDeadlines`) read the same store via `listRuns`.
-
-## Flow definitions store
-
-Versioned storage for dynamic `FlowDefinition`s — the backend for `runtime.addDynamicFlows` / `loadDynamicFlows` and the hono-server `createStoredFlowsRouter`:
-
-```ts
-import { createRuntime } from '@kuralle-agents/core';
-import { PostgresFlowDefinitionsStore } from '@kuralle-agents/postgres-store';
-
-const flowDefinitionsStore = new PostgresFlowDefinitionsStore({ client: pool });
-
-const runtime = createRuntime({
-  agents: [agent],
-  defaultAgentId: 'support',
-  flowDefinitionsStore,
-});
-
-await runtime.loadDynamicFlows({ agentId: 'support' });   // boot: reload active versions
-```
-
-Table: `kuralle_flow_definition_versions`. Options: `tableName`, `autoMigrate` (default `true`). See the [dynamic flows guide](https://agents.kuralle.com/guides/dynamic-flows).
+`recoverOrphanedRuns` and `startRunSweeper` read this store to find interrupted runs.
 
 ## Trace store
 
@@ -180,23 +157,10 @@ const runtime = createRuntime({
 
 On Cloudflare Workers, connect the pool through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/) rather than a direct TCP connection.
 
-## Vector store (pgvector)
+## Document search
 
-Requires the `pgvector` extension in your Postgres instance.
-
-```ts
-import { PgVectorStore } from '@kuralle-agents/postgres-store';
-import { AiSdkEmbedder, VectorRetriever } from '@kuralle-agents/rag';
-import { openai } from '@ai-sdk/openai';
-
-const vectorStore = new PgVectorStore({ client: pool, tablePrefix: 'kuralle_vectors' });
-await vectorStore.createIndex({ indexName: 'docs', dimension: 1536 }); // creates kuralle_vectors_docs
-const embedder = new AiSdkEmbedder({ model: openai.embedding('text-embedding-3-small') });
-const retriever = new VectorRetriever({ vectorStore, embedder, indexName: 'docs', topK: 5 });
-```
+This package does not include a vector store. To search documents in Postgres, write a small [retriever](https://agents.kuralle.com/guides/knowledge#connect-a-retriever) over your own table.
 
 ## Related
 
 - [`@kuralle-agents/core`](https://www.npmjs.com/package/@kuralle-agents/core) — `SessionStore` interface and runtime.
-- [`@kuralle-agents/rag`](https://www.npmjs.com/package/@kuralle-agents/rag) — `VectorStoreCore` interface.
-- [`@kuralle-agents/redis-store`](https://www.npmjs.com/package/@kuralle-agents/redis-store) — Redis alternative.

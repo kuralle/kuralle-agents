@@ -1,7 +1,6 @@
 # @kuralle-agents/client
 
-Shared client primitives for Kuralle transports. The package is used by both `kuralle` and
-`kuralle-tui`; it keeps transport/session operations separate from presentation.
+Shared client primitives for Kuralle transports. The `kuralle` CLI uses this package. It keeps transport/session operations separate from presentation.
 
 ## Install
 
@@ -24,7 +23,7 @@ export function appendTurn(events: LoggedEvent[], previous?: TurnView): TurnView
 
 `TurnView` contains:
 
-- `blocks` — user, assistant, tool, flow, handoff, and notice blocks;
+- `blocks` — user, assistant, tool, handoff, and notice blocks;
 - `status` — `idle`, `streaming`, `completed`, `waiting`, `input-required`, `escalated`, or `failed`;
 - `pending` — request-bound approval or signal interrupts;
 - `timings`, `usage`, `memory`, `cursor`, and `startedAt`.
@@ -69,8 +68,8 @@ const turn = await session.respond([
 const result = await turn.result();
 ```
 
-`buildApprovalResponse()` projects the same approval payload used by the CLI and TUI. The package
-does not render a terminal UI or choose a transport policy; those belong to the consuming surface.
+`buildApprovalResponse()` projects the same approval payload the CLI uses. The package
+does not render a UI or choose a transport policy; those belong to the consuming surface.
 
 ## Hosted deployments
 

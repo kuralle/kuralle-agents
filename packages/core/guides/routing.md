@@ -1,8 +1,8 @@
 # Routing & Handoffs
 
-Route between agents and hand off conversations without leaking triage state.
+Send a conversation to the right agent with routes and handoffs, without showing the transfer to the user.
 
-When a conversation can go to multiple specialists, you need a router. Kuralle's `routes` + `routing` setup handles the decision and the handoff without surfacing triage logic to the user.
+Use routing when different agents handle different requests. A router picks the agent, hands over the conversation, and stays invisible to the user.
 
 ## Defining a router
 
@@ -23,28 +23,26 @@ const triage = defineAgent({
 });
 ```
 
-Each `routes` entry needs a `when` description and a target — either an `agent` (a destination agent's `id`) or a `flow` (a flow on this agent). The model uses the `when` descriptions to select the right route.
+Each route needs a `when` description and the `id` of an `agent`. The model compares the user's request with the `when` descriptions to pick a route.
 
 The runtime also needs a `model` on the agent or a `defaultModel` on `createRuntime`. `routing.model` does not replace it.
 
-## Derived routing behavior
+## How the agent's fields decide routing
 
-Routing is derived from which fields you populate — there is no `routing.mode`:
+There is no routing mode to set. Kuralle looks at what else the agent has:
 
-- **Pure dispatcher** — `routes` / `agents` / `handoffs` only, with no local answering surface (no `instructions`, `tools`, `flows`, etc.). The runtime runs a silent internal classifier and dispatches without speaking. With exactly one target agent and no flows, it dispatches without a model call.
-- **Answering agent** — has `instructions`, `flows`, `tools`, or other local affordances. Host-control tools (`enter_flow`, `transfer_to_agent`) fold routing into the speaking turn; a **lazy** model-reasoned guard runs only when the turn produces no answer and no control tool, catching the case where the model neither answered nor routed. If the agent has a flow marked `binding`, it classifies before speaking on every turn instead.
+- **Silent router** — only `routes`, `agents`, or `handoffs`. A classifier picks the agent and the router never speaks. With exactly one target, no model call is needed.
+- **Answering agent with targets** — also has `instructions`, `tools`, `procedures`, `knowledge`, `memory`, `skills`, or a `workspace`. It gets a built-in `transfer_to_agent` tool and decides during its normal reply. If a turn produces neither text nor a transfer, Kuralle runs the classifier once.
 
 Set `routing: { model }` to classify with a separate (e.g. cheaper) control model. For compliance text that must never stream before dispatch resolves, set `routing: { dispatch: 'strict' }`.
 
 Model every fallback as a normal route with a semantic `when` (e.g. "general support") — there is no `routing.default`.
 
-### Classifier fallback (pure dispatchers)
+### When the classifier fails
 
-On a **pure dispatcher**, when the classifier returns an unusable pick (`invalid-pick`) or the control model fails (`model-error`), the runtime falls back to the **first declared route** — resolved with the same validity rules as a normal salvage, then the first valid transfer target if that route cannot resolve. The turn only throws when nothing is resolvable, which is a configuration error. An aborted classifier call still aborts the turn; fallback does not swallow cancellation.
+On a silent router, if the classifier returns an unknown agent or the model call fails, Kuralle uses the **first route that resolves**. Put your preferred fallback first. The turn emits a `custom` event named `classifier-fallback` with the reason `invalid-pick` or `model-error`.
 
-Route order therefore matters: put the lane you want as the automatic fallback **first**. The runtime emits a `classifier-fallback` telemetry event (`reason`: `invalid-pick` | `model-error`) when fallback fires.
-
-Answering agents (`allowKeep: true`) do not get this automatic fallback — an invalid classifier verdict keeps the current agent instead.
+An answering agent keeps the conversation instead.
 
 ## Handoffs
 

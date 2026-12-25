@@ -48,7 +48,7 @@ Tools return structured data (`{ op, ok,... }`), not conversational text.
 
 ## Out-of-band access
 
-When `AgentConfig.workspace` is set, the same `FileSystem` instance is available on `RunContext.fs` and `ActionContext.fs` for flow `action` nodes — useful for staging files the model should not see in the transcript.
+When `AgentConfig.workspace` is set, the same `FileSystem` instance is available as `ctx.fs` in every tool for your tool code — useful for staging files the model should not see in the transcript.
 
 ## Composite mounts
 
@@ -72,7 +72,7 @@ const agent = defineAgent({
 });
 ```
 
-The runtime always registers the `workspace` tool. The model's copy is read-only unless you set `modelWritable: true`; `readOnly: false` alone lets only flow actions and other executor code write.
+The runtime always registers the `workspace` tool. The model's copy is read-only unless you set `modelWritable: true`; `readOnly: false` alone lets only your own tool code write.
 
 Mark a mount read-only with a `readOnly: true` property on the backend instance (e.g. `KnowledgeFs`). `CompositeFileSystem.readOnly` is `true` only when every mount is read-only.
 
@@ -168,23 +168,6 @@ const agent = defineAgent({ id: 'analyst', model, workspace: fs });
 
 `parseOkfConcept`, `listOkfConcepts`, and `okfBundleToFs` implement the permissive OKF consumption model (spec §9): only `type` is required, unknown fields/broken links are tolerated. See `examples/okf-knowledge-agent.ts` (live navigation) and `examples/okf-benchmark.ts` (progressive-disclosure vs whole-dump).
 
-## Shell (`@kuralle-agents/fs/shell`, `/node`, `/cloudflare`)
-
-A workspace can carry a `Shell` alongside its `FileSystem`; the runtime then exposes a durable `bash` tool. Three backends mirror flue's model:
-
-```ts
-import { virtualShell } from '@kuralle-agents/fs/shell'; // just-bash over an in-memory fs — Node / CF container
-import { nodeShell } from '@kuralle-agents/fs/node';     // real host shell (env-allowlisted, tree-kill)
-import { cloudflareShell } from '@kuralle-agents/fs/cloudflare'; // wraps a @cloudflare/sandbox DO stub
-
-const { fs, shell } = virtualShell({ initialFiles: { '/data.txt': 'hi' } });
-const agent = defineAgent({ id: 'coder', model, workspace: { fs, shell, readOnly: false } });
-```
-
-The `bash` tool is registered into the **executor** surface only — a shell is never auto-exposed to the model; opt in per node or via `agent.tools`. Portability note: `virtualShell` pulls `just-bash` and is **not** on the root export (its `turndown` transitive is not workerd-clean); the root `@kuralle-agents/fs` stays Workers-clean, and the Cloudflare-edge shell is `cloudflareShell` (a Sandbox Durable Object), not `virtualShell`.
-
-`bash` is **non-replayed** (`replay: false`): it always runs fresh. `workspace` calls are journaled and replay like any other tool.
-
 ## API
 
 - `FileSystem` — async POSIX-ish interface (types live in `@kuralle-agents/core`, re-exported here)
@@ -196,7 +179,6 @@ The `bash` tool is registered into the **executor** surface only — a shell is 
 - `packageSkillsDirectory` (`/node`) — bundles a directory of `SKILL.md` folders at build time, so an agent can serve them without a filesystem
 - `fsSkillStore`, `defineSkill`, `parseSkillFrontmatter` — SKILL.md skills on a filesystem, from `@kuralle-agents/core`
 - `okfBundleToFs`, `listOkfConcepts`, `parseOkfConcept` — Open Knowledge Format (OKF v0.1) bundles
-- `virtualShell` / `bashShell` (`/shell`), `nodeShell` (`/node`), `cloudflareShell` (`/cloudflare`) — `Shell` backends
 - `path-utils`, `encoding` — portable helpers (no Node built-ins)
 
 ## Examples
@@ -205,10 +187,8 @@ The `bash` tool is registered into the **executor** surface only — a shell is 
 bun packages/fs/examples/kb-agent.ts
 bun packages/fs/examples/skills-on-fs.ts   # deterministic, no key
 KURALLE_EXAMPLE_PROVIDER=openai bun packages/fs/examples/composite-workspace.ts
-KURALLE_EXAMPLE_PROVIDER=openai bun packages/fs/examples/workspace-skills-shell.ts  # live: model uses bash + a fs skill
 KURALLE_EXAMPLE_PROVIDER=openai bun packages/fs/examples/okf-knowledge-agent.ts     # live: agent navigates an OKF bundle
 KURALLE_EXAMPLE_PROVIDER=openai bun packages/fs/examples/okf-benchmark.ts           # benchmark: progressive vs whole-dump
-KURALLE_EXAMPLE_PROVIDER=openai bun packages/fs/examples/skill-latency-spike.ts     # benchmark: with vs without skills
 bun packages/fs/examples/persistent-workspace.ts   # SqlFileSystem: file+skill survive a restart
 KURALLE_EXAMPLE_PROVIDER=openai bun packages/fs/examples/persistent-workspace-live.ts  # live: model writes, fresh runtime reads back
 ```

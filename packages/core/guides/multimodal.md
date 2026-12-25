@@ -39,7 +39,7 @@ it flows straight to the provider — Kuralle doesn't invent a media type, it us
 >
 > `FilePart.data` must be **JSON-serializable**: a base64 string, a `data:` URL, or an
 >   `https://` URL — **never** a raw `Buffer`/`Uint8Array`. The runtime persists the user turn
->   through the `SessionStore` (memory/Redis/Postgres/DO SQLite), and a Buffer can't round-trip
+>   through the `SessionStore` (memory, Postgres, or Durable Object SQLite), and a Buffer can't round-trip
 >   through JSON. Front doors that download bytes (WhatsApp, below) base64-encode them for you.
 
 ## What the model needs
@@ -48,7 +48,7 @@ Images and documents only "work" if the model can see them. Use a **vision-capab
 for images (`openai('gpt-6-luna')`, `google('gemini-3.6-flash')`, etc.). A text-only model will
 ignore image parts. Audio is its own case — see [Voice notes](#voice-notes) below.
 
-Flows, tools, routing, and persistence work as they do for text.
+Procedures, tools, routing, and persistence work as they do for text.
 
 > **Caution**
 >
@@ -92,7 +92,7 @@ platform client. `createMessagingRouter` (the engagement front door) does this a
 level: after resolving the message it calls `attachInboundMedia`, which downloads the media
 via the platform client, **base64-encodes** it, and attaches a `FilePart` — with the caption
 as a leading text part. So "here's my prescription 📷 + can you fill it?" reaches the agent as
-one multimodal turn. You don't wire anything; mount the router and media flows through.
+one multimodal turn. You don't wire anything; mount the router and media reaches the agent.
 
 ```typescript
 // engagement() → createMessagingRouter already handles inbound media.
@@ -139,19 +139,16 @@ documents) are never touched.
 ## Working with content in your code
 
 Most of the time you don't need to inspect the parts — they ride into the model
-transparently. When you *do* (e.g. a flow node that branches on what the user typed), use
+transparently. When you *do* (for example, in a hook that logs what the user typed), use
 the helpers exported from `@kuralle-agents/core`:
 
 ```typescript
 import { userInputToText, hasMediaParts } from '@kuralle-agents/core';
 
 userInputToText(input); // text projection of the turn (drops non-text parts) — for
-                        // confirm-gate parsing, choice matching, logging
+                        // logging or matching
 hasMediaParts(input);   // true if the turn carries any file/image parts
 ```
-
-`userInputToText` is what flow control uses internally so that a `decide`/confirm node can
-read the user's words even when the turn also carried an image.
 
 ## Putting it together
 

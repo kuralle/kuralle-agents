@@ -6,7 +6,7 @@ The **`@kuralle-agents/engagement`** package is the channel-agnostic layer for m
 
 ## One bot, many channels
 
-Write agents and flows once. Per-channel rules live in **`ChannelPolicy`** adapters — not duplicated bot code.
+Write agents and procedures once. Per-channel rules live in **`ChannelPolicy`** adapters — not duplicated bot code.
 
 ```typescript
 import { createMessagingRouter, InMemoryWindowStore } from '@kuralle-agents/messaging';
@@ -54,41 +54,48 @@ Web chat uses **`createKuralleChatRouter`** on the same runtime; `webPolicy()` i
 
 ## Interactive choices
 
-Use **`withChoices`** on `collect` or `decide` nodes so the runtime emits an `interactive` stream part. **`interactiveRenderer`** turns that into channel-native UI (WhatsApp buttons/list, Instagram quick replies/templates, web controls). Route by **option id**, not label:
+To show buttons or a list, emit an `interactive` event from a tool. **`interactiveRenderer`** turns it into WhatsApp buttons or a list, Instagram quick replies or templates, or web controls:
 
 ```typescript
-import { decide, defineFlow } from '@kuralle-agents/core';
-import { withChoices } from '@kuralle-agents/engagement';
+import { defineTool } from '@kuralle-agents/core';
 import { z } from 'zod';
 
-const triage = withChoices(
-  decide({
-    id: 'triage',
-    instructions: 'How can we help?',
-    schema: z.object({ choice: z.string() }),
-    decide: ({ choice }) => (choice === 'billing' ? billingNode : supportNode),
-  }),
-  [
-    { id: 'billing', label: 'Billing' },
-    { id: 'support', label: 'Support' },
-  ],
-);
+const showTopics = defineTool({
+  name: 'show_topics',
+  description: 'Show the topic menu when the customer has not said what they need.',
+  input: z.object({ question: z.string() }),
+  retryPending: true, // Showing the menu twice is harmless.
+  execute: async ({ question }, ctx) => {
+    ctx?.emit?.({
+      type: 'interactive',
+      channel: 'internal',
+      payload: {
+        nodeId: 'topics', // A name for this menu.
+        prompt: question,
+        options: [
+          { id: 'billing', label: 'Billing' },
+          { id: 'support', label: 'Support' },
+        ],
+      },
+    });
+    return { shown: true };
+  },
+});
 ```
 
-The customer sees the menu when the flow is waiting for a choice, not when their message already picked one. A `decide` node shows it again each time it waits, and input that matches no option keeps the flow on the same node. A `collect` node shows its options once, after the question.
+When the customer taps an option, the option's **id** arrives as the next message, so `billing` stays stable when you translate the label. Users can also type an answer, and the agent handles both.
 
-With a custom `responseMapper`, send menus through `renderChoices`, or include `choices` in the interactive payload. Interactive messages you build yourself are sent as they are.
+Tell the agent in its instructions when to show the menu and not to repeat the options in text. With a custom `responseMapper`, send menus through `renderChoices`, or include `choices` in the interactive payload. Interactive messages you build yourself are sent as they are.
 
 ## Consent, handoff, broadcasts
 
 - **`sessionConsentStore`** + **`consentGate`** — opt-in and opt-out. While a customer is not opted in, the gate defers **every** outbound message, replies included. Customers start opted out, so call `consent.optIn(customerId)` when they agree, or pass `{ defaultOptedIn: true }`. An inbound `STOP` opts the customer out.
-- **`sessionOwnershipStore`** + **`ownershipGate`** — while `owner(thread) === 'human'`, the bot does not send and inbound does not run flows.
+- **`sessionOwnershipStore`** + **`ownershipGate`** — while `owner(thread) === 'human'`, the bot does not send and inbound messages do not start a turn.
 - **`broadcasts`** — pass **`broadcastPipeline`** into `engagement()` to enable `broadcasts.send()`; policies do not expose clients, so you construct the pipeline for the target platform explicitly.
 
 ## Examples
 
-- **Deep, end-to-end bots** — `packages/engagement/examples/` (booking, pharmacy, clothing): free-form extraction, template-based closed-window sends, and mixed conversations across WhatsApp / web / Instagram. See [`AUTHORING.md`](https://github.com/kuralle/kuralle-agents/blob/main/packages/engagement/examples/AUTHORING.md) for the API + patterns.
-- **Multi-platform server** — `packages/messaging-meta/examples/multi-platform/` (WhatsApp + Instagram webhooks + web SSE, one shared flow; offline-friendly).
+- **Multi-platform server** — `packages/messaging-meta/examples/multi-platform/` (WhatsApp + Instagram webhooks + web SSE, one shared agent; runs offline).
 - **Deployable WhatsApp server** — `packages/messaging-meta/examples/whatsapp-server/`: a self-hostable bot wiring `engagement()` + `createMessagingRouter` to a real WhatsApp Cloud API number (bring your own token, no Embedded Signup). Boots on Bun or Node, optional Redis `WindowStore` via `REDIS_URL`. See [Deployment](./deployment.md).
 
 ## Dev loop — simulate before you deploy

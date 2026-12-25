@@ -1,8 +1,15 @@
 # Sessions & State
 
-Persist conversation history and per-agent state across restarts.
+Save conversation history and procedure state with the memory, Postgres, or Durable Object session stores, or your own.
 
 A `SessionStore` saves conversation history and agent state. Each `runtime.run()` call loads the session and saves progress as the turn runs, so a restarted process can continue from the last saved point.
+
+| Store | Package | Use it for |
+|---|---|---|
+| `MemoryStore` | `@kuralle-agents/core` | Development and tests. The default. |
+| `PostgresSessionStore` | `@kuralle-agents/postgres-store` | Node.js and Bun in production |
+| `BridgeSessionStore` | `@kuralle-agents/cf-agent` | Cloudflare Durable Objects. `KuralleAgent` sets it up for you. |
+| Your own | — | Any other database. See [Custom stores](#custom-stores). |
 
 ## Default: MemoryStore
 
@@ -19,38 +26,6 @@ const runtime = createRuntime({
 ```
 
 Sessions live in memory and are lost on process restart.
-
-## Redis
-
-For persistent sessions, pass a `RedisSessionStore` from `@kuralle-agents/redis-store`:
-
-```bash
-npm install @kuralle-agents/redis-store redis
-```
-
-`redis-store.ts`:
-
-```typescript
-import { createRuntime, defineAgent } from '@kuralle-agents/core';
-import { RedisSessionStore } from '@kuralle-agents/redis-store';
-import { createClient } from 'redis';
-import { openai } from '@ai-sdk/openai';
-
-const client = createClient({ url: process.env.REDIS_URL });
-await client.connect();
-
-const agent = defineAgent({
-  id: 'support',
-  instructions: 'You are a helpful support agent.',
-  model: openai('gpt-6-luna'),
-});
-
-const runtime = createRuntime({
-  agents: [agent],
-  defaultAgentId: 'support',
-  sessionStore: new RedisSessionStore({ client }),
-});
-```
 
 ## Postgres
 
@@ -92,9 +67,11 @@ async function chat(input: string) {
 }
 ```
 
-## Flow state
+## Procedure state
 
-Flow state — active flow, current node, collected fields — lives on the durable run. With the default `SessionRunStore`, runs (state plus effect journal) persist inside the session under a `durableRuns` key, so when you swap session stores, flow state moves with the rest of the session automatically. A dedicated `runStore` on the harness config (e.g. `PostgresRunStore`) journals runs outside the session instead — see [Durable Execution](./durable-execution.md).
+The values a [Guarded Procedure](./procedures.md) collects belong to the conversation's run. By default the run, including its journal, is saved inside the session. Changing the session store therefore moves everything together.
+
+To keep the run and journal in their own tables, set `runStore` on `createRuntime`, for example to `PostgresRunStore`. See [Durable Execution](./durable-execution.md#choose-storage-and-route-sessions).
 
 ## Custom stores
 
@@ -136,4 +113,4 @@ In a database, make the version check and the write one atomic operation. Return
 
 > **Note**
 >
-> With more than one server process, use Redis or Postgres and send each session to one process at a time. Version checks protect saved state, but they do not stop two processes from calling the same remote service. See [Choose storage and route sessions](./durable-execution.md#choose-storage-and-route-sessions).
+> With more than one server process, use Postgres or another shared store, and send each session to one process at a time. Version checks protect saved state, but they do not stop two processes from calling the same remote service. See [Choose storage and route sessions](./durable-execution.md#choose-storage-and-route-sessions).

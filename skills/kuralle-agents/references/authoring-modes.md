@@ -1,4 +1,4 @@
-# Six ways to author a Kuralle agent
+# Ways to author a Kuralle agent
 
 Every mode produces the same thing at runtime: an `AgentConfig` the runtime
 executes. They differ in who authors it, when it is fixed, and what happens on a
@@ -22,21 +22,13 @@ condition.
 Guides: [agents](https://agents.kuralle.com/guides/agents),
 [build-an-agent](https://agents.kuralle.com/guides/build-an-agent).
 
-## 2. Scaffold from a template
+## 2. Copy an example application
 
-```bash
-npm create kuralle-agents@latest my-app --template nextjs-chatbot
-```
+The applications under `apps/examples/` are complete: agent, stores, identity, and
+deployment files. Copy one when you start a new project, then change it as mode 1.
+Kuralle does not ship a project generator.
 
-`create-kuralle-agents` downloads a template from the public
-[`kuralle/starter`](https://github.com/kuralle/starter) repository, pinned to a
-fixed revision. The templates use Kuralle 0.28.0 and AI SDK 7. `nextjs-chatbot`
-is a Next.js chat app with streaming UI, thread history, and a Kuralle
-`SessionStore` that uses Postgres when `POSTGRES_URL` is set.
-
-Choose it to start a new project. The output is mode 1 with the wiring done.
-
-Guide: [templates](https://agents.kuralle.com/guides/templates).
+Catalogue: [examples](https://agents.kuralle.com/examples/).
 
 ## 3. Agent folder compiled to an artifact
 
@@ -47,7 +39,7 @@ content-addressed Agent Artifact.
 agent/
   instructions.md        # required
   agent.json             # identity, model, limits — serializable fields only
-  flows/refund.flow.json # declarative FlowDefinition graphs
+  flows/refund.ts        # Guarded Procedures; default export, id = file name
   skills/<name>/SKILL.md # progressively disclosed procedures
   references/            # read-only mount
   workspace/             # seed copied into each thread's private workspace
@@ -63,8 +55,9 @@ Production binds the artifact to a Runtime Revision and pins that exact pair to
 each conversation thread. Activating a new release affects new threads only; a
 live conversation does not silently move.
 
-The compiler validates each `*.flow.json` strictly and fails the build with the
-dotted issue path. It also rejects recognizable credentials, so resolve secrets
+The artifact stores a reference to each procedure, and the host supplies the code
+in its `procedures` registry. A `.flow.json` file fails the build. The compiler
+also rejects recognizable credentials, so resolve secrets
 in the host runtime instead.
 
 Choose it when a deployment must be reproducible and auditable, and when a
@@ -73,32 +66,7 @@ conversation must not change agent version mid-thread.
 Guide: [file-authored-agents](https://agents.kuralle.com/guides/file-authored-agents).
 Runnable example: `apps/examples/file-agent-chat`.
 
-## 4. JSON `FlowDefinition`
-
-The same node graph as `defineFlow`, expressed as JSON. A declarative predicate
-DSL, mapping configs, and `${...}` templates replace the TypeScript callbacks.
-
-Four arrival paths:
-
-| Path | Use |
-|---|---|
-| `runtime.addDynamicFlows(...)` | Register on a live runtime in process. |
-| `FlowDefinitionsStore` | Versioned storage with archive and rollback. |
-| `POST /api/stored/flows` | Register over HTTP. Requires policy `stored-flows:write`. |
-| `flows/*.flow.json` in an agent folder or plugin | Compiled in ahead of time. |
-
-Rehydrate a stored definition with `rehydrateFlow`. Validate before storing with
-`validateFlowDefinition` or `assertValidFlowDefinition`.
-
-A parked flow run pins the flow digest. Redefining a flow under a parked run
-raises `FlowDriftError` rather than resuming against a different graph.
-
-Choose it when the procedure must change without a code deploy — an operator
-editing a refund policy, or an agent authoring a flow for itself.
-
-Guide: [dynamic-flows](https://agents.kuralle.com/guides/dynamic-flows).
-
-## 5. Database-backed definitions
+## 4. Database-backed definitions
 
 Store agent definitions in your own database and load them per request. The
 `@kuralle-agents/deployment` package supplies canonical agent revisions,
@@ -114,10 +82,10 @@ Guides:
 for the form-to-artifact flow with compare-and-swap and a preview pane.
 Runnable example: `apps/examples/agent-builder`.
 
-## 6. Agent Plugin
+## Adding capabilities: Agent Plugins
 
 A capability bundle someone else published, loaded at runtime with
-`loadAgentPlugin` from `@kuralle-agents/plugins`. A plugin carries skills, flows,
+`loadAgentPlugin` from `@kuralle-agents/plugins`. A plugin carries skills
 and MCP servers. It carries no model and no policy.
 
 The plugin `skills/` directory looks identical to the one in a file-authored
@@ -137,10 +105,10 @@ Guide: [plugins](https://agents.kuralle.com/guides/plugins).
 
 ## How the modes compose
 
-Modes 1, 2, 3, and 5 are alternatives: each is a way to produce the agent
-definition. Modes 4 and 6 are additive — a code-defined agent can register JSON
-flows and load plugins at the same time.
+Modes 1 to 4 are alternatives: each produces the agent definition. Plugins are
+additive, so any mode can load them.
 
-A common production shape: mode 5 owns the definition, mode 3 compiles each
-revision into an artifact, mode 4 lets operators revise a procedure between
-deploys, and mode 6 supplies vendor integrations.
+A common production shape: mode 4 owns the definition, mode 3 compiles each
+revision into an artifact, and plugins supply vendor integrations. Procedures are
+always code. When operators must change a rule without a deploy, read the rule's
+values from your database in the action, not from the prompt.

@@ -1,8 +1,7 @@
 # @kuralle-agents/cli
 
 The agent-facing `kuralle` CLI. It runs one turn per process, persists the session event log, and
-writes a status-discriminated JSON `TurnResult` for scripts and other agents. The human-facing
-OpenTUI chat surface is a separate package: [`@kuralle-agents/tui`](../tui).
+writes a status-discriminated JSON `TurnResult` for scripts and other agents.
 
 ## Install
 
@@ -100,7 +99,8 @@ To stop a local turn, interrupt the `kuralle send` process.
 ## Hosted and deployable runtimes
 
 Save a hosted target for `memory`, `history`, and `cancel`. These three then use it unless you pass
-`--local`. `send` always runs a local agent; use `kuralle-tui` for hosted chat.
+`--local`. `send` always runs a local agent. Send messages to a deployment over its
+HTTP routes or with [`@kuralle-agents/client`](https://www.npmjs.com/package/@kuralle-agents/client).
 
 > **Match the deployment's version.** From 0.24.0 a hosted turn is read from the
 > deployment's session event log, over `?format=events`. A server older than
@@ -114,20 +114,8 @@ kuralle disconnect
 ```
 
 Credentials are not saved. Pass `--token <token>` to `memory`, `history`, or `cancel`.
-(`kuralle-tui` reads `KURALLE_TOKEN`.)
 
 The remaining commands are `sim`, `trace`, `build`, and `start` for simulation, trace inspection,
-artifact creation, and starting a built Node server artifact. `kuralle chat` no longer starts an
-interactive surface; it exits `2` and points to `kuralle-tui`.
+artifact creation, and starting a built Node server artifact.
 
-See the complete [Agent CLI guide](https://agents.kuralle.com/guides/cli-agent) and the
-[Chat TUI guide](https://agents.kuralle.com/guides/cli-chat).
-
-## Migration
-
-| Old surface | New surface |
-| --- | --- |
-| `kuralle chat` | `kuralle-tui` |
-| prose stdout | JSON |
-| `--approve` / `--deny` | `--respond` (signals still use `--resume --signal <name> --payload <json>`) |
-| `--auto` | piped `--resume` |
+See the complete [Agent CLI guide](https://agents.kuralle.com/guides/cli-agent).

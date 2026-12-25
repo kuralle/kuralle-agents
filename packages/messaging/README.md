@@ -52,8 +52,6 @@ Without `inboundCoalescing`, each message is its own turn.
 
 The buffer is held in memory. If the process stops or a Durable Object is evicted before the buffer is flushed, those messages are lost.
 
-Mid-turn messages queued while a turn is in flight are merged at admission in `@kuralle-agents/core` (`consumeAllPendingUserInput`) — use both for bursts on WhatsApp.
-
 ### Error classes
 
  `MessagingError`, `RateLimitError` (with `retryAfterMs`), `WindowClosedError` (with `suggestedTemplates`), `AuthenticationError`, `PermissionError`, `RecipientError`, `TemplateError`, `MediaError`, `WebhookVerificationError`.
@@ -108,4 +106,4 @@ try {
 ## Related
 
 - [`@kuralle-agents/messaging-meta`](../messaging-meta) — WhatsApp, Messenger, and Instagram clients
-- [`@kuralle-agents/core`](../core) — runtime, agents, flows
+- [`@kuralle-agents/core`](../core) — runtime, agents, procedures

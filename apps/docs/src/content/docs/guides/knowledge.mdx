@@ -1,160 +1,131 @@
 ---
 title: Knowledge & Retrieval
-description: Ground agents in your content with hybrid retrieval — vector search, a BM25 keyword tier, incremental ingestion, and a filesystem view of the knowledge base.
+description: Answer from your own documents by connecting a retriever to the runtime, and choose whether Kuralle or the model starts each search.
 ---
 
-import { Aside } from '@astrojs/starlight/components';
+import { Aside, Steps } from '@astrojs/starlight/components';
 
-`@kuralle-agents/rag` provides everything between a raw document and a grounded
-agent answer: chunkers, embedders, vector stores, retrievers, rerankers, and a
-pipeline that wires them together. This guide covers the retrieval
-architecture; the full type-level reference lives in the
-[`@kuralle-agents/rag` API docs](/api/rag/readme/) and the package's
-`guides/PRIMITIVES.md`.
+Kuralle adds your documents to an agent's answers through a **retriever**: an object with one `retrieve` method that you supply. Kuralle does not include a vector store or an ingestion pipeline. Use the search system you already have, such as Postgres full-text search, pgvector, Cloudflare Vectorize, or a search API.
 
-## The two retrieval tiers
+## Pick an approach
 
-Production knowledge bases need two complementary tiers:
+| Your documents | Use |
+|---|---|
+| Fit in the prompt and rarely change | [`compiled` knowledge](#add-fixed-text-to-every-prompt) |
+| Too many for the prompt, and the agent should search by meaning or keyword | A [retriever](#connect-a-retriever) |
+| Files the agent should browse and read | A [workspace](/guides/workspace) |
+| Instructions for how to do a task | [Skills](/guides/skills) |
 
-- **Vector (semantic) tier** — embedding similarity. Right for conceptual,
-  paraphrased questions ("can I send it back if it broke?").
-- **Keyword (lexical) tier** — BM25-ranked exact-term matching. Right for
-  SKUs, order codes, names, and exact phrases, which embedding similarity
-  fuzzes over. It is also ~10× cheaper in returned tokens for exact-term
-  queries.
+## Connect a retriever
 
-`FusionRetriever` runs both in parallel and fuses the scores:
+**Before you start:** you need documents in a system you can query. This example uses a Postgres table named `articles` with `id`, `title`, `body`, and a `search` column of type `tsvector`.
 
-```ts
-import { FusionRetriever, BM25Index } from '@kuralle-agents/rag';
+<Steps>
 
-const retriever = new FusionRetriever({
-  keywordIndex: new BM25Index(),
-  vectorStore,
-  embedder,
-  indexName: 'docs',
-  bm25Weight: 0.3, // 70% vector, 30% keyword
-});
-```
+1. Write the retriever. Return the best matches first.
 
-Attach any retriever to an agent with `createVectorRetrievalTool`. It returns an
-AI SDK tool, so wrap it before you add it to `tools`:
+   ```typescript
+   import { Pool } from 'pg';
+   import type { KnowledgeRetrieverAdapter } from '@kuralle-agents/core';
 
-```ts
-import { defineAgent, wrapAiSdkTool } from '@kuralle-agents/core';
-import { createVectorRetrievalTool } from '@kuralle-agents/tools';
+   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
-const agent = defineAgent({
-  id: 'support',
-  model,
-  instructions: 'Answer from the documentation.',
-  tools: {
-    search_docs: wrapAiSdkTool('search_docs', createVectorRetrievalTool({ retriever })),
-  },
-});
-```
+   export const articles: KnowledgeRetrieverAdapter = {
+     async retrieve(query, options) {
+       const { rows } = await pool.query(
+         `SELECT id, title, body,
+                 ts_rank(search, websearch_to_tsquery('simple', $1)) AS score
+            FROM articles
+           WHERE search @@ websearch_to_tsquery('simple', $1)
+           ORDER BY score DESC
+           LIMIT $2`,
+         [query, options?.topK ?? 5],
+       );
+       return rows.map((row) => ({
+         id: row.id,
+         sourceId: row.id,
+         text: `${row.title}\n\n${row.body}`,
+         score: Number(row.score),
+         metadata: { title: row.title },
+       }));
+     },
+   };
+   ```
 
-The tool descriptions ship with tier guidance — the
-model is steered to `grep`/`find` for exact terms before paying for semantic
-search.
+2. Pass it to the runtime, and turn on `knowledge` for each agent that should use it.
 
-## The keyword tier: `KeywordIndex`
+   ```typescript
+   import { openai } from '@ai-sdk/openai';
+   import { createRuntime, defineAgent } from '@kuralle-agents/core';
 
-Two implementations of the same contract:
+   const support = defineAgent({
+     id: 'support',
+     instructions: 'Answer from the retrieved articles. If they do not cover the question, say so.',
+     model: openai('gpt-6-luna'),
+     knowledge: { autoRetrieve: true },
+   });
 
-- **`BM25Index`** — in-memory, zero dependencies, runs everywhere. Rebuilt
-  per process.
-- **`Fts5KeywordIndex`** — persistent, over SQLite FTS5. On Cloudflare,
-  Durable Object SQLite supports FTS5, so the keyword tier **survives
-  hibernation with zero rebuild**; on Node/Bun, back it with `bun:sqlite` or
-  `better-sqlite3`.
+   const runtime = createRuntime({
+     agents: [support],
+     defaultAgentId: 'support',
+     knowledge: { retriever: articles, defaults: { topK: 4, maxOutputTokens: 1200 } },
+   });
+   ```
 
-```ts
-import { Fts5KeywordIndex } from '@kuralle-agents/rag';
-import { createSqlExecutor } from '@kuralle-agents/cf-agent';
+3. Check it. Ask a question that only your documents can answer, and look for a `knowledge-search` event with `resultCount` above 0 in `handle.events`.
 
-const keywordIndex = new Fts5KeywordIndex({
-  sql: createSqlExecutor(ctx.storage.sql), // Durable Object SQLite
-});
-```
+</Steps>
 
-<Aside type="tip" title="Multilingual">
-The default tokenizer keeps combining marks, so space-delimited scripts —
-including Tamil, Sinhala, and Hindi — match correctly. For unsegmented
-languages (Chinese, Japanese, Thai) pass `tokenize: 'trigram'` to
-`Fts5KeywordIndex` for substring matching. Cross-language *semantic* matching
-belongs to the vector tier — pair with a multilingual embedding model such as
-`@cf/baai/bge-m3`.
-</Aside>
+The [customer support example](https://github.com/kuralle/kuralle-agents/tree/main/apps/examples/customer-support-agent) contains a keyword retriever with no external service. It runs on Node.js and Cloudflare Workers.
 
-## Incremental ingestion and the embedder lock
+## Choose who starts the search
 
-Give `RagPipeline` a persistent `IngestManifest` and ingestion becomes safe
-and incremental:
+| `knowledge.autoRetrieve` | Behavior | Use it when |
+|---|---|---|
+| `true` (default) | Kuralle searches with the user's latest message before each answer and adds the results to the prompt | Every answer must be based on your documents |
+| `false` | The model gets a `knowledge_search` tool and writes its own queries | Only some messages need a search, or the user's wording is a poor query |
 
-```ts
-import { RagPipeline, SqlIngestManifest } from '@kuralle-agents/rag';
-
-const pipeline = new RagPipeline({
-  embedder,
-  vectorStore,
-  chunker,
-  indexName: 'docs',
-  manifest: new SqlIngestManifest({ sql }),
-  keywordIndex, // kept in sync at ingest
-});
-```
-
-- **Embedder lock** — the manifest records the model identity that built the
-  index. Ingesting or querying **through `RagPipeline`** with a different model
-  throws, *even if the dimension matches*. `FusionRetriever` and
-  `VectorRetriever` query the store directly and do not check the manifest, so
-  give them the same embedder.
-- **Hash-skip** — unchanged documents (SHA-256) are skipped: a stable corpus
-  re-ingests with **zero embed calls**.
-- **Stale-chunk cleanup** — changed documents have their old chunks removed
-  from the vector store and keyword index. Stores without delete support,
-  including Vectorize, keep the old vectors. Only the keyword index is cleaned.
+An agent without `knowledge` never searches.
 
 <Aside type="caution">
-Mixing embedding models in one index is the silent killer of RAG relevance:
-two same-dimension models produce incompatible vector spaces, every query
-degrades to near-random, and nothing errors. Always configure a manifest in
-production.
+Retrieval puts the right text in front of the model. It does not force the model to use it. To check answers against their sources, add `createGroundingValidator` from `@kuralle-agents/core` to the agent's `validate` list.
 </Aside>
 
-## Cloudflare: Workers AI + Vectorize
+## Limit an agent to part of the knowledge
 
-On Workers, pair Vectorize with **Workers AI embeddings** — the model runs
-inside Cloudflare's network (`env.AI` binding), with no provider key and no
-public-internet round trip per query (measured ~2× faster per query embedding
-than a cloud embedding API):
+An agent can narrow the runtime's settings, never widen them:
 
-```ts
-import { CloudflareVectorizeStore } from '@kuralle-agents/vectorize-store';
-import { AiSdkEmbedder } from '@kuralle-agents/rag';
-import { createWorkersAI } from 'workers-ai-provider';
-
-const workersai = createWorkersAI({ binding: env.AI });
-const embedder = new AiSdkEmbedder({
-  model: workersai.textEmbeddingModel('@cf/baai/bge-m3'),
-});
-const vectorStore = new CloudflareVectorizeStore({ binding: env.VECTORIZE });
+```typescript
+knowledge: { topK: 2, filter: { department: 'billing' } }
 ```
 
-## KnowledgeFs: the knowledge base as a filesystem
+`filter` is passed to your retriever as `options.filter`. Your retriever must apply it.
 
-`KnowledgeFs` exposes an indexed knowledge base as a read-only `FileSystem`,
-so agents explore it with the same `workspace` tool verbs (`ls`, `cat`,
-`grep`, `find`) used for bundled docs — the cheap structural tier before any
-semantic search. `grep` is BM25-ranked when a `keywordIndex` is configured,
-and a pre-populated persistent index lets a hibernated Durable Object wake
-without reseeding. See the package's `guides/KNOWLEDGEFS.md` for the metadata
-contract and RBAC filters.
+<Aside type="caution">
+For access control between customers or tenants, do not rely on `filter`. Build the retriever with the tenant's id, or enforce access in the database.
+</Aside>
 
-## Quality tracking
+## Add fixed text to every prompt
 
-`RetrievalQualityChecker.assess()` buckets retrieval quality from the score
-distribution and reports `estimatedTokens` — the prompt-token cost of the
-result set — so a retriever that is "accurate" only by flooding the context
-window shows up in metrics.
+Set `compiled` for text that every answer needs. Kuralle adds it to the prompt without a search:
+
+```typescript
+knowledge: { compiled: 'Opening hours: 09:00–18:00, Monday to Saturday.' }
+```
+
+## Runtime options
+
+Set these on `createRuntime({ knowledge })`:
+
+| Option | Default | Description |
+|---|---|---|
+| `retriever` | None | Your search. |
+| `compiled` | None | Text added to every prompt. |
+| `defaults.topK` | `5` | Most results per search. |
+| `defaults.maxOutputTokens` | `2000` | Most tokens of retrieved text in the prompt. |
+| `qualityCheck` | Off | Scores results. When the top score is low and you supply `reformulate`, Kuralle rewrites the query and searches again. |
+
+## Related
+
+- [Agents](/guides/agents#knowledge--who-invokes-retrieval) — the `knowledge` field on an agent.
+- [Observability](/guides/observability) — check what a turn retrieved.

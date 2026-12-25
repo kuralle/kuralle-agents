@@ -2,7 +2,7 @@
 
 Structured traces for every run — evals with runOnce, durable trace storage, OTLP/Langfuse export, and an embeddable trace viewer.
 
-Every run in Kuralle can be captured as a structured, JSON-serializable **trace** — the turn, its flow/node transitions, tool calls, and handoffs, as a tree of spans. This is built in: no external agent needed to see what a run actually did.
+Every run in Kuralle can be captured as a structured, JSON-serializable **trace** — the turn, its model calls, tool calls, and handoffs, as a tree of spans. This is built in: no external agent needed to see what a run actually did.
 
 Two independent things ship together:
 
@@ -29,7 +29,7 @@ interface AgentTrace {
 }
 ```
 
-`answer` is the assembled reply, `toolCalls`/`toolResults`/`usedTool` are a flat roll-up for quick assertions, and `spans` is the full nested tree (`turn` → `flow` → `node` → `tool`/`llm`, with `handoff` directly under `turn`) for anything that needs more detail. The whole thing is plain JSON — safe to log, diff, or hand to an LLM judge.
+`answer` is the assembled reply, `toolCalls`/`toolResults`/`usedTool` are a flat roll-up for quick assertions, and `spans` is the full nested tree (a `turn` span with `llm`, `tool`, and `handoff` spans under it) for anything that needs more detail. The whole thing is plain JSON — safe to log, diff, or hand to an LLM judge.
 
 ### Grounding eval in ~20 lines
 
@@ -134,7 +134,7 @@ console.log(trace?.spans.map((span) => span.name));
 A few rules worth internalizing:
 
 - **The configured store is canonical; sinks are additive.** If you pass a `TraceStore` as one of `sinks` instead of `store`, Kuralle detects it (`isTraceStore`) and treats it as the store automatically.
-- **Sink failures never affect the run.** A write that throws — a down collector, a bad Redis connection — is swallowed. Tracing is strictly observational.
+- **Sink failures never affect the run.** A write that throws — a down collector, a failed database connection — is swallowed. Tracing is strictly observational.
 - **Sampling is decided once per run**, not per span, so you never get a half-sampled trace.
 - **Redaction is off by default.** It runs before a span is persisted or exported, so use it to strip sensitive tool `input`/`output` before it leaves the process — nothing is redacted unless you supply the hook.
 
@@ -157,7 +157,7 @@ kuralle trace session-42 --json     # the native AgentTrace[] JSON — for agent
 kuralle trace session-42 --web      # loopback dev server with the embedded viewer
 ```
 
-See the [Agent CLI guide](./cli-agent.md) for the `kuralle` command reference and the [Chat TUI guide](./cli-chat.md) for the human-facing trace rail.
+See the [Agent CLI guide](./cli-agent.md) for the `kuralle` command reference.
 
 ## Choosing a store backend
 
@@ -166,35 +166,8 @@ The trace store is configured **independently of the session store** — traces 
 | Backend | Package | Notes |
 |---|---|---|
 | `MemoryTraceStore` | `@kuralle-agents/core` | Default. In-process, `retentionMs` for eviction. Not durable across restarts. |
-| `RedisTraceStore` | `@kuralle-agents/redis-store` | `traceTtlSeconds` for expiry. Separate `trace`/`traces` key namespace from sessions. |
 | `PostgresTraceStore` | `@kuralle-agents/postgres-store` | Separate `kuralle_trace_spans` table (override with `tableName`), `retentionMs`, `autoMigrate`. |
 | `SqlTraceStore` | `@kuralle-agents/cf-agent` | DO-SQLite — traces persist inside the same Durable Object as the session, no external service. |
-
-`redis-trace-store.ts`:
-
-```typescript
-import { openai } from '@ai-sdk/openai';
-import { createRuntime, defineAgent } from '@kuralle-agents/core';
-import { RedisTraceStore } from '@kuralle-agents/redis-store';
-import { createClient } from 'redis';
-
-const client = createClient({ url: process.env.REDIS_URL });
-await client.connect();
-
-const agent = defineAgent({
-  id: 'support',
-  instructions: 'You are a helpful support agent.',
-  model: openai('gpt-6-luna'),
-});
-
-const runtime = createRuntime({
-  agents: [agent],
-  defaultAgentId: 'support',
-  tracing: {
-    store: new RedisTraceStore({ client, traceTtlSeconds: 7 * 24 * 60 * 60 }),
-  },
-});
-```
 
 `postgres-trace-store.ts`:
 
@@ -243,7 +216,7 @@ export class SupportAgent extends KuralleAgent<Env> {
 
 ## Exporting to OTLP and Langfuse
 
-`otelSink` and `langfuseSink` (both from `@kuralle-agents/core`) export the **full Kuralle-semantic trace** — turn, flow, node, tool, handoff, and LLM spans — as OTLP over `fetch`:
+`otelSink` and `langfuseSink` (both from `@kuralle-agents/core`) export the **full Kuralle-semantic trace** — turn, tool, handoff, and LLM spans — as OTLP over `fetch`:
 
 `otel-export.ts`:
 
@@ -360,15 +333,14 @@ It renders into a Shadow DOM root when available (`attachShadow`), so its styles
 ## How it works
 
 - **One trace per run**, `traceId` generated fresh each time; `sessionId` stays a span attribute so a session's many runs are still independently addressable via `listTraces`.
-- **Spans nest by construction**: `turn` is the root, `flow`/`node` spans open and close as the run enters/exits them, and `tool`, `llm`, and `handoff` spans are leaves — this is exactly what the terminal waterfall and `trace-ui` render.
+- **Spans nest by construction**: `turn` is the root, and `tool`, `llm`, and `handoff` spans are its children. A [procedure](./procedures.md) action is a `tool` span named `<procedure>__<action>` — this is exactly what the terminal waterfall and `trace-ui` render.
 - **Recording is a side-observer** (`TraceRecorder`) on the existing `StreamPart` event stream — it does not sit in the execution path, so a bug in trace recording can never change a turn's answer.
 - **IDs are OTLP-compatible hex** from the start, so native and exported traces share identifiers without remapping.
-- **Token usage rides the trace — strictly per turn.** The `turn` span carries `attributes.tokensIn` and `attributes.tokensOut` = **this turn's** consumed input/output tokens (deltas, not the running session total), plus `attributes.contextTokens` = the context-window occupancy (last prompt size). Per-turn scoping is deliberate: a trace is one run, so summing a session's traces gives the true total with no double-counting — the correct basis for **cost attribution**, and `contextTokens` is the signal for **window management**. All three flow everywhere the trace goes: `getTrace`/`listTraces`, the OTLP export (`kuralle.tokensIn` / `kuralle.tokensOut` / `kuralle.contextTokens`, so Langfuse shows them), and `kuralle trace` / the TUI Trace rail.
+- **Token usage rides the trace — strictly per turn.** The `turn` span carries `attributes.tokensIn` and `attributes.tokensOut` = **this turn's** consumed input/output tokens (deltas, not the running session total), plus `attributes.contextTokens` = the context-window occupancy (last prompt size). Per-turn scoping is deliberate: a trace is one run, so summing a session's traces gives the true total with no double-counting — the correct basis for **cost attribution**, and `contextTokens` is the signal for **window management**. All three flow everywhere the trace goes: `getTrace`/`listTraces`, the OTLP export (`kuralle.tokensIn` / `kuralle.tokensOut` / `kuralle.contextTokens`, so Langfuse shows them), and `kuralle trace`.
 - **Skill discovery is attributable.** When an agent declares skills, the root turn span records `attributes.skillContentHash` for the initiating agent and `attributes.skillContentHashes` keyed by every skill-bearing agent reached through handoff. Each value is the SHA-256 of the validated discovery snapshot (skill names, descriptions, and `SKILL.md` content), so an eval or incident can identify the instructions presented to the model. Referenced resource contents are loaded later and are not included in that snapshot hash; record their versions in your own tool output if resource-level provenance is required.
 
 ## Related
 
 - [Agent CLI](./cli-agent.md) — `kuralle trace`, `send`, and `sim`.
-- [Chat TUI](./cli-chat.md) — inspect the live Trace rail.
 - [Deployment](./deployment.md) — Cloudflare Workers / Durable Objects setup.
 - [Sessions & State](./sessions.md) — the (separately configured) session store.

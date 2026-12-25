@@ -4,9 +4,9 @@ Decide in code whether each tool call runs, asks a person, or is refused.
 
 A `Policy` decides what happens when an agent tries to call a tool: it **runs**, it **asks** a human first, or it is **refused**.
 
-> **Visibility vs authorization**
+> **Policy or procedure?**
 >
-> `toolScope` on a reply node decides what the model **sees**. `Policy` decides whether a call is **allowed to run**. They are separate layers — narrowing visibility does not replace a policy, and a policy does not hide a tool the model should never have been offered. See [Flows → Narrowing tools with toolScope](./flows.md#narrowing-tools-with-toolscope).
+> Use a `Policy` for rules that depend on the tool and its arguments, whoever calls it. Use a [Guarded Procedure](./procedures.md) for rules that depend on what the conversation has collected so far. Policy runs first. It does not hide a tool from the model, so leave out tools an agent should never have.
 
 ```ts
 interface Policy {
@@ -25,14 +25,14 @@ interface PolicyRequest {
 }
 ```
 
-One method, deliberately. Everything a policy needs is in the request and the only output is the decision — so a policy cannot execute the tool, mutate the run, or become a second place where control flow lives.
+One method, deliberately. Everything a policy needs is in the request and the only output is the decision — so a policy cannot execute the tool, mutate the run, or change the conversation.
 
 ## Why not just `needsApproval`
 
 `needsApproval: true` answers exactly one question — *pause for a human?* — and it still does, unchanged. But it cannot express the things a governed run actually needs:
 
 - a worker that may **read but not write**
-- an **allowlist** of shell commands
+- an **allowlist** of values, such as the repositories an agent may write to
 - a spend cap that gates **above a threshold** and not below it
 - any rule that depends on the **arguments** rather than the tool name
 
@@ -147,7 +147,7 @@ Observed live against `gpt-4.1-mini` with the `explorer` agent above:
 
 The tool's `execute` never ran.
 
-This applies to calls the model makes. In a flow `action` node, a denied `ctx.tool()` throws `ToolApprovalDeniedError`. See [When approval is denied](./durable-execution.md#when-approval-is-denied).
+This applies to calls the model makes. When your own tool code calls `ctx.tool()`, a denial throws `ToolApprovalDeniedError`. See [When approval is denied](./durable-execution.md#when-approval-is-denied).
 
 ## Built-in policies
 
@@ -163,11 +163,11 @@ A policy is swapped when the run hands off to another agent, the same way the to
 
 > **A policy is not a sandbox**
 >
-> `Policy` governs which **tool calls** are permitted. It does not constrain what a permitted tool then does. A shell tool allowed by policy can still reach anything the OS user can — scope that inside the tool, or run the process in an isolated environment.
+> `Policy` governs which **tool calls** are permitted. It does not constrain what a permitted tool then does. A tool that runs commands can still reach anything its process can. Limit that inside the tool, or run it in an isolated environment.
 
 ## Related
 
 - [Tools](./tools.md) — defining the tools a policy governs
-- [Dynamic Flows](./dynamic-flows.md) — the same `Policy.decide` gate on `stored-flows:read` / `stored-flows:write` HTTP routes
+- [Guarded Procedures](./procedures.md) — preconditions and confirmation for multi-step processes
 - [Durable Execution](./durable-execution.md) — what an `ask` decision does: a durable pause that survives process death, and how the decision is delivered
 - [Release Governance Agent](https://github.com/kuralle/kuralle-agents/tree/main/apps/examples/release-governance-agent) — a complete custom policy that rejects writes to an immutable repository mount and asks before draft publication

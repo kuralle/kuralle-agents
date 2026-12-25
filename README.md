@@ -1,32 +1,26 @@
 # Kuralle
 
-Kuralle is a TypeScript framework for building conversational AI agents with structured flows, routing, and durable tool execution.
-
-## Why flows?
-
-Most agent frameworks give you a prompt and a tool-call loop. That's fine until the conversation has steps — collect these fields, confirm, then book. Kuralle puts those steps in a **flow**: a small graph of typed nodes with real control flow, so your procedure lives in code you can test, not in a 600-line system prompt.
-
-One tagless primitive (`defineAgent`) derives its behavior from the fields you set. Add `flows` to get a structured flow agent. Add `routes` to get a router. Add `agents` to compose them. The runtime, session management, and streaming stay the same across all three.
-
-> Rule of thumb: if you're pasting more than ~20 lines of procedure into a system prompt, it belongs in a flow.
-
-## Primitives
-
-- **Agents** — `defineAgent` with instructions and tools. Behavior is derived from what you populate, not a type flag.
-- **Flows** — node graphs (`reply`, `collect`, `action`, `decide`) where each node returns its next transition. Your SOP becomes a typed state machine you didn't have to hand-write.
-- **Dynamic + durable flows** — a flow is also data: the JSON `FlowDefinition` dialect is validated with repair actions and registered on a live runtime (`runtime.addDynamicFlows`), and `kind: 'flow'` runs journal every step so they resume after a crash. See the [dynamic flows guide](https://agents.kuralle.com/guides/dynamic-flows).
-- **Tools** — `defineTool` with a Zod input schema and an async executor. Kuralle records every call, so a retried turn reuses finished results.
-- **Routing / Handoffs** — model-reasoned routing (`routes`/`agents`, derived from agent shape) picks the right specialist without leaking dispatch text to the user. `handoffs` transfer session context between agents.
-- **Runtime** — Kuralle runs conversation steps, applies tool policy and resumes approved work on Node.js and Cloudflare.
-- **Observability** — every run is captured as a structured `AgentTrace`. `runtime.runOnce()` returns one complete trace for evals; tracing is on by default (`MemoryTraceStore`), durable on Redis/Postgres/Cloudflare DO-SQLite, exportable to OTLP/Langfuse, and inspectable via `kuralle trace` or the embeddable `@kuralle-agents/trace-ui` viewer.
+Kuralle is a TypeScript framework for building conversational AI agents that hold a natural conversation and act only when your rules are met.
 
 ## Why Kuralle
 
-**Procedures belong in flows, not prompts.** The form-filler example in `packages/core/examples/agents/form-filler.ts` replaces a 584-line v1 state machine with ~60 lines.
+An agent that books, refunds, or charges has two jobs. It must follow a person who changes their mind and answers out of order, and it must never act early or act twice.
 
-**Durable tool execution.** Kuralle records each `defineTool` call before and after it runs. A retry reuses a finished result. If a call is interrupted before its result is saved, the run stops with `UncertainEffectError` so you can check whether the payment or booking went through, instead of repeating it. See [durable execution](https://agents.kuralle.com/guides/durable-execution).
+Kuralle keeps those jobs apart. The model runs the conversation in one loop. Your code guards each action that has consequences, with a state schema, a precondition, and a confirmation step. There is no graph of steps to maintain, and the rules hold in any language because no step depends on matching words.
 
-**Few primitives, composed.** `defineAgent`, `defineFlow`, `defineTool`, `createRuntime`. That's the core API. Routing, multi-agent composition, and session persistence are all derived from these.
+> Rule of thumb: if an action must not run early, put the rule in a procedure, not in the prompt.
+
+## Primitives
+
+- **Agents** — `defineAgent` with instructions, a model, and tools. What an agent does depends on the fields you set.
+- **Guarded Procedures** — `defineProcedure` declares the details to collect and the actions they lead to. Kuralle blocks an action until its state is valid, its precondition passes, and the user has confirmed.
+- **Tools** — `defineTool` with a Zod input schema and an async function. Kuralle records every call, so a retried turn reuses finished results.
+- **Routing and handoffs** — `routes` sends each message to the right specialist without announcing it. `handoffs` lets agents pass a conversation to each other.
+- **Policy** — decide whether each tool call is allowed, denied, or needs a person's approval.
+- **Runtime** — `createRuntime` manages sessions, streaming, approvals, and recovery on Node.js, Bun, and Cloudflare Workers.
+- **Observability** — each run produces a structured trace. Read it with `kuralle trace`, export it over OTLP or to Langfuse, or show it in your app with `@kuralle-agents/trace-ui`.
+
+If a call is interrupted before its result is saved, the run stops with `UncertainEffectError`. You check whether the payment or booking went through instead of repeating it. See [Durable Execution](https://agents.kuralle.com/guides/durable-execution).
 
 ## Installation
 
@@ -36,7 +30,7 @@ npm install @kuralle-agents/core @ai-sdk/openai@^4 ai@^7 zod@^4.1.8
 
 Core requires AI SDK 7 and Zod 4.1.8 or later in the 4.x series. Choose the provider package for your model.
 
-[Upgrading from 0.26? Review driver, extraction and recovery changes.](apps/docs/src/content/docs/upgrade-0-27.mdx)
+Upgrading from 0.28? Flows are replaced by Guarded Procedures. Follow [Upgrade to 0.29](https://agents.kuralle.com/upgrade-0-29/).
 
 ## Your first agent
 
@@ -88,7 +82,44 @@ Run it:
 OPENAI_API_KEY=sk-... npx tsx agent.ts
 ```
 
-More examples: `packages/core/examples/agents/` — form-filler, transfer-agent, basic-chat, sales-with-leads.
+## Guard an action
+
+This procedure collects a day and a party size, then books the table. Kuralle blocks `reserve` until both details are valid and the guest has replied since the last change:
+
+```ts
+import { openai } from '@ai-sdk/openai';
+import { defineAgent, defineProcedure } from '@kuralle-agents/core';
+import { z } from 'zod';
+
+const booking = defineProcedure<{ day: string; guests: number }>({
+  id: 'booking',
+  description: 'Reserve a restaurant table',
+  stateSchema: z.object({
+    day: z.enum(['friday', 'saturday', 'sunday']),
+    guests: z.number().int().min(1).max(12),
+  }),
+  instructions: 'Read the day and the number of guests back, and ask the guest to confirm.',
+  actions: {
+    reserve: {
+      description: 'Reserve the table',
+      canRun: ({ guests }) => (guests ?? 0) <= 8 || 'We seat at most 8. Offer to split the party.',
+      requiresConfirmation: true,
+      effect: 'non_idempotent_write',
+      completesProcedure: true,
+      execute: async ({ state }) => ({ reservationId: 'R-1042', ...state }),
+    },
+  },
+});
+
+export const host = defineAgent({
+  id: 'host',
+  instructions: 'You are the host of a small restaurant.',
+  model: openai('gpt-6-luna'),
+  procedures: [booking],
+});
+```
+
+See [Guarded Procedures](https://agents.kuralle.com/guides/procedures) for the full guide, and [Examples](https://agents.kuralle.com/examples/) for complete applications.
 
 > **Voice is out of scope.** Cascaded voice and telephony transports (LiveKit, WebSocket, SIP, Twilio, SmartPBX) live in **[kuralle/kuralle-livekit](https://github.com/kuralle/kuralle-livekit)**. Provider-native speech-to-speech has been removed from this repo; Kuralle is text-first. Inbound **voice notes** are still supported as multimodal audio input — see the Multimodal guide.
 
@@ -96,19 +127,22 @@ More examples: `packages/core/examples/agents/` — form-filler, transfer-agent,
 
 | Package | Use when |
 |---------|----------|
-| [`@kuralle-agents/core`](https://www.npmjs.com/package/@kuralle-agents/core) | Always — agents, flows, runtime, session, tools, and the portable AI SDK fallback |
+| [`@kuralle-agents/core`](https://www.npmjs.com/package/@kuralle-agents/core) | Always — agents, procedures, tools, runtime, sessions, memory, and tracing |
 | [`@kuralle-agents/deployment`](https://www.npmjs.com/package/@kuralle-agents/deployment) | Versions, releases, sticky thread pins, runtime binding, D1/Node deployment adapters |
 | [`@kuralle-agents/hono-server`](https://www.npmjs.com/package/@kuralle-agents/hono-server) | Serving agents over HTTP/SSE/WebSocket on Node.js or Bun |
 | [`@kuralle-agents/cf-agent`](https://www.npmjs.com/package/@kuralle-agents/cf-agent) | Deploying to Cloudflare Workers with Durable Objects |
-| [`@kuralle-agents/tools`](https://www.npmjs.com/package/@kuralle-agents/tools) | CAG tools for grounded retrieval and answering |
-| [`@kuralle-agents/rag`](https://www.npmjs.com/package/@kuralle-agents/rag) | RAG primitives — knowledge sources, chunkers, retrieval |
-| [`@kuralle-agents/redis-store`](https://www.npmjs.com/package/@kuralle-agents/redis-store) | Redis-backed session persistence (`RedisSessionStore`) |
 | [`@kuralle-agents/trace-ui`](https://www.npmjs.com/package/@kuralle-agents/trace-ui) | Embeddable read-only trace waterfall and span detail viewer |
-| [`@kuralle-agents/postgres-store`](https://www.npmjs.com/package/@kuralle-agents/postgres-store) | Postgres-backed session persistence |
+| [`@kuralle-agents/postgres-store`](https://www.npmjs.com/package/@kuralle-agents/postgres-store) | Postgres stores for sessions, runs, memory, traces, and deployments |
 | [`@kuralle-agents/cli`](https://www.npmjs.com/package/@kuralle-agents/cli) | `kuralle` CLI for agents and scripts — JSON turns, approvals, memory, simulation, trace inspection |
-| [`@kuralle-agents/tui`](https://www.npmjs.com/package/@kuralle-agents/tui) | `kuralle-tui` — the human chat surface, with the trace and memory rail and the approval panel |
-| [`@kuralle-agents/fs`](https://www.npmjs.com/package/@kuralle-agents/fs) | Portable workspace filesystems and shells, plus `packageSkillsDirectory` for bundling skills |
+| [`@kuralle-agents/fs`](https://www.npmjs.com/package/@kuralle-agents/fs) | Portable workspace filesystems, plus `packageSkillsDirectory` for bundling skills |
 | [`@kuralle-agents/client`](https://www.npmjs.com/package/@kuralle-agents/client) | One `Session` interface over in-process, hosted HTTP, and Cloudflare targets |
+| [`@kuralle-agents/mcp`](https://www.npmjs.com/package/@kuralle-agents/mcp) | Tools from Model Context Protocol servers |
+| [`@kuralle-agents/plugins`](https://www.npmjs.com/package/@kuralle-agents/plugins) | Loading third-party Agent Plugins |
+| [`@kuralle-agents/messaging`](https://www.npmjs.com/package/@kuralle-agents/messaging) | Connecting messaging channels to a runtime |
+| [`@kuralle-agents/messaging-meta`](https://www.npmjs.com/package/@kuralle-agents/messaging-meta) | WhatsApp, Messenger, and Instagram clients |
+| [`@kuralle-agents/engagement`](https://www.npmjs.com/package/@kuralle-agents/engagement) | Messaging windows, templates, consent, and broadcasts |
+| [`@kuralle-agents/commerce`](https://www.npmjs.com/package/@kuralle-agents/commerce) | Carts, catalogs, and idempotent orders |
+| [`@kuralle-agents/http-client`](https://www.npmjs.com/package/@kuralle-agents/http-client) | HTTP requests with retry and rate limits |
 
 ## Documentation
 
@@ -127,4 +161,4 @@ npx skills add kuralle/kuralle-agents --skill kuralle-agents
 ```
 
 It routes to the right guide, maps the packages, and carries verified signatures for
-`defineAgent`, `defineTool`, `defineFlow`, and `createRuntime`. Source: [`skills/kuralle-agents/`](skills/kuralle-agents).
+`defineAgent`, `defineTool`, `defineProcedure`, and `createRuntime`. Source: [`skills/kuralle-agents/`](skills/kuralle-agents).

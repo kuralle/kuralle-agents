@@ -105,25 +105,9 @@ So the agent reads memory for free and writes it on its own — no extra prompt 
 | `InMemoryPersistentMemoryStore` | `@kuralle-agents/core` | process memory (ephemeral) | Node + Workers |
 | `FilePersistentMemoryStore` | `@kuralle-agents/core` | `$KURALLE_MEMORY_DIR` or `~/.kuralle/memories/<scope>/<owner>/<KEY>.md` | Node |
 | `PostgresPersistentMemoryStore` | `@kuralle-agents/postgres-store` | a `working_memory_blocks` table | Node (Workers via Hyperdrive) |
-| `RedisPersistentMemoryStore` | `@kuralle-agents/redis-store` | `kuralle:wm:<scope>:<owner>:<key>` keys (the prefix is configurable) | Node + Workers (Upstash REST) |
 | `SqlPersistentMemoryStore` | `@kuralle-agents/cf-agent` | the Durable Object's embedded SQLite | Cloudflare Workers |
 
-### Compose stores
-
-Route or layer backends with the composite stores in core:
-
-```typescript
-import { RoutedPersistentMemoryStore, TieredPersistentMemoryStore } from '@kuralle-agents/core';
-
-// Route by scope: per-user blocks in Postgres, per-agent in Redis.
-const routed = new RoutedPersistentMemoryStore({
-  routes: { user: postgresStore, agent: redisStore },
-  default: postgresStore,
-});
-
-// Or a read-through cache over a durable store.
-const tiered = new TieredPersistentMemoryStore(inMemoryStore, postgresStore); // (cache, durable)
-```
+To use another backend, implement `PersistentMemoryStore` from `@kuralle-agents/core`.
 
 ## Where it runs
 
@@ -137,7 +121,7 @@ curl -X POST localhost:8787/api/chat \
   -d '{ "message": "call me Sam", "sessionId": "s1", "userId": "user-42" }'
 ```
 
-Pass a `FilePersistentMemoryStore` (or a Postgres/Redis store) to the agent, or set `HarnessConfig.defaultWorkingMemoryStore` once on `createRuntime`.
+Pass a `FilePersistentMemoryStore` (or `PostgresPersistentMemoryStore`) to the agent, or set `HarnessConfig.defaultWorkingMemoryStore` once on `createRuntime`.
 
 ### Cloudflare (cf-agent / Durable Objects)
 
@@ -145,7 +129,7 @@ Pass a `FilePersistentMemoryStore` (or a Postgres/Redis store) to the agent, or 
 
 #### Scoping on Cloudflare
 
-The DO-SQLite store is scoped to the **Durable Object instance**. If you address one DO per conversation, a `user`-scope block only spans that conversation. To get true cross-session per-user memory on CF, either address the DO by `userId` (so a user's sessions share one DO) or use an external store (`PostgresPersistentMemoryStore` / `RedisPersistentMemoryStore` via Upstash) so memory is shared across DOs.
+The DO-SQLite store is scoped to the **Durable Object instance**. If you address one DO per conversation, a `user`-scope block only spans that conversation. To get true cross-session per-user memory on CF, either address the DO by `userId` (so a user's sessions share one DO) or use an external store (such as `PostgresPersistentMemoryStore`) so memory is shared across DOs.
 
 ## Semantic recall (extracted facts)
 

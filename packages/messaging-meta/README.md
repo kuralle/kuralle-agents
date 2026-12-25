@@ -118,4 +118,4 @@ const events = normalizeWebhook(JSON.parse(rawBody));
 ## Related
 
 - [`@kuralle-agents/messaging`](../messaging) — runtime router and `PlatformClient` interface
-- [`@kuralle-agents/core`](../core) — runtime, agents, flows
+- [`@kuralle-agents/core`](../core) — runtime, agents, procedures

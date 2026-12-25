@@ -213,9 +213,9 @@ usually exposes:
 
 Two of those deserve emphasis.
 
-**Tools are references, and flows are references or data, never code.** The artifact records
+**Tools and procedures are references, never code.** The artifact records
 *which* capability at *which* version, and the runtime resolves it from a registry you supply at
-deploy time. A flow can also be embedded as a declarative `FlowDefinition`. A
+deploy time. A
 builder cannot introduce new executable code, which is exactly the property you want when
 non-engineers are editing.
 
@@ -240,7 +240,6 @@ could read, and builders hand-rolled a parser to compensate. They no longer need
 
 | server | route | default frame | `useChat`? |
 | --- | --- | --- | --- |
-| `createKuralleRouter` | `POST /api/flow/sse` | AI SDK UIMessageStream | **yes** |
 | `createKuralleChatRouter` | `POST /api/chat/sse` | AI SDK UIMessageStream | **yes** |
 | `createDeploymentRouter` | `POST /v1/agents/:id/threads/:threadId/messages` | AI SDK UIMessageStream | **yes** |
 
@@ -309,9 +308,8 @@ Four details that are easy to get wrong:
   logical send and **reuse it on retry** — that is the entire point. Generating a fresh key
   on retry turns a network blip into a duplicated turn, which is why it lives in a ref that
   the per-request header function only reads.
-- **Orchestration events split two ways.** `data-kuralle-handoff`, `-interactive`,
-  `-safety` and `-outcome` persist into `message.parts`. `data-kuralle-node`, `-flow`,
-  `-control` and `-custom` are marked `transient: true` and **never appear there** — read
+- **Kuralle events split two ways.** `data-kuralle-handoff`, `-interactive`, and
+  `-safety` persist into `message.parts`. `data-kuralle-control` and `-custom` are marked `transient: true` and **never appear there** — read
   them from `useChat({ onData })`. An events panel wired to `message.parts` alone renders
   nothing and looks like a broken stream rather than a wrong subscription.
 - **`409` means "a turn is already running on this thread"**, enforced by a distributed

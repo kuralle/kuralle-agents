@@ -62,4 +62,4 @@ const client = new HttpClient({
 
 ## Related
 
-- [`@kuralle-agents/core`](https://www.npmjs.com/package/@kuralle-agents/core) — `createHttpTool` wires an HTTP endpoint as an agent tool.
+- [`@kuralle-agents/core`](https://www.npmjs.com/package/@kuralle-agents/core) — call the client from a `defineTool` function to give it to an agent.

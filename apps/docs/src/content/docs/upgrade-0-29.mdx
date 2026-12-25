@@ -1,0 +1,212 @@
+---
+title: Upgrade to Kuralle 0.29
+description: Move from 0.28 to 0.29. Replace flows with Guarded Procedures, replace removed packages, and check the result.
+---
+
+import { Aside, Steps } from '@astrojs/starlight/components';
+
+Kuralle 0.29 replaces the flow graph with [Guarded Procedures](/guides/procedures). The model now runs the conversation in one loop, and Kuralle checks only the actions that have consequences. This guide moves an application from 0.28 to 0.29.
+
+- **Who this is for:** developers with an application on Kuralle 0.28.
+- **What you need:** a passing test suite or a few saved conversations to compare, and a staging environment.
+- **What you can skip:** if you use only agents, tools, routing, and sessions, do steps 1, 2, and 6.
+
+## What needs work
+
+| You use | Do this |
+|---|---|
+| `flows`, `defineFlow`, `reply`, `collect`, `action`, `decide`, `confirmGate` | [Replace flows](#replace-a-flow-with-a-procedure) |
+| JSON flow definitions, stored flows, or `flows/*.flow.json` | Rewrite each one as a procedure in TypeScript. There is no JSON format |
+| `ctx.signal` or `ctx.approve` in a flow | [Replace signals](#replace-signals-and-approvals) |
+| One of the removed packages | [Replace removed packages](#replace-removed-packages) |
+| `refine`, conversation outcomes, goals, personas, or prompt templates | [Remove or replace other APIs](#remove-or-replace-other-apis) |
+| `data-kuralle-flow`, `-node`, or `-outcome` in a client | [Update clients](#update-clients) |
+
+## Upgrade steps
+
+<Steps>
+
+1. **Finish work in progress.** Before you deploy, let users finish active flows, and decide pending approvals. A conversation that was in the middle of a flow keeps its messages, but 0.29 does not read the flow's position or its collected fields.
+
+2. **Upgrade every Kuralle package to the same version.**
+
+   ```bash
+   npm install @kuralle-agents/core@^0.29.0 ai@^7 zod@^4.1.8
+   npm ls @kuralle-agents/core
+   ```
+
+   `npm ls` must show one version of `core`. Two versions cause type errors about private properties.
+
+3. **Uninstall removed packages** and move to the [replacements](#replace-removed-packages).
+
+4. **Rewrite each flow as a procedure.** Do one flow at a time.
+
+5. **Update clients, hooks, and HTTP calls** that use the removed parts and routes.
+
+6. **Type-check and test.** Then run the [checks](#check-the-upgrade) in staging before you deploy.
+
+</Steps>
+
+## Replace a flow with a procedure
+
+A flow listed the steps in order. A procedure lists the details and the rules. The model chooses the order.
+
+| In a flow | In a procedure |
+|---|---|
+| `collect` with a schema | `stateSchema` |
+| `reply` that asks a question | One line in `instructions`, or nothing |
+| `reply` that gives information | `instructions`, or a tool that returns the information |
+| `action` that changes data | An action with `execute` |
+| `action` that looks something up | A [tool](/guides/tools) with `retryPending: true` |
+| `decide` that checks a rule | `canRun` |
+| `decide` that picks a topic | Nothing. The model picks, or [routing](/guides/routing) does |
+| `confirmGate` | `requiresConfirmation: true` |
+| `{ end: '…' }` | `completesProcedure: true` |
+| `{ handoff: 'agentId' }` | `handoffs` on the agent |
+| `verbatimFields`, resolvers, and aliases | Schema types and `.describe()` |
+
+This 0.28 flow collects two details, confirms them, and creates a return:
+
+```typescript
+// 0.28
+const details = collect({
+  id: 'details',
+  schema: z.object({ orderId: z.string(), reason: z.string() }),
+  onComplete: () => confirm,
+});
+const submit = action({
+  id: 'submit',
+  run: async (state, ctx) => {
+    await ctx.tool('create_return', state);
+    return { end: 'submitted' };
+  },
+});
+const confirm = confirmGate({
+  id: 'confirm',
+  instructions: 'Read the details back and ask the customer to confirm.',
+  onConfirm: submit,
+  onDecline: details,
+});
+const returns = defineFlow({
+  name: 'returns',
+  description: 'Return a delivered order.',
+  start: details,
+  nodes: [details, confirm, submit],
+});
+```
+
+In 0.29 it is one procedure:
+
+```typescript
+// 0.29
+import { defineProcedure } from '@kuralle-agents/core';
+import { z } from 'zod';
+
+const returns = defineProcedure<{ orderId: string; reason: string }>({
+  id: 'returns',
+  description: 'Return a delivered order.',
+  stateSchema: z.object({ orderId: z.string(), reason: z.string() }),
+  instructions: 'Read the order and the reason back, and ask the customer to confirm.',
+  actions: {
+    submit: {
+      description: 'Create the return.',
+      requiresConfirmation: true,
+      effect: 'non_idempotent_write',
+      completesProcedure: true,
+      execute: async ({ state }) => createReturn(state),
+    },
+  },
+});
+```
+
+Attach it with `procedures: [returns]` in place of `flows: [returns]`.
+
+<Aside type="caution" title="Set the effect of every action">
+An action that does not set `effect` is treated as safe to repeat. Set `effect: 'non_idempotent_write'` on payments, bookings, and messages.
+</Aside>
+
+Four behaviors differ from flows:
+
+- **Order is not fixed.** If step B must follow step A, make A's result a state field or check it in `canRun`.
+- **Confirmation counts turns.** `requiresConfirmation` needs a user message after the last change. It does not check that the user said yes, so keep the question in `instructions`.
+- **The guard covers actions, not words.** The model can still claim success without calling the action. See [Check what the agent claims](/guides/procedures#check-what-the-agent-claims).
+- **Nothing is parked.** The user can ask about something else and return. The collected details stay in the procedure's state.
+
+## Replace signals and approvals
+
+- **`ctx.approve` in a flow:** set `needsApproval: true` on the action or tool, or return `ask` from a [`Policy`](/guides/policy). You deliver the decision the same way as before.
+- **`ctx.signal` in a flow:** let the turn end. When the event arrives, [wake the agent](/guides/durable-execution#wait-for-an-external-event).
+
+`kind: 'flow'` runs are gone. Each conversation has one run, and its `runId` is the `sessionId`.
+
+## Replace removed packages
+
+0.28.0 is the last version of these packages. They depend on `core` 0.28, so do not combine them with 0.29.
+
+| Removed | Use |
+|---|---|
+| `@kuralle-agents/redis-store`, `@kuralle-agents/upstash-store` | `@kuralle-agents/postgres-store`, or your own [`SessionStore`](/guides/sessions) |
+| `@kuralle-agents/rag`, `@kuralle-agents/rag-loaders` | A [retriever](/guides/knowledge#connect-a-retriever) over your own search |
+| `@kuralle-agents/lancedb-store`, `@kuralle-agents/vectorize-store`, `PgVectorStore` | A [retriever](/guides/knowledge#connect-a-retriever) that calls the database |
+| `@kuralle-agents/tools` | `defineTool` from `@kuralle-agents/core` |
+| `@kuralle-agents/widget` | `useChat` with [`createKuralleChatRouter`](/guides/quickstart) |
+| `@kuralle-agents/tui`, `kuralle chat` | [`kuralle send`](/guides/cli-agent) |
+| `@kuralle-agents/eval` | `runtime.runOnce`, `simulateConversation`, and `createJudge` from `@kuralle-agents/core` |
+| `@kuralle-agents/analytics-sdk` | [Traces and hooks](/guides/observability) |
+| `create-kuralle-agents` | The [Quickstart](/guides/quickstart), or an [example](/examples/) |
+
+If your sessions are in Redis, copy them to the new store before you switch. Kuralle does not include a converter.
+
+## Remove or replace other APIs
+
+| Removed | Use |
+|---|---|
+| `refine` on an agent | `guardrails.input`, or a function for `instructions` |
+| `AgentPrompt`, `PromptBuilder`, and prompt templates | A string, or a function that returns one |
+| Personas and glossaries | Text in `instructions` |
+| `markOutcome`, outcomes, and CSAT | A tool or an endpoint that writes to your own database |
+| `trackGoals` | `memory` with [extractors](/guides/memory) |
+| `createHttpTool` | `defineTool` with `fetch` |
+| `createShellTool`, `virtualShell`, `nodeShell`, `cloudflareShell` | A tool for the one command you need |
+| `experimental.outOfBandControl` | Delete it |
+| `flow` on a route | Route to an agent that has the procedure |
+| `RoutedPersistentMemoryStore`, `TieredPersistentMemoryStore` | Your own `PersistentMemoryStore` |
+| `outcome` in `onConversationEnd` | `reason` |
+
+## Update clients
+
+- **Stream events.** `flow-enter`, `flow-end`, `flow-transition`, `node-enter`, `node-exit`, and `conversation-outcome` are gone. Watch `tool-call` and `tool-result` for a tool named `<procedure>__<action>`.
+- **UI parts.** `data-kuralle-flow`, `data-kuralle-node`, and `data-kuralle-outcome` are gone. The [Quickstart](/guides/quickstart#web-ui-with-usechat) lists the parts that remain.
+- **HTTP routes.** `/api/flow/*`, `/api/stored/flows`, `/api/session/:id/compress`, `/api/sessions/:id/outcome`, and `/api/sessions/:id/csat` are gone. Set `compaction` on the runtime to shorten long histories.
+- **Menus.** `withChoices` no longer shows a menu by itself. [Emit it from a tool](/guides/engagement#interactive-choices).
+- **Traces.** `flow` and `node` spans are gone. Actions appear as `tool` spans.
+
+## Rebuild deployment artifacts
+
+If you use `kuralle build`, replace each `flows/*.flow.json` with a TypeScript module that exports a procedure, then build and publish a new version. An artifact that contains an inline flow does not load in 0.29. Threads pinned to it need the 0.28 deployment until they end. See [File-authored Agents](/guides/file-authored-agents).
+
+On Cloudflare, `SqlFlowDefinitionsStore` is gone. Leave the old table in place; 0.29 does not read it.
+
+## Check the upgrade
+
+Run each check in staging:
+
+1. **Early action.** Ask for the action with a detail missing. Expect a `tool-result` with `blocked: true`, and a question from the agent.
+2. **Confirmation.** Give every detail in one message. Expect no side effect until you send another message.
+3. **Change of mind.** Change a detail after the agent reads it back. Expect the agent to ask again.
+4. **Digression.** Ask something unrelated halfway through, then continue. Expect the earlier details to be kept.
+5. **Approval.** Trigger an action that needs approval, restart the process, and approve it. Expect one side effect.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `defineFlow` is not exported from `@kuralle-agents/core` | Flow code is still imported | Rewrite the flow as a procedure |
+| Types have separate declarations of a private property | Two versions of `core` are installed | Upgrade every Kuralle package, then run `npm ls @kuralle-agents/core` |
+| The agent acts without asking | The action does not set `requiresConfirmation` | Add it |
+| The agent asks to confirm repeatedly | The model sends a changed field each time | See [procedure troubleshooting](/guides/procedures#troubleshooting) |
+| `UncertainEffectError` on a new message | An earlier call was interrupted | [Recover the call](/guides/durable-execution#recover-an-uncertain-tool-call) |
+
+To go back, deploy your previous build with every Kuralle package pinned to `0.28.0`. Test this in staging first: conversations that continued on 0.29 have no flow position to return to.
+
+See the [release history](https://github.com/kuralle/kuralle-agents/blob/main/CHANGELOG.md) for the full list.

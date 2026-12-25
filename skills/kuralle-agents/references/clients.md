@@ -1,9 +1,8 @@
-# Clients: web UIs, streaming, and widgets
+# Clients: web UIs and streaming
 
 No guide owns this topic yet. The endpoint set and the streaming contract live in
-[deployment](https://agents.kuralle.com/guides/deployment), uploads in
-[multimodal](https://agents.kuralle.com/guides/multimodal), and the widget in the
-`@kuralle-agents/widget` README. This page collects what a client author needs.
+[deployment](https://agents.kuralle.com/guides/deployment), and uploads in
+[multimodal](https://agents.kuralle.com/guides/multimodal). This page collects what a client author needs.
 
 ## The wire is the AI SDK's, not a Kuralle one
 
@@ -33,7 +32,7 @@ untyped and the compiler cannot tell you which ones exist.
 | `POST` | `/api/chat` | Single-turn JSON |
 | `POST` | `/api/chat/sse` | AI SDK `UIMessageStream` — point `useChat` here with `DefaultChatTransport` |
 | `POST` | `/api/chat/stream` | Chunked text |
-| `GET` | `/agents/chat/:sessionId` | WebSocket, widget endpoint |
+| `GET` | `/agents/chat/:sessionId` | WebSocket, chat endpoint |
 | `GET` | `/ws/:sessionId` | WebSocket, turn endpoint |
 | `GET` | `/api/session/:id` | Fetch session |
 | `DELETE` | `/api/session/:id` | Delete session |
@@ -97,11 +96,11 @@ reach message history.
 
 | Part | Where to read it |
 |---|---|
-| `data-kuralle-node`, `-flow`, `-control`, `-custom` | **Transient.** `useChat({ onData })` only. Dropped from `message.parts`. |
-| `data-kuralle-interactive`, `-safety`, `-handoff`, `-outcome` | **Persistent.** Stays in `message.parts`. |
+| `data-kuralle-control`, `-custom` | **Transient.** `useChat({ onData })` only. Dropped from `message.parts`. |
+| `data-kuralle-interactive`, `-safety`, `-handoff` | **Persistent.** Stays in `message.parts`. |
 
-Transient parts are written with `transient: true`. Reading flow telemetry off
-`message.parts` compiles, runs, and shows an empty panel forever.
+Transient parts are written with `transient: true`. Reading approval requests
+off `message.parts` compiles, runs, and shows an empty panel forever.
 
 ```tsx
 const transport = useMemo(() => new DefaultChatTransport<KuralleUIMessage>({ api: '/api/chat/sse' }), []);
@@ -109,7 +108,7 @@ const transport = useMemo(() => new DefaultChatTransport<KuralleUIMessage>({ api
 useChat<KuralleUIMessage>({
   transport,
   onData: (part) => {
-    if (part.type === 'data-kuralle-flow') setFlowState(part.data);
+    if (part.type === 'data-kuralle-control') setControl(part.data);
   },
 });
 ```
@@ -124,10 +123,7 @@ Shapes are `KuralleDataParts` in `packages/core/src/ai-sdk/uiMessageStream.ts`.
 | `data-kuralle-interactive` | `{ nodeId, prompt, options: ChoiceOption[] }` | Buttons or a list under the message |
 | `data-kuralle-safety` | `{ kind, moderator?, rationale, userFacingMessage? }` | A blocked-message notice |
 | `data-kuralle-handoff` | `{ targetAgent, reason? }` | A quiet "now talking to X" marker, or nothing |
-| `data-kuralle-outcome` | `{ outcome }` | Resolution state, CSAT prompt |
 | `data-kuralle-control` | `{ event: 'interrupted' \| 'paused', reason?, waitingFor?, interrupt? }` | An approval prompt — see below |
-| `data-kuralle-node` | `{ event: 'enter' \| 'exit', node }` | Progress, transient |
-| `data-kuralle-flow` | `{ event: 'enter' \| 'transition' \| 'end', flow?, from?, to?, reason? }` | Progress, transient |
 | `data-kuralle-custom` | `{ name, data }` | Whatever you emitted it for. Transient. |
 
 ### Never render `safety.rationale`
@@ -139,6 +135,9 @@ that renders `rationale` because it is always present, while
 written about. Fall back to your own copy, not to `rationale`.
 
 ### Interactive choices
+
+This part appears only when a tool emits it with `ctx.emit`. See
+[Interactive choices](https://agents.kuralle.com/guides/engagement#interactive-choices).
 
 ```tsx
 const choice = message.parts.find((p) => p.type === 'data-kuralle-interactive');
@@ -239,7 +238,7 @@ part ids are per-type ordinals within a turn (`kuralle-safety-0`,
 
 Random ids therefore mean "always append", and a turn that gets re-emitted into
 an existing message — Cloudflare's chat recovery re-runs `onChatMessage` — then
-duplicates every handoff, safety block, and outcome it had already recorded.
+duplicates every handoff and safety block it had already recorded.
 
 ### `text-cancel` does not reach a `useChat` client
 
@@ -295,36 +294,9 @@ browser.
 With `useChat`, set a stable chat `id`. The server uses it as the session id and
 returns it in `message.metadata.sessionId`. On the raw stream, save
 `payload.sessionId` from the `done` event and pass it back on the next turn. The
-default `MemoryStore` is in-process; swap it for Redis or Postgres before a
+default `MemoryStore` is in-process; swap it for Postgres or your own store before a
 second replica exists. See
 [sessions](https://agents.kuralle.com/guides/sessions).
-
-## Embeddable widget
-
-`@kuralle-agents/widget` registers a `<kuralle-widget>` custom element backed by
-Preact. It resolves agent config over HTTP, opens a WebSocket, and renders a
-floating chat UI with streaming, message queuing, and auto-reconnect.
-
-```html
-<kuralle-widget
-  agent-url="https://your-api.example.com"
-  agent-id="support"
-  position="bottom-right"
-  theme="light">
-</kuralle-widget>
-```
-
-The widget calls `GET /api/agent/:agentId` on `agent-url` to resolve the
-WebSocket URL, then connects directly to the agent. `WidgetClient` is the
-programmatic form — `initWidget()`, `onMessages()`, `onConnectionChange()`,
-`sendMessage()`, `dispose()`.
-
-## Starting from a template
-
-`npm create kuralle-agents@latest my-app --template nextjs-chatbot` scaffolds a
-Next.js chat app with streaming UI, thread history, and a Kuralle `SessionStore`
-that uses Postgres when `POSTGRES_URL` is set. See
-[references/authoring-modes.md](authoring-modes.md).
 
 ## Letting end users build agents
 

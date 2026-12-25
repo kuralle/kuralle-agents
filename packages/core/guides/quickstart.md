@@ -1,8 +1,12 @@
 # Quickstart
 
-Build your first Kuralle agent in minutes.
+Install Kuralle, define an agent with a tool, stream a reply, and connect a React chat UI.
 
-## Project setup
+In this tutorial you build an agent that calls a tool and streams its reply to the terminal. Then you continue the conversation in a second turn and connect a React UI.
+
+**Before you start:** you need Node.js 20 or later, or Bun, and an API key for a model provider. The examples use OpenAI.
+
+## Build the agent
 
 1. Install Kuralle and its peers. The `ai` package is the Vercel AI SDK; bring your own provider.
 
@@ -30,7 +34,7 @@ Build your first Kuralle agent in minutes.
    });
    ```
 
-4. Define an agent and wire the tool. Pass your effect tools as a single `tools` record — the runtime shows them to the model and records each call in its journal.
+4. Define an agent and wire the tool. The runtime shows every tool in `tools` to the model and records each call.
 
    ```typescript
    import { openai } from '@ai-sdk/openai';
@@ -115,6 +119,8 @@ Run it:
 OPENAI_API_KEY=sk-... npx tsx agent.ts
 ```
 
+The agent calls `echo`, then streams a reply that contains "hello".
+
 ## Streaming events
 
 The `handle.events` async iterable emits `StreamPart` events. The most common:
@@ -169,7 +175,7 @@ async function chat(input: string) {
 }
 ```
 
-The runtime auto-assigns a session ID on the first turn and persists conversation history. By default it uses an in-process `MemoryStore`; swap for Redis or Postgres in production.
+The runtime auto-assigns a session ID on the first turn and persists conversation history. By default it uses an in-process `MemoryStore`; use Postgres or your own store in production. See [Sessions & State](./sessions.md).
 
 ## Web UI with `useChat`
 
@@ -188,8 +194,8 @@ export function Chat() {
   const { messages, sendMessage } = useChat<KuralleUIMessage>({
     transport,
     onData: (part) => {
-      // transient flow/node telemetry — delivered live, not stored in message.parts
-      if (part.type === 'data-kuralle-flow') console.log(part.data);
+      // Approval requests arrive here and are not stored in message.parts.
+      if (part.type === 'data-kuralle-control') console.log(part.data.interrupt);
     },
   });
 
@@ -208,19 +214,22 @@ export function Chat() {
 }
 ```
 
-Kuralle orchestration events arrive as typed `data-kuralle-*` parts:
+Kuralle events arrive as typed `data-kuralle-*` parts:
 
 | Part type | Persisted? | Use for |
 |---|---|---|
-| `data-kuralle-node`, `data-kuralle-flow`, `data-kuralle-control` | transient (`onData` only) | flow/node telemetry |
-| `data-kuralle-interactive`, `data-kuralle-safety`, `data-kuralle-handoff`, `data-kuralle-outcome` | persistent (`message.parts`) | UI controls, safety blocks, handoffs |
+| `data-kuralle-control` | No (`onData` only) | Approval requests and interrupted turns |
+| `data-kuralle-custom` | No (`onData` only) | Events your own code emits |
+| `data-kuralle-interactive` | Yes (`message.parts`) | Buttons and lists |
+| `data-kuralle-safety` | Yes (`message.parts`) | Blocked messages |
+| `data-kuralle-handoff` | Yes (`message.parts`) | A change of agent |
 
-For non-UI consumers that need raw `StreamPart` JSON-SSE (curl, Studio), append `?format=raw` to `/api/chat/sse`. See [Deployment](./deployment.md).
+For non-UI consumers that need raw `StreamPart` JSON-SSE (such as curl), append `?format=raw` to `/api/chat/sse`. See [Deployment](./deployment.md).
 
 ## Next steps
 
 - [Agents](./agents.md) — how `defineAgent` derives behavior from the fields you set.
-- [Flows](./flows.md) — multi-step procedures as typed node graphs.
+- [Guarded Procedures](./procedures.md) — collect details and act only when your rules are met.
 - [Tools](./tools.md) — tool settings, limits, and recovery.
 - [Sessions & State](./sessions.md) — durable session backends for production.
 - [Deployment](./deployment.md) — serve agents with `createKuralleChatRouter`.

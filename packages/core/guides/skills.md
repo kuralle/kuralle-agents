@@ -236,9 +236,8 @@ currently-active skill's `allowed-tools`, plus the framework's own `load_skill` 
   unrestricted. An unconstrained skill activating alongside a restricting one cannot dissolve the
   restriction.
 - Two restricting skills active together get the union of both lists, not the intersection.
-- The restriction is scoped to the current flow node's turn: a skill activated in one flow node
-  imposes nothing in a different node, even within the same user turn. Each node decides afresh
-  whether to load a skill.
+- The restriction lasts for one turn. On the next user message no skill is active until the model
+  loads one again.
 
 This is demonstrated live, including the activation-scope limitation above, in
 [`packages/fs/examples/packaged-skills-live.ts`](https://github.com/kuralle/kuralle-agents/tree/main/packages/fs/examples/packaged-skills-live.ts) —

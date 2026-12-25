@@ -59,10 +59,10 @@ async function transform(file: string): Promise<string> {
 const READING_ORDER = [
   'quickstart',
   'build-an-agent',
+  'conversational-harness',
   'agents',
   'tools',
-  'flows',
-  'flow-execution',
+  'procedures',
   'routing',
   'policy',
   'durable-execution',
@@ -71,11 +71,9 @@ const READING_ORDER = [
   'knowledge',
   'skills',
   'workspace',
-  'dynamic-flows',
   'plugins',
   'mcp',
   'multimodal',
-  'templates',
   'file-authored-agents',
   'agent-definitions-database',
   'agent-builder-react',
@@ -83,7 +81,6 @@ const READING_ORDER = [
   'observability',
   'deployment',
   'cli-agent',
-  'cli-chat',
 ];
 
 const files = (await readdir(SRC)).filter((f) => f.endsWith('.mdx')).sort();

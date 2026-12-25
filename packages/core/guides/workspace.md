@@ -1,10 +1,9 @@
-# Workspace (Filesystem, Shell & Skills)
+# Workspace
 
-Give an agent a portable filesystem — read/write files, run a shell, load SKILL.md skills, consume Open Knowledge Format bundles, and persist it all across restarts on Node or Cloudflare.
+Give an agent a portable filesystem — read and write files, load SKILL.md skills, consume Open Knowledge Format bundles, and persist it all across restarts on Node or Cloudflare.
 
-A **workspace** gives an agent a portable filesystem it can explore and edit — plus, optionally, a
-shell to run commands. It's the substrate that skills, Open Knowledge Format bundles, and a durable
-scratch area all mount on. The filesystem is a single interface with swappable backends, so the same
+A **workspace** gives an agent a portable filesystem it can explore and edit. Skills, Open Knowledge
+Format bundles, and a durable scratch area can all live on it. The filesystem is a single interface with swappable backends, so the same
 agent code runs in-memory for tests, on disk for Node, or on Durable-Object SQLite for Cloudflare.
 
 ```bash
@@ -54,7 +53,7 @@ ambiguous match; pass `replaceAll: true` for multi-match replaces. Tools return 
 
 > **Executor write access is not model write access**
 >
-> The workspace defaults to **read-only**. `{ fs, readOnly: false }` lets trusted action/tool code write through `ctx.fs`, while the model still receives a read-only `workspace` tool. Add `modelWritable: true` only when the application intentionally gives the model write/edit operations. Mount-level read-only wrappers remain authoritative.
+> The workspace defaults to **read-only**. `{ fs, readOnly: false }` lets your own tool code write through `ctx.fs`, while the model still receives a read-only `workspace` tool. Add `modelWritable: true` only when the application intentionally gives the model write/edit operations. Mount-level read-only wrappers remain authoritative.
 
 Resolve the workspace at turn time when each tenant or session needs a different filesystem:
 
@@ -112,38 +111,9 @@ const skills = fsSkillStore(fs, ['/.agents/skills/shared', '/.agents/skills/proj
 If both roots declare the same frontmatter `name`, the later root supplies that skill's metadata,
 body, and resources.
 
-## Shell (run commands)
+## Run commands
 
-Attach a `Shell` alongside the `FileSystem` and the runtime exposes a durable `bash` tool. Three
-backends cover the platforms:
-
-```typescript
-import { defineAgent } from '@kuralle-agents/core';
-import { virtualShell } from '@kuralle-agents/fs/shell';       // just-bash over an in-memory fs (Node / CF container)
-import { nodeShell } from '@kuralle-agents/fs/node';           // real host shell (env-allowlisted, process-tree kill)
-import { cloudflareShell } from '@kuralle-agents/fs/cloudflare'; // wraps a @cloudflare/sandbox Durable Object
-
-const { fs, shell } = virtualShell({ initialFiles: { '/data/orders.txt': 'ORD-1\nORD-2\nORD-3\n' } });
-
-const agent = defineAgent({
-  id: 'analyst',
-  model,
-  workspace: { fs, shell, readOnly: false },
-  tools: { /* bash is registered on the executor; expose it here or per node when you want the model to run commands */ },
-});
-```
-
-> **Caution**
->
-> A shell is **never auto-exposed** to the model — opt in per node or via `agent.tools`. `bash` returns
-> a timeout as a result rather than throwing: exit 124 when the shell reports a timeout, exit 1 from `nodeShell`. `virtualShell` runs `just-bash` and is
-> **not** on the root export (it isn't workerd-clean); the Cloudflare-edge shell is `cloudflareShell`.
-
-> **Tip**
->
-> `just-bash` is an **optional peer dependency** — it is not installed by default. Only `virtualShell`
-> needs it: `npm install just-bash`. The filesystem, skills, OKF, and persistence never pull it, so an
-> fs-only install (and any Cloudflare Worker) stays lean.
+Kuralle does not ship a shell tool. To let an agent run a command, write a [tool](./tools.md) for that one command with a typed input, or connect a sandbox through [MCP](./mcp.md). Give the process only the access it needs, and gate it with a [`Policy`](./policy.md).
 
 ## Open Knowledge Format (OKF)
 
@@ -264,7 +234,7 @@ const fs = new CompositeFileSystem({
 ## See also
 
 - [Skills](./skills.md) — the progressive-disclosure model that `fsSkillStore` feeds.
-- [Durable Execution](./durable-execution.md) — `bash` executes fresh (`replay: false`), and `workspace`
+- [Durable Execution](./durable-execution.md) — finished `workspace`
   calls replay from the journal; a persistent `SqlFileSystem` keeps the fs and the journal in sync.
-- [Tools](./tools.md) — how the `workspace` and `bash` tools fit the durable tool model.
+- [Tools](./tools.md) — how the `workspace` tool fits the durable tool model.
 - [Examples](https://agents.kuralle.com/examples/) — complete workspace systems and focused persistence labs.

@@ -9,8 +9,6 @@ import mermaid from 'astro-mermaid';
 
 const [coreTypeDoc, coreTypeDocSidebar] = createStarlightTypeDocPlugin();
 const [honoTypeDoc, honoTypeDocSidebar] = createStarlightTypeDocPlugin();
-const [toolsTypeDoc, toolsTypeDocSidebar] = createStarlightTypeDocPlugin();
-const [ragTypeDoc, ragTypeDocSidebar] = createStarlightTypeDocPlugin();
 const [fsTypeDoc, fsTypeDocSidebar] = createStarlightTypeDocPlugin();
 const [cfAgentTypeDoc, cfAgentTypeDocSidebar] = createStarlightTypeDocPlugin();
 
@@ -36,20 +34,6 @@ const plugins = [
     entryPoints: ['../../packages/hono-server/src/index.ts'],
     output: 'api/hono-server',
     tsconfig: '../../packages/hono-server/tsconfig.json',
-    typeDoc: typeDocConfig,
-  }),
-  toolsTypeDoc({
-    sidebar: { label: '@kuralle-agents/tools' },
-    entryPoints: ['../../packages/tools/src/index.ts'],
-    output: 'api/tools',
-    tsconfig: '../../packages/tools/tsconfig.json',
-    typeDoc: typeDocConfig,
-  }),
-  ragTypeDoc({
-    sidebar: { label: '@kuralle-agents/rag' },
-    entryPoints: ['../../packages/rag/src/index.ts'],
-    output: 'api/rag',
-    tsconfig: '../../packages/rag/tsconfig.json',
     typeDoc: typeDocConfig,
   }),
   fsTypeDoc({
@@ -103,20 +87,18 @@ const sidebar = [
     collapsed: false,
     items: [
       { label: 'Quickstart', link: '/guides/quickstart' },
-      { label: 'Upgrade to 0.27', link: '/upgrade-0-27/' },
+      { label: 'Upgrade to 0.29', link: '/upgrade-0-29/' },
       { label: 'Build an Agent', link: '/guides/build-an-agent' },
       { label: 'File-authored Agents', link: '/guides/file-authored-agents' },
-      { label: 'Templates', link: '/guides/templates' },
     ],
   },
   {
     label: 'Core model',
     collapsed: false,
     items: [
+      { label: 'Conversational Harness', link: '/guides/conversational-harness' },
       { label: 'Agents', link: '/guides/agents' },
-      { label: 'Flows', link: '/guides/flows' },
-      { label: 'Flow Execution Model', link: '/guides/flow-execution' },
-      { label: 'Dynamic Flows', link: '/guides/dynamic-flows' },
+      { label: 'Guarded Procedures', link: '/guides/procedures' },
       { label: 'Tools', link: '/guides/tools' },
       { label: 'Routing & Handoffs', link: '/guides/routing' },
     ],
@@ -131,7 +113,7 @@ const sidebar = [
       { label: 'Skills', link: '/guides/skills' },
       { label: 'Agent Plugins', link: '/guides/plugins' },
       { label: 'MCP', link: '/guides/mcp' },
-      { label: 'Workspace (Filesystem & Shell)', link: '/guides/workspace' },
+      { label: 'Workspace', link: '/guides/workspace' },
       { label: 'Multimodal Input', link: '/guides/multimodal' },
     ],
   },
@@ -147,7 +129,6 @@ const sidebar = [
       { label: 'Agent Definitions in Your Database', link: '/guides/agent-definitions-database' },
       { label: 'Observability', link: '/guides/observability' },
       { label: 'Agent CLI', link: '/guides/cli-agent' },
-      { label: 'Chat TUI', link: '/guides/cli-chat' },
     ],
   },
   {
@@ -163,16 +144,6 @@ const sidebar = [
         label: '@kuralle-agents/hono-server',
         collapsed: true,
         items: [honoTypeDocSidebar],
-      },
-      {
-        label: '@kuralle-agents/tools',
-        collapsed: true,
-        items: [toolsTypeDocSidebar],
-      },
-      {
-        label: '@kuralle-agents/rag',
-        collapsed: true,
-        items: [ragTypeDocSidebar],
       },
       {
         label: '@kuralle-agents/fs',

@@ -21,8 +21,7 @@ npm install @kuralle-agents/cf-agent @kuralle-agents/core agents@^0.37.1 \
 - **`BridgeSessionStore`** — bridges Kuralle `SessionStore` interface to CF's SQLite storage.
 - **`OrchestrationStore`** — Durable Object KV for orchestration state.
 - **`SqlPersistentMemoryStore`** — DO SQLite-backed `PersistentMemoryStore` for USER/MEMORY blocks.
-- **`SqlRunStore`** — DO SQLite-backed `RunStore` for durable flow runs; wired in automatically.
-- **`SqlFlowDefinitionsStore`** — DO SQLite-backed versioned `FlowDefinitionsStore` for dynamic flows; wired in automatically.
+- **`SqlRunStore`** — DO SQLite-backed `RunStore` for the run journal; wired in automatically.
 
 ## Streaming
 
@@ -32,8 +31,8 @@ Kuralle events arrive as `data-kuralle-*` parts, split by whether they belong in
 
 | Part | Persisted? | How to read it |
 | --- | --- | --- |
-| `data-kuralle-handoff`, `-interactive`, `-safety`, `-outcome` | yes | `message.parts` |
-| `data-kuralle-node`, `-flow`, `-control`, `-custom` | no (`transient: true`) | the `onData` callback |
+| `data-kuralle-handoff`, `-interactive`, `-safety` | yes | `message.parts` |
+| `data-kuralle-control`, `-custom` | no (`transient: true`) | the `onData` callback |
 
 Transient parts are broadcast to connected clients in real time but never enter `message.parts` — reading them from message history yields nothing. The persisted parts carry a stable per-turn id (`handoff-0`, `safety-0`, …) so a recovered turn reconciles them in place instead of appending duplicates.
 
@@ -100,22 +99,16 @@ import { SqlPersistentMemoryStore } from '@kuralle-agents/cf-agent';
 
 protected getRuntimeConfig() {
   return {
-    defaultWorkingMemoryStore: new SqlPersistentMemoryStore(this.getSql()),
+    defaultWorkingMemoryStore: new SqlPersistentMemoryStore(this.getSqlExecutor()),
   };
 }
 ```
 
-## Flows and routing
+## Procedures, routing, and recovery
 
-Attach `flows` for structured SOPs or `routes`/`agents` for triage — same `defineAgent` primitive as Node/Bun. No runtime differences.
+Use `procedures`, `routes`, and `agents` as you do on Node.js. `KuralleAgent` journals each run in `SqlRunStore` on the Durable Object's SQLite.
 
-## Dynamic and durable flows
-
-Both work in the Durable Object with no extra wiring: `KuralleAgent` journals `kind: 'flow'` runs into `SqlRunStore` and versions dynamic `FlowDefinition`s in `SqlFlowDefinitionsStore`, both on DO SQLite. Swap them by returning `runStore` / `flowDefinitionsStore` from `getRuntimeConfig()` or overriding `getFlowDefinitionsStore()`.
-
-The DO also serves `GET/POST/DELETE /api/stored/flows` — the same contract as the hono-server `createStoredFlowsRouter`; an invalid definition returns 422 with validation issues and repair actions. Gate the routes by overriding `getStoredFlowsPolicy()`; decisions are requested as `stored-flows:read` / `stored-flows:write`, and `ask` is treated as deny. `startRunSweeper()` enqueues run recovery (`recoverOrphanedRuns` + `sweepDeadlines`) on the DO's alarm scheduler — exactly one sweeper per store, and this DO's `SqlRunStore` is that store.
-
-`KuralleThreadAgent` (the pinned-artifact production DO) bumps a cache generation on every stored-flows write, so the next turn re-binds with the new catalog. See the [dynamic flows guide](https://agents.kuralle.com/guides/dynamic-flows).
+If the object restarts during a turn, Kuralle continues it when that is safe. When a tool call may already have run, it keeps the conversation and stops, so the call is not repeated. See [Recover an uncertain tool call](https://agents.kuralle.com/guides/durable-execution#recover-an-uncertain-tool-call). Call `startRunSweeper()` to check for interrupted runs on the object's alarm.
 
 ## Conversation ownership
 

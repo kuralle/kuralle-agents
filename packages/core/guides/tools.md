@@ -2,7 +2,9 @@
 
 Define typed tools, control how they run, and make remote writes safe to recover.
 
-Tools give agents the ability to call external functions. `defineTool` wraps a typed `execute` function with a Zod input schema so the model knows what to pass and what to expect back.
+A tool is a typed function the model can call. `defineTool` combines an `execute` function with a Zod schema for its input.
+
+When a call needs details collected over several turns, a precondition, or the user's confirmation, make it an action of a [Guarded Procedure](./procedures.md) instead.
 
 ## Defining a tool
 
@@ -26,7 +28,7 @@ const echo = defineTool({
 
 ## Wiring a tool to an agent
 
-Pass your effect tools as a single `tools` record on the agent. The runtime makes them model-visible (deriving the AI SDK `ToolSet` for you) *and* registers the executors so calls — whether the model issues them or a flow node calls them by name — route through the effect log for replay of completed calls.
+Pass your effect tools as a single `tools` record on the agent. Kuralle shows them to the model and records each call in its journal.
 
 ```typescript
 import { defineAgent } from '@kuralle-agents/core';
@@ -41,25 +43,17 @@ const agent = defineAgent({
 });
 ```
 
-> **Note**
->
-> You author each tool once with `defineTool` and pass it in `tools` — no separate model-visible map. The model-facing entry is derived internally and is schema-only, so every call goes through Kuralle's journal. A call that already finished returns its saved result on retry.
+## Use an AI SDK tool
 
-## What `buildToolSet` does
-
-`defineTool` returns a Kuralle **effect tool** — `{ name, description, input, execute }`, where `input` is a Standard Schema and `execute` is your durable handler. The model, however, speaks the [AI SDK](https://ai-sdk.dev/) tool format, so the runtime derives an AI SDK `ToolSet` from your `tools` record automatically — you don't call anything to make a tool model-visible.
-
-`buildToolSet` is that bridge, exported for the cases where you need the `ToolSet` yourself — most commonly a **flow node's** `tools` field (which takes an AI SDK `ToolSet`):
+A tool created with the AI SDK's `tool()` function runs outside Kuralle's journal and policy. Wrap it before you add it to an agent:
 
 ```typescript
-import { buildToolSet } from '@kuralle-agents/core';
+import { wrapAiSdkTool } from '@kuralle-agents/core';
 
-buildToolSet({ echo, lookup_order })
-// → an AI SDK ToolSet: each entry has the tool's name, description, and
-//   inputSchema — the shape the model needs to know a tool exists and how to call it.
+const tools = { search_docs: wrapAiSdkTool('search_docs', aiSdkSearchTool) };
 ```
 
-It copies each tool's `name`, `description`, and `input` schema into the `ToolSet`. It deliberately does **not** copy `execute` — the AI SDK entry is schema-only; the actual execution runs through the runtime, which routes every model-issued call through the durable effect log for replay of completed calls.
+To go the other way, `buildToolSet({ echo })` returns an AI SDK `ToolSet` with each tool's name, description, and input schema. It leaves out `execute`, so use it only when you call the AI SDK yourself.
 
 ## Durable execution
 
@@ -263,7 +257,7 @@ const echo = defineTool({
   execute: async ({ text }) => ({ echoed: text }),
 });
 
-// Wire durable tools on the agent; flow nodes use buildToolSet for model-visible schema.
+// Attach the tool to an agent with `tools: { echo }`.
 const agent = defineAgent({
   id: 'support',
   instructions: 'Use the echo tool when asked.',

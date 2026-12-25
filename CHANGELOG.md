@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.29.0 — Guard actions, not conversations
+
+Flows are gone. The model now runs each conversation in one loop, and Kuralle checks only the actions that have consequences. Eleven library packages and the project generator are retired. Follow [Upgrade to 0.29](https://agents.kuralle.com/upgrade-0-29/) step by step.
+
+### Added
+
+- **Guarded Procedures.** `defineProcedure` declares the details to collect and the actions they lead to. An action runs only when its state is valid, `canRun` returns `true`, and, with `requiresConfirmation`, the user has replied since the last change. No step depends on matching words, so the rules hold in any language.
+- **Effect classes.** Each action sets `effect` to `read`, `idempotent_write`, or `non_idempotent_write`, which decides whether an interrupted call may repeat. The default allows a repeat.
+- **`readProcedureValues`** reads what a procedure has collected.
+- **`DoEffectLedger`** in `@kuralle-agents/cf-agent` stores effect records that your own Durable Object writes. After a restart, `KuralleAgent` does not continue a turn that has an uncertain effect.
+
+### Breaking
+
+- **Flows are removed:** `defineFlow`, `reply`, `collect`, `action`, `decide`, `confirmGate`, the JSON `FlowDefinition` format, dynamic and stored flows, flow builder tools, and `kind: 'flow'` runs. A conversation has one run, and its `runId` is the `sessionId`.
+- **`ctx.signal` and `ctx.approve` in flow actions are removed.** Use `needsApproval` for a person's decision, and `runtime.run({ wake })` when an outside event arrives.
+- **12 published packages are retired.** 0.28.0 is their last version, except `create-kuralle-agents` at 0.28.1: `redis-store`, `upstash-store`, `lancedb-store`, `vectorize-store`, `rag`, `rag-loaders`, `tools`, `eval`, `analytics-sdk`, `tui`, `widget`, and `create-kuralle-agents`.
+- **`PgVectorStore` and `PostgresFlowDefinitionsStore`** are removed from `postgres-store`. Connect your own search with a retriever.
+- **Shells are removed:** `createShellTool`, and `virtualShell`, `nodeShell`, and `cloudflareShell` from `fs`.
+- **Agent options removed:** `flows`, `refine`, `experimental`, and `AgentPrompt` instructions. Runtime options removed: `trackGoals`, `flowGateJudge`, and `flowDefinitionsStore`.
+- **Other core exports removed:** prompt templates, personas, conversation outcomes and CSAT, `EvalRunner`, `createHttpTool`, `createDateParser`, `findUnresumableRuns`, and the routed and tiered memory stores.
+- **HTTP routes removed:** `/api/flow/*`, `/api/stored/flows`, `/api/session/:id/compress`, `/api/sessions/:id/outcome`, and `/api/sessions/:id/csat`.
+- **Stream parts removed:** `flow-enter`, `flow-end`, `flow-transition`, `node-enter`, `node-exit`, and `conversation-outcome`, with `data-kuralle-flow`, `data-kuralle-node`, and `data-kuralle-outcome`. Traces no longer have `flow` and `node` spans.
+- **Menus are explicit.** `withChoices` no longer shows a menu by itself. Emit an `interactive` part from a tool.
+- **Agent folders and plugins** no longer load `*.flow.json`. In an agent folder, `flows/*.ts` modules export procedures. A deployment artifact with an inline flow must be rebuilt.
+
+### Known limits
+
+- `kuralle chat` prints a pointer to the retired `tui` package. Use `kuralle send`.
+- A procedure action that completed can run again in a later turn if the model calls it again. Send your service a key built from the business details.
+- `needsApproval` asks for approval before the procedure's state is checked.
+
+### Upgrading from 0.28
+
+Let active flows and pending approvals finish before you deploy. A conversation in the middle of a flow keeps its messages but not its position. Then upgrade every Kuralle package together and rewrite each flow as a procedure. See [Upgrade to 0.29](https://agents.kuralle.com/upgrade-0-29/).
+
 ## create-kuralle-agents 0.28.1
 
 New projects start from templates on Kuralle 0.28.0. No other package changed.

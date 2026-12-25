@@ -1,0 +1,301 @@
+# Guarded Procedures
+
+Define a multi-step process with a state schema, preconditions, and confirmation, using defineProcedure.
+
+A **Guarded Procedure** is a multi-step process, such as a booking, a refund, or an intake form, that an agent completes in conversation. You declare the details to collect and the actions they lead to. The model gathers the details in any order, and Kuralle blocks each action until its rules are met.
+
+Use a procedure when a process collects details across turns, or when an action must not run early. For a single call with no preconditions, use a [tool](./tools.md).
+
+## Example: book a table
+
+`table-booking.ts`:
+
+```typescript
+import { openai } from '@ai-sdk/openai';
+import { createRuntime, defineAgent, defineProcedure } from '@kuralle-agents/core';
+import { z } from 'zod';
+
+const tables = [
+  { day: 'friday', seats: 4 },
+  { day: 'saturday', seats: 8 },
+];
+
+export const booking = defineProcedure<{ day: string; guests: number; note?: string }>({
+  id: 'booking',
+  description: 'Reserve a restaurant table',
+  stateSchema: z.object({
+    day: z.enum(['friday', 'saturday', 'sunday']),
+    guests: z.number().int().min(1).max(12),
+    note: z.string().optional(),
+  }),
+  instructions:
+    'Ask for the day and the number of guests. When both are known, read them back and ask the guest to confirm. Then reserve the table. It is reserved only when the action returns a reservationId, so never say so before that.',
+  actions: {
+    reserve: {
+      description: 'Reserve the table',
+      // A rule the model cannot argue with. Return true, or the reason it is blocked.
+      canRun: ({ day, guests }) =>
+        tables.some((table) => table.day === day && table.seats >= (guests ?? 0)) ||
+        `No table for ${guests} on ${day}. Offer another day.`,
+      // The guest must have had a turn since the details last changed.
+      requiresConfirmation: true,
+      effect: 'non_idempotent_write',
+      completesProcedure: true,
+      execute: async ({ state }) => ({ reservationId: 'R-1042', ...state }),
+    },
+  },
+});
+
+export const host = defineAgent({
+  id: 'host',
+  instructions: 'You are the host of a small restaurant. Reply in the language the guest uses.',
+  model: openai('gpt-6-luna'),
+  procedures: [booking],
+});
+
+export const runtime = createRuntime({ agents: [host], defaultAgentId: 'host' });
+```
+
+A conversation with this agent:
+
+| Turn | User | What Kuralle does |
+|---|---|---|
+| 1 | "A table for 6 on Friday" | Saves `day` and `guests`. `reserve` is blocked by `canRun`: Friday's largest table seats 4. The agent offers another day. |
+| 2 | "Saturday then" | Saves the new `day`. `reserve` is blocked because the details changed in this turn. The agent reads them back. |
+| 3 | "Yes please" | Nothing changed since the last reply, so `reserve` runs. |
+
+The same rules apply in any language, because no step depends on matching words.
+
+## Create a procedure
+
+**Before you start:** you need a working agent. See the [Quickstart](./quickstart.md).
+
+1. **Declare the state.** List every detail the process collects as a Zod object. Fields that are not `.optional()` are required before any action can run.
+
+   ```typescript
+   const stateSchema = z.object({
+     orderId: z.string().min(1),
+     reason: z.enum(['damaged', 'late', 'wrong_item']),
+     note: z.string().optional(),
+   });
+   ```
+
+2. **Write short instructions.** Say what to ask for and in what situation to act. Leave rules that must hold to the next two steps.
+
+3. **Add actions.** Each action has a `description` for the model and an `execute` function that receives the validated `state`.
+
+4. **Guard the actions.** Add `canRun` for business rules and `requiresConfirmation` when the user must review the details first.
+
+5. **Attach the procedure to an agent** with `procedures: [returns]`.
+
+6. **Check it.** Run a conversation that tries to act too early and confirm the action was blocked. See [Test a procedure](#test-a-procedure).
+
+## What the model sees
+
+Kuralle turns each procedure into tools with fixed names:
+
+| Tool | Purpose |
+|---|---|
+| `<id>__update` | Save or correct fields. `null` clears a field. |
+| `<id>__<action>` | Run an action. It also accepts state fields, so the model can save the last detail and act in one call. |
+
+An invalid value is rejected with a reason, and the valid fields in the same call are kept. While a procedure is in progress, the prompt lists its state, its missing fields, and whether each action is ready or blocked.
+
+The procedure starts when the model first calls one of its tools. Several procedures can be in progress at once.
+
+## How an action is checked
+
+Each call to an action passes these checks in order. The first one that fails stops the call.
+
+1. **Policy and approval.** A [`Policy`](./policy.md) can deny the call. A policy that asks, or `needsApproval: true`, pauses the run for a person.
+2. **State.** Required fields must be present and match the schema.
+3. **`canRun`.** Your function returns `true`, or a string that explains why the action is blocked.
+4. **Confirmation.** With `requiresConfirmation`, the user must have had a turn since the details last changed.
+
+A call blocked by check 2, 3, or 4 returns `{ ok: false, blocked: true, reason }`. The model reads the reason and carries on with the user.
+
+> **Approval is requested before the state is checked**
+>
+> An action with `needsApproval` can pause for a person while required fields are still missing. Tell the model in `instructions` to collect the details first, and show the call's arguments on your approval screen.
+
+### Write preconditions with `canRun`
+
+`canRun` receives the current state and must be fast, synchronous, and free of side effects. Kuralle also calls it while it builds the prompt, when fields may still be missing.
+
+```typescript
+canRun: ({ amount }) =>
+  (amount ?? 0) <= 500 || 'Refunds over $500 need a manager. Offer to transfer the customer.',
+```
+
+Write the reason as an instruction the model can act on. For a rule that needs a database or an API, check it in `execute` and return a result that explains the problem.
+
+### Require confirmation
+
+`requiresConfirmation: true` prevents an action from running in the turn that changed its details. The action becomes available when both of these are true:
+
+- the agent replied to the user after the last change, and
+- the user has sent another message.
+
+Any later change to the state resets the latch, including a change made in the same call as the action. The model cannot confirm on the user's behalf within one turn.
+
+The latch checks turns and state. It does not check what the agent said or whether the user agreed, so keep "read the details back and ask" in your instructions.
+
+### Check what the agent claims
+
+A guard stops an action from running early. It does not stop the model from *saying* that the action ran. A smaller model can tell a customer "your table is booked" without calling the action, most often after a change of subject.
+
+- State in `instructions` what proves success, such as "It is reserved only when the action returns a reservationId."
+- Show confirmations in your UI from the `tool-result` event, not from the reply text.
+- Test the conversation with a digression before the confirmation, using the model you will deploy.
+
+### Classify the effect
+
+`effect` tells Kuralle how to recover an action that was interrupted after it started and before its result was saved.
+
+| `effect` | Use it for | After an interruption |
+|---|---|---|
+| `'idempotent_write'` (default) | A write that is safe to repeat | Runs again when the run is [re-entered](./durable-execution.md#recover-an-uncertain-tool-call) |
+| `'non_idempotent_write'` | A payment, a booking, or a message | Stops with `UncertainEffectError` until you record the outcome |
+| `'read'` | A lookup that must return fresh data | Never reuses a saved result. An interrupted read also stops with `UncertainEffectError` |
+
+> **Caution**
+>
+> The default assumes the write is safe to repeat. Set `effect: 'non_idempotent_write'` on any action that is not.
+
+`effect` does not add a confirmation step. Set `requiresConfirmation` separately.
+
+## Finish a procedure
+
+Set `completesProcedure: true` on the action that ends the process. After it succeeds, the procedure is no longer shown in the prompt. Its saved values remain.
+
+> **A completed action can run again**
+>
+> If the model calls the action again in a later turn and nothing has changed, Kuralle runs it again without a new confirmation. Make a repeat harmless: send your service a key built from the business details, so a second identical request returns the first result.
+
+```typescript
+execute: async ({ state, toolCtx }) =>
+  reservations.create({
+    ...state,
+    // The same guest, day, and party size is the same reservation.
+    dedupeKey: `${toolCtx?.session.id}:${state.day}:${state.guests}`,
+  }),
+```
+
+`toolCtx.effectKey` protects a retry of one call. A new call in a later turn gets a new key, so use a business key here.
+
+## Read procedure state in your code
+
+Use `readProcedureValues` with the run state, for example to show progress in your UI:
+
+```typescript
+import { readProcedureValues, type Runtime } from '@kuralle-agents/core';
+
+export async function bookingDetails(runtime: Runtime, sessionId: string) {
+  const run = await runtime.getRunStore(sessionId).getRunState(sessionId);
+  return run ? readProcedureValues(run.state, 'booking') : {};
+}
+```
+
+A tool can read the same values from `ctx.runState.state`.
+
+## Test a procedure
+
+Script the model so the test is about your rules. This one checks that the reservation does not happen in the turn that supplies the details:
+
+```typescript
+import { expect, test } from 'bun:test';
+import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
+import { createRuntime, defineAgent } from '@kuralle-agents/core';
+import { booking } from './table-booking';
+
+const usage = {
+  inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+  outputTokens: { total: 1, text: 1, reasoning: undefined },
+};
+
+/** Plays back one tool call or one reply per model request. */
+function scriptedModel(steps: Array<{ tool: string; input: object } | { text: string }>) {
+  let index = 0;
+  return new MockLanguageModelV3({
+    doStream: async () => {
+      const step = steps[index++];
+      if (!step) throw new Error('The model was called more often than scripted');
+      const stream = 'tool' in step
+        ? simulateReadableStream({ chunks: [
+            { type: 'tool-call' as const, toolCallId: `call-${index}`, toolName: step.tool, input: JSON.stringify(step.input) },
+            { type: 'finish' as const, finishReason: { unified: 'tool-calls' as const, raw: undefined }, usage },
+          ] })
+        : simulateReadableStream({ chunks: [
+            { type: 'text-start' as const, id: 't' },
+            { type: 'text-delta' as const, id: 't', delta: step.text },
+            { type: 'text-end' as const, id: 't' },
+            { type: 'finish' as const, finishReason: { unified: 'stop' as const, raw: undefined }, usage },
+          ] });
+      return { stream };
+    },
+  });
+}
+
+test('a reservation waits for the guest to respond', async () => {
+  const model = scriptedModel([
+    { tool: 'booking__reserve', input: { day: 'saturday', guests: 6 } }, // Too early.
+    { text: 'Saturday for 6. Shall I book it?' },
+    { tool: 'booking__reserve', input: {} },
+    { text: 'Booked.' },
+  ]);
+  const agent = defineAgent({ id: 'host', instructions: 'Take bookings.', model, procedures: [booking] });
+  const runtime = createRuntime({ agents: [agent], defaultAgentId: 'host' });
+
+  const first = await runtime.runOnce({ sessionId: 's1', input: 'Saturday for 6' });
+  expect(first.toolResults[0]?.result).toMatchObject({ ok: false, blocked: true });
+
+  const second = await runtime.runOnce({ sessionId: 's1', input: 'Yes' });
+  expect(second.toolResults[0]?.result).toMatchObject({ reservationId: 'R-1042' });
+});
+```
+
+Then run a few conversations with your real model to check that the instructions work. `simulateConversation` from `@kuralle-agents/core` does this with a simulated customer.
+
+## Reference
+
+### `defineProcedure`
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `string` | Required. Letters, digits, `_`, and `-`. Used as the tool prefix. |
+| `description` | `string` | Required. One line that tells the model when to use the procedure. |
+| `stateSchema` | `z.ZodObject` | Required. The details to collect. |
+| `required` | `string[]` | Fields needed before an action can run. Defaults to every field that is not optional and has no default. |
+| `instructions` | `string` | Required. Added to the prompt while the procedure is in progress. |
+| `actions` | `Record<string, GuardedAction>` | Required. The actions, by name. |
+
+### `GuardedAction`
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `description` | `string` | Required | What the action does, for the model. |
+| `execute` | `({ state, input, toolCtx }) => Promise<unknown>` | Required | Runs after all checks pass. |
+| `input` | `z.ZodObject` | None | Extra arguments that are not part of the state. |
+| `canRun` | `(state) => true \| string` | None | Precondition. A string blocks the action. |
+| `requiresConfirmation` | `boolean` | `false` | Wait for a user turn after the last change. |
+| `effect` | `'read' \| 'idempotent_write' \| 'non_idempotent_write'` | `'idempotent_write'` | How to recover an interrupted call. |
+| `needsApproval` | `boolean` | `false` | Pause for a person first. |
+| `completesProcedure` | `boolean` | `false` | End the procedure when the action succeeds. |
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| The agent asks to confirm again and again | The model sends a changed field with each call, which resets the latch | Tell it to call the action without fields when nothing has changed |
+| The action never runs and no tool call appears | The model does not connect the request with the procedure | Make `description` specific, such as "Return a delivered order" |
+| A value is always rejected | The schema expects a format the model does not know | Put the format in `.describe()` on the field |
+| The agent asks for confirmation twice | The model read the details back before it saved them, so saving them counts as a change | Expect one extra question. The action still runs after the next reply |
+| The agent says it is done, but nothing happened | The model replied without calling the action | See [Check what the agent claims](#check-what-the-agent-claims) |
+| The turn ends before the action runs | The turn used all its model steps | Raise `limits.maxSteps` (default 5) on the agent |
+
+## Related
+
+- [Conversational Harness](./conversational-harness.md) — why only actions are gated.
+- [Tool Policy](./policy.md) — rules that apply to every tool.
+- [Durable Execution](./durable-execution.md) — approvals and recovery.
+- [Upgrade to 0.29](https://agents.kuralle.com/upgrade-0-29/) — replace flows with procedures.

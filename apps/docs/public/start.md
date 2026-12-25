@@ -3,8 +3,8 @@
 You are a coding agent in a user's project folder. Set up **Kuralle** and build
 the user's first agent.
 
-Kuralle is a TypeScript framework for conversational AI agents with structured
-flows, routing, and durable tool execution. It runs on the Vercel AI SDK, so the
+Kuralle is a TypeScript framework for conversational AI agents with guarded
+procedures, routing, and durable tool execution. It runs on the Vercel AI SDK, so the
 user brings their own model provider. Docs: <https://agents.kuralle.com>.
 
 Read all of this before running anything.
@@ -54,7 +54,7 @@ curl -fsSL https://agents.kuralle.com/guides/quickstart.md | cat
 curl -fsSL https://agents.kuralle.com/guides/agents.md | cat
 ```
 
-Fetch more as the shape demands — `/guides/flows.md` before you write a flow,
+Fetch more as the shape demands — `/guides/procedures.md` before you write a procedure,
 `/guides/routing.md` before you write a router, `/guides/tools.md` for tool
 options. `https://agents.kuralle.com/_llms-txt/guides.txt` is every guide in
 one fetch when you want the whole picture.
@@ -71,19 +71,15 @@ record which one you took.
 1. **What should the agent do?** Their answer decides the shape:
    - A conversation with tools it can call → `defineAgent` with `tools`. **This
      is the default.** Start here unless the request clearly needs more.
-   - A procedure with ordered steps — collect these fields, confirm, then book
-     → add a **flow**. Rule of thumb from the docs: more than about twenty lines
-     of procedure in a system prompt belongs in a flow. Read `/guides/flows.md`
-     first.
-   - **Two different jobs in one product** — for example "check my order" *and*
-     "place an order" — is not one agent with both. Build a dispatcher with
-     `routes` and `routing`, and give each job its own specialist: the lookup
-     gets `tools`, the procedure gets `flows`. Read `/guides/routing.md`.
-     Putting a lookup and a flow inside one agent puts a per-turn classifier in
-     charge of which one runs; two specialists behind a router is the shape the
-     guides work through and the one to reach for.
-   - If they are not sure, build the tool-calling agent. Flows and routing are
-     added to the same `defineAgent` call later, not migrated to.
+   - A process that must not act early — collect these fields, confirm, then
+     book → add a **Guarded Procedure** with `procedures`. Read
+     `/guides/procedures.md` first. One agent can have tools and several
+     procedures.
+   - **Jobs that need different instructions, models, or permissions** — for
+     example sales and billing → give each its own agent and put a router with
+     `routes` in front. Read `/guides/routing.md`.
+   - If they are not sure, build the tool-calling agent. Procedures and routing
+     are added to the same `defineAgent` call later, not migrated to.
 2. **Which provider?** `@ai-sdk/openai`, `@ai-sdk/anthropic`, `@ai-sdk/google`,
    or `@ai-sdk/xai`. You need the matching API key in the environment. Default:
    OpenAI with `gpt-6-luna`.
@@ -96,7 +92,7 @@ record which one you took.
 Restate the result to yourself before writing code:
 
 - Purpose: `<one sentence>`
-- Shape: `tools only` / `+ flow` / `router + specialists`
+- Shape: `tools only` / `+ procedure` / `router + specialists`
 - Provider and model: `<exact specifier>`
 - Runs as: `local script` / `hono server` / `cloudflare worker`
 
@@ -115,8 +111,8 @@ provider line that pairs with `ai@7`. Keep `zod` on one major across the project
 — mixing zod 3 and 4 forks `ai` into duplicate copies and produces `Tool` type
 mismatches that are hard to read.
 
-> To start from a complete app instead, run `npm create kuralle-agents@latest`. Its
-> templates use Kuralle 0.28.0 and AI SDK 7.
+> To start from a complete app instead, copy one from
+> <https://agents.kuralle.com/examples/>.
 
 ## Step 4 — Write the agent
 
@@ -175,7 +171,7 @@ tsconfig. And the record key matches the tool's `name` (`lookup_order`), so
 there is never a question of which string other code refers to.
 
 `defineAgent` is the only agent primitive. Behaviour comes from which fields you
-populate — add `flows` for a procedure, `routes` for a
+populate — add `procedures` for a guarded process, `routes` for a
 dispatcher, `agents` plus `handoffs` for composition. There is no separate
 `FlowAgent` or `TriageAgent` type, and nothing to migrate when the agent grows.
 
@@ -219,14 +215,14 @@ If it fails:
 
 Save `payload.sessionId` from the `done` event and pass it back as
 `runtime.run({ input, sessionId })` to continue a conversation. The default
-session store is in-process; move to Redis or Postgres before a second replica
+session store is in-process; move to Postgres before a second replica
 exists.
 
 Then read the guide for whatever comes next — each is fetchable as `.md`:
 
 | Next step | Guide |
 |---|---|
-| Turn a procedure into typed steps | `/guides/flows.md` |
+| Collect details and guard an action | `/guides/procedures.md` |
 | Route between specialists | `/guides/routing.md` |
 | Require approval before a tool runs | `/guides/policy.md` |
 | Survive a crash, or pause for a human | `/guides/durable-execution.md` |

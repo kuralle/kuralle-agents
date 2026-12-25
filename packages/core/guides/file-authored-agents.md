@@ -1,6 +1,6 @@
 # File-authored Agents
 
-Compile an agent folder into an immutable deployment and chat with it through the Kuralle CLI.
+Compile an agent folder into an immutable deployment and serve it on Node.js or Cloudflare.
 
 A file-authored agent keeps its declarative behavior in a folder and compiles that folder into an
 immutable, content-addressed Agent Artifact. Production execution binds the artifact to a Runtime
@@ -8,7 +8,7 @@ Revision and pins that exact pair to the conversation thread.
 
 The runnable example is in
 [`apps/examples/file-agent-chat`](https://github.com/kuralle/kuralle-agents/tree/main/apps/examples/file-agent-chat).
-It uses `gpt-4.1-mini` and exercises the generated Node server through `kuralle-tui`.
+It uses `gpt-4.1-mini` and serves the agent from the generated Node server.
 
 ## Author the folder
 
@@ -17,7 +17,7 @@ agent/
   instructions.md          # required
   agent.json               # serializable identity, model, and limit fields
   tools/**/*.ts
-  flows/*.flow.json        # top level only; flows/**/*.ts may nest
+  flows/*.ts               # Guarded Procedures
   policies.ts
   skills/<name>/SKILL.md
   skills/<name>/references/**
@@ -30,16 +30,16 @@ Those nine names are the complete slot set (`ROOT_SLOTS` in
 `packages/cli/src/compiler/compiler.ts`). An unknown slot fails the build, as do symlinks,
 case-fold collisions, malformed exports or skills, recognizable credentials, and
 quota violations. `policies.ts` must export at least one policy phase —
-`input`, `output`, `tool`, `refine`, or `validate`.
+`input`, `output`, `tool`, or `validate`.
 
-Tool, flow, and policy modules are parsed during discovery and statically
+Tool, procedure, and policy modules are parsed during discovery and statically
 imported only by the generated runtime bundle; the control plane never executes
 uploaded TypeScript.
 
-`flows/*.flow.json` files are declarative `FlowDefinition` graphs. The compiler validates each one
-strictly and embeds it inline in the artifact — a bad flow fails the build and names the dotted
-issue path. TypeScript modules under `flows/` still compile to capability references resolved from
-the host runtime.
+The `flows/` folder holds [Guarded Procedures](./procedures.md). Each module's default export is
+a `defineProcedure(...)` whose `id` equals the file name, so `flows/refund.ts` exports the procedure
+with the id `refund`. The artifact stores a reference to the module, and the host supplies the code
+in its `procedures` registry. A `.flow.json` file fails the build.
 
 `references/**` becomes a read-only `/references` mount. `workspace/**` is copied exactly once into
 the thread-private `/workspace` mount — Node keys that directory by tenant, thread, and agent, while
@@ -124,29 +124,22 @@ The example host publishes the compiled artifact into an in-memory deployment st
 one release. That keeps the example focused and self-contained; it is not the multi-replica storage
 recommendation.
 
-## Chat through the CLI
+## Send a message
 
-In another terminal, open an interactive session against the running server with `kuralle-tui`:
+In another terminal, post a message to the running server:
 
 ```bash
-KURALLE_TOKEN="local-example-token" \
-bunx kuralle-tui http://127.0.0.1:3210 \
-  --agent-name agent \
-  --session file-agent-demo
+curl -N -X POST 'http://127.0.0.1:3210/v1/agents/agent/threads/file-agent-demo/messages?format=raw' \
+  -H 'Authorization: Bearer local-example-token' \
+  -H 'Idempotency-Key: message-1' \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"What is the verification phrase?"}'
 ```
 
-Ask for the verification phrase. The generated deployment responds:
+The streamed reply contains `FILE AGENT ONLINE`. Use a new `Idempotency-Key` for each new message,
+and the same key when you retry one.
 
-```text
-Agent  FILE AGENT ONLINE
-```
-
-For a one-shot JSON turn from a script, use [`kuralle send`](./cli-agent.md#send-one-turn) with
-`--session`, `--store`, and the other flags in the [send options table](./cli-agent.md#send-one-turn).
-`send` loads a local agent module with `--agent`; hosted deployments stay on `kuralle-tui` or the HTTP
-API.
-
-`--agent-name agent` selects the deployment entity. `--session file-agent-demo` identifies the
+The first path segment, `agent`, selects the deployment entity. The second, `file-agent-demo`, identifies the
 thread, which is pinned on its first turn to the exact Agent Version, artifact digest, release, and
 Runtime Revision. Activating another release affects new threads but does not silently move this
 conversation.
@@ -223,6 +216,5 @@ for Postgres, Prisma, Drizzle, Neon, and Cloudflare control-plane patterns.
 - [Agent Plugins](./plugins.md) — third-party capability bundles this agent can load at runtime
 - [Skills](./skills.md) — how the `skills/` folder is progressively disclosed
 - [Agent CLI](./cli-agent.md) — `kuralle build` and `start`
-- [Chat TUI](./cli-chat.md) — connect to the generated server as a human
 - [Deployment](./deployment.md) — artifacts, revisions, and thread pinning
 - [Agent Definitions in Your Database](./agent-definitions-database.md) — production control plane
