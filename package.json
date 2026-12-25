@@ -6,14 +6,8 @@
   "workspaces": [
     "packages/*",
     "apps/examples/*",
-    "apps/playground/rag-demo",
-    "apps/playground/cag-demo",
-    "apps/playground/_shared",
-    "apps/playground/acme-support-agent",
-    "apps/playground/langfuse-demo",
     "apps/playground/pharmacy-rx-agent",
-    "apps/playground/fs-demo-cf",
-    "apps/playground/fs-demo-vercel"
+    "apps/playground/fs-demo-cf"
   ],
   "scripts": {
     "build": "bun run build:packages",
@@ -24,12 +18,11 @@
     "knip": "knip",
     "knip:fix": "knip --fix --allow-remove-files",
     "typecheck:playground": "bash scripts/typecheck-apps.sh apps/playground",
-    "lint": "eslint 'packages/*/src/**/*.ts' 'packages/*/test/**/*.ts' 'packages/*/tests/**/*.ts'",
+    "lint": "eslint 'packages/*/src/**/*.ts' 'packages/*/test/**/*.ts'",
     "dev": "bun run --filter './apps/*/*' dev",
     "clean": "bun run --filter '*' clean",
     "test": "bun run --filter '*' test",
     "test:agents:live": "bun scripts/live-agent-matrix.ts",
-    "test:golden": "bun run --filter '@kuralle-agents/eval' test:golden",
     "install:all": "bun install",
     "fresh": "rm -rf node_modules bun.lockb && bun install",
     "changeset": "changeset",

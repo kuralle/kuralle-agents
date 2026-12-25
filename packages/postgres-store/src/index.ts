@@ -8,8 +8,6 @@ export { PostgresPersistentMemoryStore } from './PostgresPersistentMemoryStore.j
 export type { PostgresPersistentMemoryStoreOptions } from './PostgresPersistentMemoryStore.js';
 export { PostgresExtractedValueStore } from './PostgresExtractedValueStore.js';
 export type { PostgresExtractedValueStoreOptions } from './PostgresExtractedValueStore.js';
-export { PgVectorStore } from './PgVectorStore.js';
-export type { PgVectorStoreOptions } from './PgVectorStore.js';
 export {
   PostgresDeploymentStore,
   postgresDeploymentMigrationSql,

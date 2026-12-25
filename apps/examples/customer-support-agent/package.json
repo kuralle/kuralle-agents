@@ -22,7 +22,6 @@
     "@kuralle-agents/cf-agent": "workspace:*",
     "@kuralle-agents/core": "workspace:*",
     "@kuralle-agents/postgres-store": "workspace:*",
-    "@kuralle-agents/rag": "workspace:*",
     "agents": "^0.37.1",
     "ai": "^7.0.0",
     "next": "16.2.12",
