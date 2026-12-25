@@ -1,4 +1,4 @@
-export type SpanKind = 'turn' | 'flow' | 'node' | 'tool' | 'handoff' | 'llm';
+export type SpanKind = 'turn' | 'tool' | 'handoff' | 'llm';
 
 /** Immutable deployment identity pinned to a conversation before its first turn. */
 export interface DeploymentTraceContext {
@@ -28,8 +28,6 @@ export interface AgentSpan {
     sessionId: string;
     /** Agent active when the span opened; a turn span keeps its initiating agent across handoffs. */
     agentId?: string;
-    activeFlow?: string;
-    nodeId?: string;
     toolName?: string;
     handoffFrom?: string;
     handoffTo?: string;
@@ -58,14 +56,8 @@ export interface AgentSpan {
     cacheReadTokens?: number;
     /** Prompt-cache write / creation tokens for this turn (delta). */
     cacheWriteTokens?: number;
-    /** Out-of-node routing / decide / guard model call. */
+    /** Out-of-node routing / guard model call. */
     controlPath?: boolean;
-    /** Imperative `ctx.tool` call (not model-issued). */
-    imperative?: boolean;
-    /** How a reply node's user-facing text was produced. Token accounting reads this. */
-    rendered?: 'engine' | 'model';
-    /** How each collect slot was filled this node (`deterministic` = tier 0, `model` = extraction). */
-    slotSources?: Record<string, 'deterministic' | 'model'>;
     /** SHA-256 of the initiating agent's validated skill snapshot. */
     skillContentHash?: string;
     /** Skill snapshot hashes observed across all agents in this turn, including handoffs. */

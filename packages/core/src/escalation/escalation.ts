@@ -8,10 +8,6 @@ import type {
   EscalationRequest,
 } from './types.js';
 
-/** One-shot latch: set when the handler fired at flow-escalate pause time, so
- *  the post-resume terminal handoff does not notify a second time. */
-export const ESCALATION_NOTIFIED_KEY = '__escalationNotified';
-
 const SUMMARY_PROMPT = [
   'Write a concise handoff brief for a human agent taking over this conversation.',
   'Cover: who the user is (if known), what they want, what has been done or promised',

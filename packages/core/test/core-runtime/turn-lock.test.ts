@@ -3,13 +3,7 @@ import { defineAgent } from '../../src/types/agentConfig.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { SessionRunStore } from '../../src/runtime/durable/SessionRunStore.js';
-import { makeTestSession, stubModel } from '../core-durable/helpers.js';
-import {
-  consumePendingUserInput,
-  hasPendingUserInput,
-  peekPendingUserInput,
-  setPendingUserInput,
-} from '../../src/runtime/channels/inputBuffer.js';
+import { stubModel } from '../core-durable/helpers.js';
 import type { ChannelDriver } from '../../src/types/channel.js';
 
 describe('H3 per-session turn lock', () => {
@@ -148,34 +142,5 @@ describe('H3 per-session turn lock', () => {
     const second = await runtime.run({ sessionId, input: 'two', driver });
     expect(second.text).toBe('ok');
     expect(driverCalls).toBe(2);
-  });
-});
-
-describe('H3 FIFO input inbox', () => {
-  it('consumePendingUserInput on empty returns empty string without throwing', () => {
-    const session = makeTestSession('empty-buffer');
-    expect(consumePendingUserInput(session)).toBe('');
-    expect(() => consumePendingUserInput(session)).not.toThrow();
-  });
-
-  it('dequeues in FIFO order and clears peek/has when drained', () => {
-    const session = makeTestSession('fifo');
-    setPendingUserInput(session, 'x');
-    setPendingUserInput(session, 'y');
-    expect(hasPendingUserInput(session)).toBe(true);
-    expect(peekPendingUserInput(session)).toBe('x');
-    expect(consumePendingUserInput(session)).toBe('x');
-    expect(peekPendingUserInput(session)).toBe('y');
-    expect(consumePendingUserInput(session)).toBe('y');
-    expect(hasPendingUserInput(session)).toBe(false);
-    expect(consumePendingUserInput(session)).toBe('');
-  });
-
-  it('coerces a legacy string slot into a single-item queue', () => {
-    const session = makeTestSession('legacy');
-    session.workingMemory['__v2_pendingUserInput'] = 'legacy';
-    expect(peekPendingUserInput(session)).toBe('legacy');
-    expect(consumePendingUserInput(session)).toBe('legacy');
-    expect(hasPendingUserInput(session)).toBe(false);
   });
 });

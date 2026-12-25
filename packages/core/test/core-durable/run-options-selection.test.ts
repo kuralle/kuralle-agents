@@ -3,7 +3,6 @@ import { defineAgent } from '../../src/types/agentConfig.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { SessionRunStore } from '../../src/runtime/durable/SessionRunStore.js';
 import { openRun } from '../../src/runtime/openRun.js';
-import { peekPendingUserInput } from '../../src/runtime/channels/inputBuffer.js';
 import { makeRunState, makeTestSession, stubModel } from './helpers.js';
 
 const defaultAgentId = 'agent-1';

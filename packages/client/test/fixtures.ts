@@ -65,14 +65,9 @@ export const toolTurnEvents: LoggedEvent[] = [
   logged(8, { channel: 'client', type: 'done', payload: { sessionId: 's1', usage: { inputTokens: 120, outputTokens: 34 } } }, { at: 600 }),
 ];
 
-export const flowTurnEvents: LoggedEvent[] = [
-  logged(0, { channel: 'internal', type: 'flow-enter', payload: { flow: 'checkout' } }),
-  logged(1, { channel: 'internal', type: 'node-enter', payload: { nodeName: 'collect' } }),
-  logged(2, { channel: 'internal', type: 'flow-transition', payload: { from: 'collect', to: 'confirm' } }),
-  logged(3, { channel: 'internal', type: 'node-exit', payload: { nodeName: 'collect' } }),
-  logged(4, { channel: 'internal', type: 'flow-end', payload: { flow: 'checkout', reason: 'completed' } }),
-  logged(5, { channel: 'internal', type: 'turn-end', payload: { rendered: 'engine' } }),
-  logged(6, { channel: 'client', type: 'done', payload: { sessionId: 's1' } }, { at: 900 }),
+export const turnEndEvents: LoggedEvent[] = [
+  logged(0, { channel: 'internal', type: 'turn-end', payload: { rendered: 'model' } }),
+  logged(1, { channel: 'client', type: 'done', payload: { sessionId: 's1' } }, { at: 900 }),
 ];
 
 export const approvalPauseEvents: LoggedEvent[] = [
@@ -124,7 +119,6 @@ export const coverageEvents: LoggedEvent[] = [
     payload: { callId: 'm1', finishReason: 'stop', inputTokens: 10, outputTokens: 5 },
   }),
   logged(3, { channel: 'client', type: 'text-cancel', payload: { id: 'x1', reason: 'superseded' } }),
-  logged(4, { channel: 'client', type: 'conversation-outcome', payload: { outcome: 'resolved' } }),
   logged(5, {
     channel: 'internal',
     type: 'interactive',

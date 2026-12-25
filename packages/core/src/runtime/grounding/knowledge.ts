@@ -2,11 +2,28 @@ import { z } from 'zod';
 import type { AgentConfig } from '../../types/agentConfig.js';
 import type { AutoRetrieveProvider, RunContext } from '../../types/run-context.js';
 import type { AnyTool } from '../../types/effectTool.js';
-import type { AgentKnowledgeOverrides, KnowledgeProviderConfig } from '../../types/knowledge.js';
+import type {
+  AgentKnowledgeOverrides,
+  KnowledgeProviderConfig,
+  KnowledgeRetrievalResult,
+  SourceRef,
+} from '../../types/knowledge.js';
 import { defineTool } from '../../tools/effect/defineTool.js';
-import { normalizeCitations } from '../citations/index.js';
 import { KnowledgeProvider } from '../KnowledgeProvider.js';
 import { latestUserMessageText } from '../userInput.js';
+
+function normalizeCitations(results: readonly KnowledgeRetrievalResult[]): SourceRef[] {
+  return results.map((result, index) => {
+    const meta = result.metadata ?? {};
+    return {
+      id: result.sourceId || result.id || String(index + 1),
+      ...(typeof meta.title === 'string' ? { title: meta.title } : {}),
+      ...(typeof meta.url === 'string' ? { url: meta.url } : {}),
+      ...(typeof meta.lastModified === 'string' ? { lastModified: meta.lastModified } : {}),
+      ...(result.score !== undefined ? { score: result.score } : {}),
+    };
+  });
+}
 
 function formatRetrievalBlock(results: Array<{ text: string }>, maxChars: number): string | undefined {
   if (results.length === 0) {

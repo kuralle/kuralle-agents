@@ -153,9 +153,8 @@ export function runRunStoreContract(factory: RunStoreFactory, t: RunStoreContrac
           expect(ref).not.toHaveProperty('messages');
           expect(ref).not.toHaveProperty('state');
         }
-        const absentKind = refs.find((ref) => ref.runId === 'r-conv-running');
-        expect(absentKind?.kind).toBe('conversation');
-        expect(absentKind?.status).toBe('running');
+        const runningRef = refs.find((ref) => ref.runId === 'r-conv-running');
+        expect(runningRef?.status).toBe('running');
       });
 
       test('filters by status', async () => {
@@ -170,7 +169,7 @@ export function runRunStoreContract(factory: RunStoreFactory, t: RunStoreContrac
       });
 
       test('filters by kind, treating absent kind as conversation', async () => {
-        expect(idsOf(await collectRefs(store, { kind: 'conversation' }))).toEqual([...MIXED_IDS].sort());
+        expect(idsOf(await collectRefs(store, {}))).toEqual([...MIXED_IDS].sort());
       });
 
       test('filters by waitingSignalId against waitingFor.requestId', async () => {

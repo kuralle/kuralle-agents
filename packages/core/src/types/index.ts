@@ -65,8 +65,6 @@ export type {
 } from '../harness/procedure.js';
 export type {
   ChannelId,
-  GoalStatus,
-  TrackedGoal,
   WorkingMemory,
   AgentContext,
   Session,
@@ -112,16 +110,10 @@ export type {
   ToolBatchStartPayload,
   ToolCallPayload,
   ToolResultPayload,
-  FlowEnterPayload,
-  FlowEndPayload,
-  NodeEnterPayload,
-  NodeExitPayload,
-  FlowTransitionPayload,
   HandoffPayload,
   InterruptedPayload,
   HitlInterrupt,
   PausedPayload,
-  ConversationOutcomePayload,
   InteractivePayload,
   TurnEndPayload,
   TurnIncompletePayload,
@@ -154,13 +146,3 @@ export type {
   AuditReplayOptions,
   AuditConfig,
 } from '../audit/types.js';
-export { toConversationOutcomeStreamPart, buildMarkOutcomeTool, OUTCOMES_MARK_TOOL_NAME } from '../outcomes/index.js';
-export type {
-  ConversationOutcome,
-  ConversationOutcomeMarkedBy,
-  ConversationOutcomeRecord,
-  CsatRecord,
-  MarkOutcomeToolResult,
-} from '../outcomes/index.js';
-export { DEFAULT_CHANNEL_POLICIES, getDefaultChannelPolicy, applyChannelPolicy, resolveChannelPolicy } from '../channels/index.js';
-export type { ChannelPolicy, ChannelPolicyChange, ChannelPolicyResult } from '../channels/index.js';

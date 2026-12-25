@@ -15,10 +15,3 @@ export {
   type ModelToolCall,
   type ModelToolCallOutcome,
 } from './executeModelTool.js';
-export {
-  setPendingUserInput,
-  consumePendingUserInput,
-  consumeAllPendingUserInput,
-  peekPendingUserInput,
-  hasPendingUserInput,
-} from './inputBuffer.js';

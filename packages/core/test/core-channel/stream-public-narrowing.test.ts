@@ -21,23 +21,12 @@ function readNarrowedPayload(part: StreamPart): unknown {
       return part.payload.callId;
     case 'model-call-end':
       return part.payload.callId;
-    case 'flow-enter':
-      return part.payload.flow;
-    case 'flow-end':
-      return part.payload.reason;
-    case 'node-enter':
-    case 'node-exit':
-      return part.payload.nodeName;
-    case 'flow-transition':
-      return part.payload.to;
     case 'handoff':
       return part.payload.targetAgent;
     case 'interrupted':
       return part.payload.lastStep;
     case 'paused':
       return part.payload.waitingFor;
-    case 'conversation-outcome':
-      return part.payload.outcome;
     case 'interactive':
       return part.payload.options;
     case 'turn-end':
@@ -87,7 +76,7 @@ function readNarrowedPayload(part: StreamPart): unknown {
 
 describe('public StreamPart export', () => {
   it('classifies every publicly exported variant', () => {
-    expect(Object.keys(PART_CHANNEL)).toHaveLength(38);
+    expect(Object.keys(PART_CHANNEL)).toHaveLength(32);
     expect(readNarrowedPayload).toBeFunction();
   });
 });

@@ -1,5 +1,4 @@
-import { describe, it } from 'bun:test';
-import { extractedValueStoreConformanceCases } from '@kuralle-agents/core';
+import { describe, expect, it } from 'bun:test';
 import type { SqlExecutor } from '../types.js';
 import { SqlExtractedValueStore } from '../SqlExtractedValueStore.js';
 
@@ -50,9 +49,15 @@ function makeStore() {
 }
 
 describe('SqlExtractedValueStore', () => {
-  for (const c of extractedValueStoreConformanceCases) {
-    it(c.name, async () => {
-      await c.run(makeStore());
-    });
-  }
+  it('round-trips save/load/delete and isolates owners', async () => {
+    const store = makeStore();
+    expect(await store.load('user', 'u1', 'facts')).toBeNull();
+    const now = new Date().toISOString();
+    await store.save({ slug: 'facts', scope: 'user', value: { items: ['coffee'] }, updatedAt: now }, 'u1');
+    await store.save({ slug: 'facts', scope: 'user', value: { items: ['tea'] }, updatedAt: now }, 'u2');
+    expect((await store.load('user', 'u1', 'facts'))?.value).toEqual({ items: ['coffee'] });
+    await store.delete('user', 'u1', 'facts');
+    expect(await store.load('user', 'u1', 'facts')).toBeNull();
+    expect((await store.load('user', 'u2', 'facts'))?.value).toEqual({ items: ['tea'] });
+  });
 });

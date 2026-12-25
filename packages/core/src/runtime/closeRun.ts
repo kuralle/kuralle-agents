@@ -2,13 +2,10 @@ import type { Session } from '../types/session.js';
 import type { SessionStore } from '../session/SessionStore.js';
 import type { Hooks } from '../types/hooks.js';
 import type { RunContext } from '../types/run-context.js';
-import { runKind, type RunState } from './durable/types.js';
+import type { RunState } from './durable/types.js';
 import type { RunStore } from './durable/RunStore.js';
 import { clearRunLease } from './durable/runLease.js';
-import { isTerminalOutcome, markSessionOutcome } from './outcomeMarking.js';
-import type { ConversationOutcome } from '../outcomes/types.js';
 import { mutateSessionWithRetry } from '../session/utils.js';
-import { syncPendingUserInput } from './channels/inputBuffer.js';
 import { runHookSafely } from './runHookSafely.js';
 import type { ExtractionConfig } from '../types/grounding.js';
 import { runExtractionAtClose } from '../memory/extract/runExtraction.js';
@@ -30,8 +27,8 @@ export interface CloseRunOptions {
   sessionStore: SessionStore;
   hooks?: Hooks;
   ctx: RunContext;
-  terminalOutcome?: ConversationOutcome;
-  outcomeReason?: string;
+  ended?: boolean;
+  endReason?: string;
   extraction?: CloseRunExtractionOptions;
 }
 
@@ -40,7 +37,7 @@ export async function closeRun(options: CloseRunOptions): Promise<void> {
 
   consumeTurnNotes(runState);
   runState.updatedAt = Date.now();
-  if (options.terminalOutcome) {
+  if (options.ended) {
     runState.status = 'finished';
   } else if (runState.status === 'running') {
     runState.status = 'idle';
@@ -56,48 +53,18 @@ export async function closeRun(options: CloseRunOptions): Promise<void> {
     });
   }
 
-  let outcomeRecord = session.metadata?.outcome;
-  if (options.terminalOutcome && !outcomeRecord) {
-    outcomeRecord = await markSessionOutcome(
-      sessionStore,
-      session,
-      options.terminalOutcome,
-      {
-        reason: options.outcomeReason,
-        markedBy: 'hook',
-      },
-      ctx.emit,
+  if (options.ended) {
+    await runHookSafely('onConversationEnd', () =>
+      hooks?.onConversationEnd?.({ session, reason: options.endReason }),
     );
   }
 
-  if (outcomeRecord && isTerminalOutcome(outcomeRecord.outcome)) {
-    await runHookSafely('onConversationEnd', () => hooks?.onConversationEnd?.({
-      session,
-      outcome: outcomeRecord,
-    }));
-  }
-
   await mutateSessionWithRetry(sessionStore, session.id, (latest) => {
-    if (runKind(runState) === 'conversation') {
-      // Tool and driver code receives the live Session through RunContext. Persist
-      // its working-memory mutations alongside the canonical transcript; otherwise
-      // values set during a tool call disappear after this turn because journal
-      // writes operate on separately cloned SessionStore snapshots.
-      latest.workingMemory = structuredClone(ctx.session.workingMemory);
-      latest.currentAgent = runState.activeAgentId;
-      latest.activeAgentId = runState.activeAgentId;
-      // Sync the session-level message mirror to the canonical run record — it
-      // otherwise lacks assistant turns and keeps pre-guardrail (unredacted)
-      // user input written at openRun.
-      latest.messages = [...runState.messages];
-      // Persist handoff history accumulated on the run's working session this turn
-      // (terminal + non-terminal handoffs alike). Without this the in-memory pushes
-      // were silently dropped: stores that clone on get/save (e.g. MemoryStore) hand
-      // back a fresh snapshot here, and the previous mutator never copied handoffHistory
-      // across — so isHandoffOscillating's cross-turn safeguard never saw prior turns.
-      latest.handoffHistory = session.handoffHistory;
-      syncPendingUserInput(ctx.session, latest);
-    }
+    latest.workingMemory = structuredClone(ctx.session.workingMemory);
+    latest.currentAgent = runState.activeAgentId;
+    latest.activeAgentId = runState.activeAgentId;
+    latest.messages = [...runState.messages];
+    latest.handoffHistory = session.handoffHistory;
     if (session.metadata?.audit) {
       latest.metadata ??= {
         createdAt: latest.createdAt,
@@ -112,8 +79,6 @@ export async function closeRun(options: CloseRunOptions): Promise<void> {
 
   if (sessionStore.appendAuditEntry) {
     const createdThisTurn = session.metadata?.audit?.slice(options.auditBaseline ?? 0) ?? [];
-    // Keep append order deterministic. This also makes a failure observable at
-    // the turn boundary instead of silently claiming an audit trail exists.
     for (const entry of createdThisTurn) {
       await sessionStore.appendAuditEntry(session.id, entry);
     }

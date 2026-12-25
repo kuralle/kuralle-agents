@@ -5,7 +5,6 @@ import type { ChannelDriver } from '../../types/channel.js';
 import type { ModelMessage, ToolSet } from 'ai';
 import type { AnyTool } from '../../types/effectTool.js';
 import { hasWakeNote, systemNoteBlocks } from '../systemNotes.js';
-import { consumeAllPendingUserInput } from './inputBuffer.js';
 import { applyPostTurnPolicies } from '../policies/agentTurn.js';
 import { resetSkillActivationsOnTurnStart } from '../../skills/skillActivation.js';
 import { resolveMaxSteps } from '../policies/limits.js';
@@ -135,9 +134,8 @@ export class TextDriver implements ChannelDriver {
     return out;
   }
 
-  async awaitUser(ctx: RunContext): Promise<UserSignal> {
-    const input = consumeAllPendingUserInput(ctx.session, ctx.runState) ?? '';
-    return { type: 'message', input };
+  async awaitUser(_ctx: RunContext): Promise<UserSignal> {
+    return { type: 'message', input: '' };
   }
 
   private agentToolDefs(ctx: RunContext): Record<string, AnyTool> {

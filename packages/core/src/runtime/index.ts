@@ -14,7 +14,6 @@ export {
 export type { RuntimeLike } from './RuntimeLike.js';
 export { TraceRecorder, runOnce, type TraceRecorderOptions } from './TraceRecorder.js';
 export type { AgentSpan, AgentTrace, SpanKind } from '../types/trace.js';
-export { SessionWorkingMemory } from './WorkingMemory.js';
 export {
   TextDriver,
   AiSdkModelTurnLoop,
@@ -30,19 +29,6 @@ export {
   type ModelToolCall,
   type ModelToolCallOutcome,
 } from './channels/index.js';
-// Pending-input buffer helpers — required by custom ChannelDriver authors to
-// implement awaitUser the same FIFO-aware way the built-in drivers do (the
-// buffer is an ordered queue since 0.3.13/H3, not a single slot).
-export {
-  setPendingUserInput,
-  consumePendingUserInput,
-  consumeAllPendingUserInput,
-  peekPendingUserInput,
-  hasPendingUserInput,
-} from './channels/index.js';
-// Multimodal user input — `UserInputContent` is the runtime's accepted user-turn
-// shape (text or AI SDK file/image/audio parts). Helpers project to text and
-// transcribe audio so ingress adapters (web/messaging) can build it uniformly.
 export {
   userInputToText,
   mergeUserInputContents,
@@ -50,4 +36,3 @@ export {
   transcribeAudioParts,
   type UserInputContent,
 } from './userInput.js';
-

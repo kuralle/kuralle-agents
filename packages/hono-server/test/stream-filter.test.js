@@ -22,7 +22,6 @@ test('safe filter allows every client-channel type', () => {
     'text-delta',
     'text-end',
     'text-cancel',
-    'conversation-outcome',
     'error',
     'done',
   ]);
@@ -57,7 +56,7 @@ test('custom filter receives the typed envelope', () => {
     streamPart.type === 'text-delta' || streamPart.type === 'tool-call';
   assert.equal(shouldEmit(part('text-delta'), filter), true);
   assert.equal(shouldEmit(part('tool-call'), filter), true);
-  assert.equal(shouldEmit(part('node-enter'), filter), false);
+  assert.equal(shouldEmit(part('handoff'), filter), false);
 });
 
 test('sanitize error strips details without changing the envelope', () => {

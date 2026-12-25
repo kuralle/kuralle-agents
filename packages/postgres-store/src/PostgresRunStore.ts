@@ -224,7 +224,7 @@ export class PostgresRunStore implements RunStore {
       [
         persisted.runId,
         persisted.sessionId,
-        persisted.kind ?? null,
+        'conversation',
         persisted.status,
         null,
         JSON.stringify(persisted),
@@ -262,7 +262,7 @@ export class PostgresRunStore implements RunStore {
         [
           persisted.runId,
           persisted.sessionId,
-          persisted.kind ?? null,
+          'conversation',
           persisted.status,
           null,
           JSON.stringify(persisted),
@@ -351,9 +351,6 @@ export class PostgresRunStore implements RunStore {
     if (filter.status !== undefined) {
       params.push(filter.status);
       clauses.push(`status = $${params.length}`);
-    }
-    if (filter.kind === 'conversation') {
-      clauses.push(`(kind IS NULL OR kind = 'conversation')`);
     }
     if (filter.waitingSignalId !== undefined) {
       params.push(filter.waitingSignalId);

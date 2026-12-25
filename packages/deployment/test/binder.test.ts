@@ -362,19 +362,6 @@ describe('capability resolution', () => {
     })).rejects.toThrow('no tool policy registry is configured');
   });
 
-  it('fails closed with the exact message when the refinement registry is missing', async () => {
-    const artifact = await createArtifact(artifactInput({
-      policies: { refine: { id: 'policies.refine', capability: 'policies.refine', versionRange: '^1.0.0' } },
-    }));
-
-    await expect(bindAgentVersion({
-      version: version(artifact),
-      pin: pin(artifact),
-      runtime: runtime([{ id: 'policies.refine', version: '1.0.0' }]),
-      bindings: bindings(),
-    })).rejects.toThrow('no refinement registry is configured');
-  });
-
   it('fails closed with the exact message when the validation registry is missing', async () => {
     const artifact = await createArtifact(artifactInput({
       policies: { validate: { id: 'policies.validate', capability: 'policies.validate', versionRange: '^1.0.0' } },

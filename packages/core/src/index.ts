@@ -28,28 +28,7 @@ export type { SessionStore } from './session/SessionStore.js';
 export { StaleWriteError } from './session/SessionStore.js';
 export { MemoryStore } from './session/stores/MemoryStore.js';
 export { reviveSession } from './session/utils.js';
-export {
-  DEFAULT_CHANNEL_POLICIES,
-  applyChannelPolicy,
-  getDefaultChannelPolicy,
-  resolveChannelPolicy,
-} from './channels/index.js';
-export type { ChannelPolicy, ChannelPolicyChange, ChannelPolicyResult } from './channels/index.js';
-export { InMemoryConversationStore } from './conversations/index.js';
-export type { ConversationStore } from './conversations/index.js';
 
-export type {
-  ConversationOutcome,
-  ConversationOutcomeMarkedBy,
-  ConversationOutcomeRecord,
-  CsatRecord,
-  MarkOutcomeToolResult,
-} from './outcomes/index.js';
-export { buildMarkOutcomeTool, OUTCOMES_MARK_TOOL_NAME } from './outcomes/index.js';
-
-export { EvalRunner } from './eval/EvalRunner.js';
-export { scoreTurn, aggregateScores } from './eval/scoring.js';
-export type { EvalScenario, EvalTurn, ScenarioScore, TurnScore } from './eval/types.js';
 export {
   simulateConversation,
   createJudge,
@@ -71,30 +50,17 @@ export type {
   SimulationSuiteResult,
   RunSimulationSuiteOptions,
 } from './eval/simulation.js';
-export { SessionWorkingMemory } from './runtime/WorkingMemory.js';
 
 export type {
   AiSdkTool,
   ToolSet,
-  ToolDefinition,
-  ToolWithFiller,
   ToolExecutionOptions,
   ToolExecutionContext,
 } from './tools/Tool.js';
-export { createTool, createToolWithFiller } from './tools/Tool.js';
 export { createHandoffTool, isHandoffResult } from './tools/handoff.js';
 export type { HandoffResult } from './tools/handoff.js';
 export { isFinalResult } from './tools/final.js';
 export type { FinalResult } from './tools/final.js';
-export { createHttpTool } from './tools/http.js';
-export type {
-  HttpToolConfig,
-  HttpToolResult,
-  HttpParam,
-  ParamType,
-  HttpMethod,
-  AuthConfig,
-} from './tools/http.types.js';
 
 export type { SessionTrace } from './types/telemetry.js';
 
@@ -121,19 +87,6 @@ export type { GroundingValidatorOptions } from './capabilities/validators/ground
 
 export { ToolEnforcer, createToolEnforcer } from './guards/ToolEnforcer.js';
 
-export {
-  createDateParser,
-  parseDate,
-  parseDateRange,
-  formatDateForSpeech,
-  formatTimeForSpeech,
-  dateParser,
-  commonDateExpressions,
-} from './utils/index.js';
-export type { DateParserOptions, ParsedDateResult } from './utils/index.js';
-
-export type {
-} from './memory/index.js';
 export { preloadMemoryContext } from './memory/index.js';
 export {
   factsExtractor,
@@ -153,8 +106,6 @@ export type {
 export {
   FilePersistentMemoryStore,
   InMemoryPersistentMemoryStore,
-  RoutedPersistentMemoryStore,
-  TieredPersistentMemoryStore,
   scanMemoryWrite,
   buildMemoryBlockTool,
   buildSearchMemoryTool,
@@ -168,13 +119,8 @@ export {
   isValidBlockKey,
   withOwnerValidation,
   encodeSegment,
-  encodeRedisSegment,
   encodeFileSegment,
   decodeFileSegment,
-} from './memory/index.js';
-export type {
-  RoutedPersistentMemoryStoreConfig,
-  MemoryRouteFn,
 } from './memory/index.js';
 export type {
   Extractor,
@@ -194,7 +140,6 @@ export type { ExtractedValue, ExtractedValueStore } from './memory/index.js';
 export {
   InMemoryExtractedValueStore,
   FileExtractedValueStore,
-  extractedValueStoreConformanceCases,
   runExtractors,
   shouldExtract,
   detectTurnHadToolCalls,
@@ -203,7 +148,6 @@ export {
   DEFAULT_EXTRACTION_TRIGGER,
 } from './memory/index.js';
 export type {
-  ExtractedValueStoreConformanceCase,
   RunExtractorsOptions,
   ExtractionRunResult,
   ExtractionConfig,
@@ -224,7 +168,6 @@ export {
 
 export {
   DEFAULT_CONTEXT_BUDGET,
-  VOICE_CONTEXT_BUDGET,
   computeMessageHistoryBudget,
   truncateToTokenBudget,
   formatMemoryWithBudget,
@@ -282,9 +225,6 @@ export type {
 export type * from './types/index.js';
 
 export type {
-  RefinementCapability,
-  RefineInput,
-  RefineDecision,
   ValidationCapability,
   ValidateInput,
   ValidateDecision,
@@ -339,16 +279,10 @@ export type { Hooks } from './types/hooks.js';
 
 export { defineAgent } from './types/agentConfig.js';
 export { defineTool } from './types/effectTool.js';
-// Control results are the one place a tool returns text the model reads. `__denied` is
-// load-bearing inside core (flow/extraction.ts), so a package producing one must use this
-// helper rather than hand-rolling the shape and drifting from it.
 export { toolDeniedResult, toolErrorResult, type ToolDeniedResult } from './tools/controlResults.js';
 export { fsErrorCode } from './types/filesystem.js';
 export { createFsTool } from './tools/fs/createFsTool.js';
 export type { CreateFsToolOptions, GrepHit } from './tools/fs/createFsTool.js';
-export { createShellTool } from './tools/fs/createShellTool.js';
-export type { CreateShellToolOptions } from './tools/fs/createShellTool.js';
-export type { Shell, ShellResult, ShellExecOptions } from './types/shell.js';
 export {
   SkillsCapability,
   buildSkillBriefing,
@@ -397,8 +331,6 @@ export {
   ToolApprovalDeniedError,
   ToolTimeoutError,
 } from './tools/effect/index.js';
-// `AgentConfig.limits` is public API, so its type has to be reachable — without this an app
-// setting `limits: { maxSteps: 25 }` cannot name the type it is passing.
 export type { Guardrails, Limits } from './types/guardrails.js';
 export type {
   AgentConfig,
@@ -408,13 +340,6 @@ export type {
   AgentWorkspaceResolverContext,
   Instructions,
 } from './types/agentConfig.js';
-/** Find persisted runs this version refuses to resume, so they can be drained before an
- *  upgrade instead of failing under a user mid-conversation. */
-export { findUnresumableRuns } from './runtime/durable/findUnresumableRuns.js';
-export type {
-  UnresumableRun,
-  UnresumableReason,
-} from './runtime/durable/findUnresumableRuns.js';
 export {
   recoverOrphanedRuns,
   sweepDeadlines,
@@ -470,16 +395,10 @@ export type {
   ToolResultPayload,
   ModelCallStartPayload,
   ModelCallEndPayload,
-  FlowEnterPayload,
-  FlowEndPayload,
-  NodeEnterPayload,
-  NodeExitPayload,
-  FlowTransitionPayload,
   HandoffPayload,
   InterruptedPayload,
   HitlInterrupt,
   PausedPayload,
-  ConversationOutcomePayload,
   InteractivePayload,
   TurnEndPayload,
   TurnIncompletePayload,
@@ -530,7 +449,6 @@ export type {
 export type { ChoiceOption, ResolvedSelection } from './types/selection.js';
 export type {
   RunState,
-  RunKind,
   RunStatus,
   RunFilter,
   RunRef,
@@ -543,7 +461,7 @@ export type {
   SessionDurableRuns,
   PersistedRun,
 } from './runtime/durable/types.js';
-export { DURABLE_RUNS_KEY, runKind, runMatchesFilter, toRunRef } from './runtime/durable/types.js';
+export { DURABLE_RUNS_KEY, runMatchesFilter, toRunRef } from './runtime/durable/types.js';
 export type { RunStore, DeleteRunOptions, StepFinalizePatch } from './runtime/durable/RunStore.js';
 export {
   LogConflictError,
@@ -599,13 +517,6 @@ export {
   transcribeAudioParts,
   type UserInputContent,
 } from './runtime/userInput.js';
-export {
-  setPendingUserInput,
-  consumePendingUserInput,
-  consumeAllPendingUserInput,
-  peekPendingUserInput,
-  hasPendingUserInput,
-} from './runtime/channels/inputBuffer.js';
 
 export {
   needsApprovalPolicy,

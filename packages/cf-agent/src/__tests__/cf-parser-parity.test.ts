@@ -59,7 +59,6 @@ describe('Cloudflare parses the canonical Kuralle wire', () => {
     expect(types).toContain('data-kuralle-interactive');
     expect(types).toContain('data-kuralle-safety');
     expect(types).toContain('data-kuralle-handoff');
-    expect(types).toContain('data-kuralle-outcome');
   });
 
   it('drops transient parts from history rather than persisting them', async () => {

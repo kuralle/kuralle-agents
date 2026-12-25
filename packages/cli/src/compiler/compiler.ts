@@ -37,7 +37,7 @@ const ROOT_SLOTS = new Set([
   'subagents',
 ]);
 const FILE_SLOTS = new Set(['instructions.md', 'agent.json', 'policies.ts']);
-const POLICY_EXPORTS = ['input', 'output', 'tool', 'refine', 'validate'] as const;
+const POLICY_EXPORTS = ['input', 'output', 'tool', 'validate'] as const;
 const CREDENTIAL_PATTERNS = [
   /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
   /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b/,

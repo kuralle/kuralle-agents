@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { createMockRuntime } from '@kuralle-agents/core/testing';
-import type { StreamPart, UserInputContent } from '@kuralle-agents/core';
-import { createKuralleChatRouter, createKuralleRouter } from '../src/index.ts';
+import type { UserInputContent } from '@kuralle-agents/core';
+import { createKuralleChatRouter } from '../src/index.ts';
 
 type StreamChunk = { type: string; [key: string]: unknown };
 
@@ -56,7 +56,7 @@ describe('native UIMessageStream default', () => {
       { channel: 'client', type: 'text-start', payload: { id: 't1' } },
       { channel: 'client', type: 'text-delta', payload: { id: 't1', delta: 'Hello' } },
       { channel: 'client', type: 'text-end', payload: { id: 't1' } },
-      { channel: 'internal', type: 'node-enter', payload: { nodeName: 'greet' } },
+      { channel: 'internal', type: 'handoff', payload: { targetAgent: 'billing', reason: 'refund' } },
       { channel: 'client', type: 'done', payload: { sessionId: 'sess-ui' } },
     ]);
 
@@ -76,7 +76,7 @@ describe('native UIMessageStream default', () => {
     expect(chunks.some((c) => c.type === 'text-start')).toBe(true);
     expect(chunks.some((c) => c.type === 'text-delta' && c.delta === 'Hello')).toBe(true);
     expect(chunks.some((c) => c.type === 'text-end')).toBe(true);
-    expect(chunks.some((c) => c.type === 'data-kuralle-node')).toBe(true);
+    expect(chunks.some((c) => c.type === 'data-kuralle-handoff')).toBe(true);
   });
 
   it('concatenates all text parts from the last user message for runtime.run input', async () => {
@@ -164,61 +164,6 @@ describe('native UIMessageStream default', () => {
       expect.objectContaining({
         type: 'done',
         payload: expect.objectContaining({ sessionId: 'sess-raw' }),
-      }),
-    );
-  });
-
-  it('POST /api/flow/sse defaults to native UIMessageStream', async () => {
-    const flowManager = {
-      currentNodeName: 'start',
-      nodeHistory: ['start'],
-      hasEnded: false,
-      collectedData: {},
-      process: async function* (): AsyncGenerator<StreamPart> {
-        yield { channel: 'client', type: 'text-start', payload: { id: 'f1' } };
-        yield { channel: 'client', type: 'text-delta', payload: { id: 'f1', delta: 'flow' } };
-        yield { channel: 'client', type: 'text-end', payload: { id: 'f1' } };
-      },
-    };
-
-    const app = createKuralleRouter({ flowManager, sessionId: 'flow-sess' });
-    const res = await app.request('/api/flow/sse', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        messages: [{ role: 'user', parts: [{ type: 'text', text: 'go' }] }],
-      }),
-    });
-
-    expect(res.status).toBe(200);
-    const chunks = await parseUiMessageSse(await res.text());
-    expect(chunks.some((c) => c.type === 'text-delta' && c.delta === 'flow')).toBe(true);
-  });
-
-  it('POST /api/flow/sse?format=raw returns legacy flow JSON-SSE', async () => {
-    const flowManager = {
-      currentNodeName: 'start',
-      nodeHistory: ['start'],
-      hasEnded: false,
-      collectedData: {},
-      process: async function* (): AsyncGenerator<StreamPart> {
-        yield { channel: 'client', type: 'text-delta', payload: { id: 'f1', delta: 'legacy' } };
-      },
-    };
-
-    const app = createKuralleRouter({ flowManager, sessionId: 'flow-sess' });
-    const res = await app.request('/api/flow/sse?format=raw', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ message: 'go' }),
-    });
-
-    expect(res.status).toBe(200);
-    const parts = await parseRawHarnessSse(await res.text());
-    expect(parts).toContainEqual(
-      expect.objectContaining({
-        type: 'text-delta',
-        payload: expect.objectContaining({ delta: 'legacy' }),
       }),
     );
   });

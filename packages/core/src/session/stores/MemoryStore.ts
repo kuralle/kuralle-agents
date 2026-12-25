@@ -70,9 +70,7 @@ export class MemoryStore implements SessionStore {
 
 function isSessionInWindow(session: Session, window?: SessionListWindow): boolean {
   if (!window?.from && !window?.to) return true;
-  const timestamp = session.metadata?.outcome?.markedAt
-    ? new Date(session.metadata.outcome.markedAt).getTime()
-    : session.updatedAt.getTime();
+  const timestamp = session.updatedAt.getTime();
   if (Number.isNaN(timestamp)) return false;
   if (window.from && timestamp < window.from.getTime()) return false;
   if (window.to && timestamp > window.to.getTime()) return false;

@@ -115,11 +115,6 @@ const REDIS_SAFE = /[A-Za-z0-9._@+~|-]/;
 // Windows, and ':' is a resource fork separator on macOS), so those encode.
 const FILE_SAFE = /[A-Za-z0-9._@+~-]/;
 
-/** Encode one segment of a Redis key. Escapes ':' and anything not allow-listed. */
-export function encodeRedisSegment(part: string): string {
-  return encodeWith(part, REDIS_SAFE);
-}
-
 // Windows resolves these names as devices no matter the extension or directory:
 // `NUL.md` is the null device, so writes are discarded and reads come back
 // empty. Every one of them is a perfectly legal allow-list identifier, and

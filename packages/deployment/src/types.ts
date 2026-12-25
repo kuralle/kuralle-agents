@@ -87,7 +87,6 @@ export interface PolicyArtifact {
   input?: CapabilityReference;
   output?: CapabilityReference;
   tool?: CapabilityReference;
-  refine?: CapabilityReference;
   validate?: CapabilityReference;
 }
 

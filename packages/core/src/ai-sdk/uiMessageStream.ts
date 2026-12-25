@@ -3,21 +3,12 @@ import {
   type UIMessage,
   type UIMessageStreamWriter,
 } from 'ai';
-import type { ConversationOutcome } from '../outcomes/types.js';
 import type { ChoiceOption } from '../types/selection.js';
 import type { StreamPart, StreamPartBase } from '../types/stream.js';
 
 export type KuralleMetadata = { sessionId?: string };
 
 export type KuralleDataParts = {
-  'kuralle-node': { event: 'enter' | 'exit'; node: string };
-  'kuralle-flow': {
-    event: 'enter' | 'transition' | 'end';
-    flow?: string;
-    from?: string;
-    to?: string;
-    reason?: string;
-  };
   'kuralle-handoff': { targetAgent: string; reason?: string };
   'kuralle-interactive': { nodeId: string; prompt: string; options: ChoiceOption[] };
   'kuralle-safety': {
@@ -26,7 +17,6 @@ export type KuralleDataParts = {
     rationale: string;
     userFacingMessage?: string;
   };
-  'kuralle-outcome': { outcome: ConversationOutcome };
   'kuralle-control': {
     event: 'interrupted' | 'paused';
     reason?: string;
@@ -38,37 +28,21 @@ export type KuralleDataParts = {
 
 export type KuralleUIMessage = UIMessage<KuralleMetadata, KuralleDataParts>;
 
-/** An error that the harness has explicitly classified for client delivery. */
 class ClientStreamError extends Error {}
 
-/**
- * Stable, per-turn ids for the data parts that persist into message history.
- *
- * These ids are not decoration — clients reconcile on `(type, id)`. Cloudflare's
- * `applyChunkToParts` updates a part in place when both match and appends a new
- * one when they do not, and the AI SDK's own client does the same. A random id
- * therefore means "always append", so a turn that is re-emitted into an existing
- * message — Cloudflare's chat recovery re-runs `onChatMessage` and appends to
- * the same assistant message — duplicates every handoff, safety block and
- * outcome it had already recorded.
- *
- * Counting per type per stream gives the ordinal of the event within the turn,
- * which is exactly the identity reconciliation wants: the second safety block of
- * a turn is the same logical part on every attempt at that turn.
- */
-function createIdSequence(): (kind: string) => string {
+function createIdSequence(): (prefix: string) => string {
   const counts = new Map<string, number>();
-  return kind => {
-    const next = counts.get(kind) ?? 0;
-    counts.set(kind, next + 1);
-    return `${kind}-${next}`;
+  return (prefix: string) => {
+    const n = (counts.get(prefix) ?? 0) + 1;
+    counts.set(prefix, n);
+    return `${prefix}-${n}`;
   };
 }
 
 function writeHarnessPart(
   part: StreamPart,
   writer: UIMessageStreamWriter<KuralleUIMessage>,
-  nextId: (kind: string) => string,
+  nextId: (prefix: string) => string,
 ): void {
   switch (part.type) {
     case 'text-start':
@@ -78,18 +52,12 @@ function writeHarnessPart(
       writer.write({ type: 'text-delta', id: part.payload.id, delta: part.payload.delta });
       break;
     case 'text-end':
-      writer.write({ type: 'text-end', id: part.payload.id });
-      break;
     case 'text-cancel':
       writer.write({ type: 'text-end', id: part.payload.id });
       break;
     case 'tool-call':
       writer.write({
         type: 'tool-input-available',
-        // Same reasoning as the data-part ids: a random fallback id appends a
-        // duplicate tool part on a re-emitted turn. (It stays unpaired with the
-        // `tool-result` fallback below, which is a pre-existing gap in the
-        // degenerate case where the harness emitted no toolCallId at all.)
         toolCallId: part.payload.toolCallId ?? nextId('tool'),
         toolName: part.payload.toolName,
         input: part.payload.args,
@@ -100,46 +68,6 @@ function writeHarnessPart(
         type: 'tool-output-available',
         toolCallId: part.payload.toolCallId ?? 'unknown',
         output: part.payload.result,
-      });
-      break;
-    case 'node-enter':
-      writer.write({
-        type: 'data-kuralle-node',
-        data: { event: 'enter', node: part.payload.nodeName },
-        transient: true,
-      });
-      break;
-    case 'node-exit':
-      writer.write({
-        type: 'data-kuralle-node',
-        data: { event: 'exit', node: part.payload.nodeName },
-        transient: true,
-      });
-      break;
-    case 'flow-enter':
-      writer.write({
-        type: 'data-kuralle-flow',
-        data: { event: 'enter', flow: part.payload.flow },
-        transient: true,
-      });
-      break;
-    case 'flow-end':
-      writer.write({
-        type: 'data-kuralle-flow',
-        data: {
-          event: 'end',
-          flow: part.payload.flow,
-          reason: part.payload.reason,
-          ...(part.payload.outcome ? { outcome: part.payload.outcome } : {}),
-        },
-        transient: true,
-      });
-      break;
-    case 'flow-transition':
-      writer.write({
-        type: 'data-kuralle-flow',
-        data: { event: 'transition', from: part.payload.from, to: part.payload.to },
-        transient: true,
       });
       break;
     case 'handoff':
@@ -183,13 +111,6 @@ function writeHarnessPart(
         },
       });
       break;
-    case 'conversation-outcome':
-      writer.write({
-        type: 'data-kuralle-outcome',
-        id: nextId('outcome'),
-        data: { outcome: part.payload.outcome },
-      });
-      break;
     case 'interrupted':
       writer.write({
         type: 'data-kuralle-control',
@@ -221,11 +142,6 @@ function writeHarnessPart(
     case 'turn-end':
       break;
     default: {
-      // Client-channel exhaustiveness guard. Internal-channel parts are
-      // deliberately unmapped here — they never reach a UI client. But a new
-      // `client` variant added without a case above would be silently dropped
-      // on the default output path, so pin the residual to internal:
-      // adding a client variant without a case fails this assignment.
       const _internalOnly: StreamPartBase<'internal'> = part;
       void _internalOnly;
     }
@@ -237,9 +153,6 @@ export function harnessToUIMessageStream(
   opts?: { sessionId?: string },
 ): ReadableStream {
   return createUIMessageStream<KuralleUIMessage>({
-    // AI SDK deliberately redacts thrown errors by default. Preserve the
-    // harness's explicit client error contract without leaking unexpected
-    // iterator, adapter, or implementation failures.
     onError: (error) =>
       error instanceof ClientStreamError ? error.message : 'An error occurred.',
     execute: async ({ writer }) => {

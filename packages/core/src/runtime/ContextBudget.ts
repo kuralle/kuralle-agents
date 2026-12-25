@@ -47,17 +47,6 @@ export const DEFAULT_CONTEXT_BUDGET: ContextBudgetConfig = {
   maxBasePromptTokens: 0,
 };
 
-/** Preset for realtime / voice agents — smaller window and allocations for low-latency turns. */
-export const VOICE_CONTEXT_BUDGET: ContextBudgetConfig = {
-  modelContextWindow: 16_000,
-  responseReserve: 1_024,
-  maxAutoRetrieveTokens: 1_000,
-  maxWorkingMemoryTokens: 500,
-  maxExtractionTokens: 500,
-  maxLongTermMemoryTokens: 500,
-  maxBasePromptTokens: 0,
-};
-
 /**
  * Token estimation function. Uses a rough 4:1 character-to-token ratio.
  * Consistent with ContextManager.ts.

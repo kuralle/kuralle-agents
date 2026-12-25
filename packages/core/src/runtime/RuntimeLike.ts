@@ -1,5 +1,4 @@
 import type { AuditListOptions, ConversationAuditEntry } from '../audit/types.js';
-import type { ConversationOutcome, ConversationOutcomeMarkedBy } from '../outcomes/types.js';
 import type { Session } from '../types/session.js';
 import type { SessionStore } from '../session/SessionStore.js';
 import type { TurnHandle } from '../types/stream.js';
@@ -16,15 +15,6 @@ export interface RuntimeLike {
     sessionId: string,
     opts?: AuditListOptions,
   ): Promise<ConversationAuditEntry[]>;
-  markOutcome(
-    sessionId: string,
-    outcome: ConversationOutcome,
-    opts?: { reason?: string; markedBy?: ConversationOutcomeMarkedBy },
-  ): Promise<void>;
   getRun?(runId: string, sessionId?: string): Promise<RunHandle | null>;
   getConversationLength?(sessionId: string): Promise<number>;
-  compressNow?(
-    sessionId: string,
-    opts?: { focusTopic?: string; force?: boolean },
-  ): Promise<Record<string, unknown>>;
 }

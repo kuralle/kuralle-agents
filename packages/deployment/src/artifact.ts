@@ -169,8 +169,8 @@ function toolReference(value: unknown, path: string): ToolReference {
 
 function policies(value: unknown, path: string): PolicyArtifact {
   const policy = record(value, path);
-  exactKeys(policy, [], ['input', 'output', 'tool', 'refine', 'validate'], path);
-  for (const key of ['input', 'output', 'tool', 'refine', 'validate'] as const) {
+  exactKeys(policy, [], ['input', 'output', 'tool', 'validate'], path);
+  for (const key of ['input', 'output', 'tool', 'validate'] as const) {
     if (policy[key] !== undefined) capabilityReference(policy[key], `${path}.${key}`);
   }
   return value as PolicyArtifact;

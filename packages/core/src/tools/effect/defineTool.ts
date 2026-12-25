@@ -22,10 +22,6 @@ export function defineTool<
   interruptible?: boolean;
   interim?: string;
   interimAfterMs?: number;
-  /** @deprecated Use `interim`. */
-  filler?: string;
-  /** @deprecated Use `interimAfterMs`. */
-  estimatedDurationMs?: number;
   timeoutMs?: number;
   replay?: boolean;
   /** Retry a pending journal entry only when the service deduplicates effectKey or the call is read-only. */
@@ -59,8 +55,8 @@ export function defineTool<
     output: config.output,
     needsApproval: config.needsApproval,
     interruptible: config.interruptible,
-    interim: config.interim ?? config.filler,
-    interimAfterMs: config.interimAfterMs ?? config.estimatedDurationMs,
+    interim: config.interim,
+    interimAfterMs: config.interimAfterMs,
     timeoutMs: config.timeoutMs,
     replay: config.replay,
     retryPending: config.retryPending,

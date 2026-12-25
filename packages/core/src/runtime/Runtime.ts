@@ -8,15 +8,13 @@ import type { SessionStore } from '../session/SessionStore.js';
 import type { AuditListOptions, ConversationAuditEntry } from '../audit/types.js';
 import { filterAuditEntries } from '../audit/filterAuditEntries.js';
 import type { AgentConfig } from '../types/agentConfig.js';
-import type { ChannelDriver } from '../types/channel.js';
+import type { ChannelDriver, TurnResult } from '../types/channel.js';
 import type { Hooks } from '../types/hooks.js';
-import type { Tool, AnyTool } from '../types/effectTool.js';
-import type { TurnResult } from '../types/channel.js';
+import type { AnyTool } from '../types/effectTool.js';
 import type { StreamPart, TurnHandle } from '../types/stream.js';
-import { runKind, type InterruptRequest, type RunKind, type RunState, type SignalDelivery } from './durable/types.js';
+import type { InterruptRequest, RunState, SignalDelivery } from './durable/types.js';
 import type { ResolvedSelection } from '../types/selection.js';
-import type { ConversationOutcome, ConversationOutcomeMarkedBy } from '../outcomes/types.js';
-import type { DeploymentTraceContext } from '../types/trace.js';
+import type { DeploymentTraceContext, AgentSpan, AgentTrace } from '../types/trace.js';
 import { MemoryStore } from '../session/stores/MemoryStore.js';
 import { TextDriver } from './channels/TextDriver.js';
 import { contextFromSnapshot } from './ctx.js';
@@ -32,13 +30,12 @@ import { isHandoffOscillating } from './handoffOscillation.js';
 import { applyHandoffContinuation } from './handoffContinuation.js';
 import { isDegradableRuntimeError, SAFE_DEGRADED_MESSAGE } from './degrade.js';
 import type { classifyHostTarget } from './select.js';
-import { openRun, resolveRunStore, resolveTargetRunId, type OpenRunResult } from './openRun.js';
+import { openRun, resolveRunStore, type OpenRunResult } from './openRun.js';
 import { buildProcedureTools, renderProcedureCatalog } from '../harness/procedure.js';
 import { closeRun } from './closeRun.js';
 import type { RunStore } from './durable/RunStore.js';
 import { loadRecordedSteps } from './durable/replay.js';
 import { DEFAULT_RUN_LEASE_TTL_MS, wrapWithRunLease } from './durable/runLease.js';
-import { markSessionOutcome } from './outcomeMarking.js';
 import { resolveAgentPolicies } from './policies/resolvePolicies.js';
 import type { KnowledgeProviderConfig } from '../types/knowledge.js';
 import {
@@ -46,6 +43,7 @@ import {
   buildKnowledgeProvider,
   buildMemoryService,
 } from './grounding/index.js';
+import type { KnowledgeProvider } from './KnowledgeProvider.js';
 import type { PersistentMemoryStore } from '../memory/blocks/types.js';
 import { validateExtractorList } from '../memory/extract/defineExtractor.js';
 import { resolveExtractionConfig } from '../memory/extract/trigger.js';
@@ -56,7 +54,6 @@ import type { ExtractedValueStore } from '../memory/extract/store.js';
 import type { Extractor } from '../memory/extract/types.js';
 import { valueHash } from './durable/idempotency.js';
 import { TurnCoordinator } from './TurnCoordinator.js';
-import { SessionMutex } from './SessionMutex.js';
 import { compactMessages, type CompactionConfig } from './compaction.js';
 import {
   readLastPromptTokens,
@@ -65,47 +62,32 @@ import {
   resetTurnPeakPromptTokens,
 } from './turnTokenUsage.js';
 import { isContextOverflowError, recoverFromContextOverflow } from './contextOverflow.js';
-import { projectGoalsPromptFromState, updateGoalsFromTurn } from './goals.js';
 import type { RunContext } from '../types/run-context.js';
 import type { EscalationConfig, EscalationOutcome, EscalationReason } from '../escalation/types.js';
-import {
-  buildEscalationRequest,
-  recordEscalationOutcome,
-  ESCALATION_NOTIFIED_KEY,
-} from '../escalation/escalation.js';
+import { buildEscalationRequest, recordEscalationOutcome } from '../escalation/escalation.js';
 import type { WakeOptions } from '../scheduler/index.js';
 import type { HandoffInputFilter } from './handoffFilters.js';
-import { runOnce as recordRunOnce } from './TraceRecorder.js';
-import { TraceRecorder } from './TraceRecorder.js';
-import type { AgentSpan, AgentTrace } from '../types/trace.js';
-import { ensureAiSdkTelemetryRegistered, resolveAiSdkTelemetryOptions, type AiSdkTelemetryConfig } from '../telemetry/aiSdkOtel.js';
+import { runOnce as recordRunOnce, TraceRecorder } from './TraceRecorder.js';
+import {
+  ensureAiSdkTelemetryRegistered,
+  resolveAiSdkTelemetryOptions,
+  type AiSdkTelemetryConfig,
+} from '../telemetry/aiSdkOtel.js';
 import { MemoryTraceStore } from '../tracing/MemoryTraceStore.js';
 import { mutateSessionWithRetry } from '../session/utils.js';
 import { isTraceStore, type TraceSink, type TraceStore } from '../tracing/TraceStore.js';
 import { runHookSafely } from './runHookSafely.js';
 import { addSystemNote, readSystemNote, removeSystemNote } from './systemNotes.js';
-import { loadSanitizedRunState, sanitizeSessionMessages } from './stripSystemRoleMessages.js';
 import { renderSkillCatalogPrompt, SKILL_CATALOG_NOTE_TAG } from '../skills/skillCatalog.js';
 import { needsApprovalPolicy, composePolicies, type Policy } from './policies/toolPolicy.js';
-import {
-  skillRestrictionPolicy,
-  type SkillActivation,
-} from '../skills/skillActivation.js';
-import { withInternalState, readInternalState } from './internalRunState.js';
-/**
- * What the user is told when the run hands off to a human and the app has not configured an
- * escalation handler to say something better. Silence is the wrong default: an escalation
- * that emits no text is indistinguishable from the agent having crashed.
- */
+import { skillRestrictionPolicy, type SkillActivation } from '../skills/skillActivation.js';
+import { withInternalState } from './internalRunState.js';
+
+/** Emitted when handing off to a human and no assistant text was already streamed. */
 export const HANDOFF_TO_HUMAN_MESSAGE =
   "I'm bringing a colleague into this — they'll pick it up from here.";
 
-/**
- * What the user is told on any turn that arrives WHILE a run is already held for a human.
- * The agent does not re-run for these turns — without a live `kuralle resume` the session
- * would otherwise re-escalate every message regardless of topic. Distinct from
- * `HANDOFF_TO_HUMAN_MESSAGE`, which is the one-time notice emitted on the escalating turn.
- */
+/** Emitted on any turn that arrives while a run is parked waiting for a human. */
 export const HELD_FOR_HUMAN_MESSAGE =
   "A colleague is already handling this — I'll pick it back up as soon as they're done.";
 
@@ -121,7 +103,6 @@ export interface HarnessConfig {
   coordinator?: TurnCoordinator;
   agents: AgentConfig[];
   defaultAgentId: string;
-  /** Default channel driver for every run. `RunOptions.driver` overrides it per call. */
   driver?: ChannelDriver;
   sessionStore?: SessionStore;
   defaultModel?: LanguageModel;
@@ -131,53 +112,15 @@ export interface HarnessConfig {
   hostClassify?: typeof classifyHostTarget;
   tools?: Record<string, AnyTool>;
   knowledge?: KnowledgeProviderConfig;
-  /** Default store for `agent.memory.workingMemory` when `workingMemory.store` is omitted. */
   defaultWorkingMemoryStore?: PersistentMemoryStore;
-  /** Default store for `agent.memory.extract` when no per-agent store is configured. */
   extractedValueStore?: ExtractedValueStore;
-  /**
-   * Optional AI SDK transcription model. When set, inbound audio file parts (voice
-   * notes) are transcribed to text before the model turn — so voice input works on
-   * text-only models. When omitted, audio parts pass through to audio-capable models.
-   */
   transcriptionModel?: TranscriptionModel;
-  /**
-   * Automatic history compaction. When set, the runtime summarizes older
-   * messages into one system note after any turn whose history exceeds
-   * `triggerTokens` (off the user's latency path), and force-compacts once as
-   * the retry step after a provider context-overflow error.
-   */
   compaction?: CompactionConfig;
-  /**
-   * Escalation-to-human pipeline. When set, any escalation — a terminal
-   * handoff (`handoffs: ['human']`, validator `escalate` decision, host
-   * control) or a flow `escalate()` pause — builds an `EscalationRequest`
-   * (state snapshot + recent messages + optional LLM handoff brief) and
-   * invokes the handler. Resume with `runtime.resumeFromEscalation()`.
-   */
   escalation?: EscalationConfig;
-  /** Default handoff input filter when a route does not define `filter`. */
   handoffInputFilter?: HandoffInputFilter;
-  /**
-   * Silent handoff (default `true`). A transfer between agents reads as one
-   * continuous assistant: the transfer is a silent control tool call, and the
-   * target is given a continuation directive so it does not greet or
-   * re-introduce itself. Set `false` for an explicit visible transfer (the
-   * target follows its own instructions, e.g. "Bill here").
-   */
+  /** Silent handoff (default `true`): target receives a continuation directive. */
   silentHandoff?: boolean;
-  /**
-   * Structured goal/thread tracking (G5). When enabled, a cheap control-model
-   * pass at turn end patches `session.workingMemory.__goals` and open threads
-   * are projected into the next turn's prompt. Default off — opt-in cost/latency.
-   */
-  trackGoals?: boolean;
-  /**
-   * Default decision for every tool call, when the agent does not supply its own.
-   * Omitted, tools honour `needsApproval` exactly as before.
-   */
   policy?: Policy;
-  /** Read-only observability, configured independently from durable session state. */
   tracing?: TracingConfig;
   aiSdkTelemetry?: AiSdkTelemetryConfig | boolean;
   runStore?: RunStore;
@@ -186,46 +129,26 @@ export interface HarnessConfig {
 
 export interface RunOptions {
   sessionId?: string;
-  /** The user turn: plain text, or AI SDK multimodal content (text + file/image/audio parts). */
   input?: UserInputContent;
   selection?: ResolvedSelection;
-  /**
-   * Agent-initiated (proactive) turn — mutually exclusive with `input`. The
-   * runtime appends a wake note instead of a user message and runs the normal
-   * loop: free-conversation agents proactively re-engage; an active flow
-   * re-prompts its current step. Schedule wakes with `createWakeJobRunner`.
-   */
   wake?: WakeOptions;
   userId?: string;
   agentId?: string;
   seedMessages?: ModelMessage[];
   historyDelta?: ModelMessage[];
-  /**
-   * Caller-supplied instructions merged into the system prompt via a run-lifetime
-   * system note — never pushed into the model message array.
-   */
   callerInstructions?: string;
   driver?: ChannelDriver;
-  /**
-   * Address an existing run in this session. Unknown and cross-session values
-   * fail closed. Omit to open the session's conversation run.
-   */
   runId?: string;
-  kind?: RunKind;
   signalDelivery?: SignalDelivery;
-  /** Stable key for this inbound user message; duplicate webhook retries are ignored (H2). */
   idempotencyKey?: string;
-  /** ID of a pending conversation input to interrupt. Supply a fresh idempotencyKey for this correction. */
   supersedes?: string;
   abortSignal?: AbortSignal;
-  /** Immutable release identity already authorized and pinned by the deployment host. */
   deployment?: DeploymentTraceContext;
 }
 
 export interface RunHandle {
   runId: string;
   sessionId: string;
-  kind: RunKind;
   status: RunState['status'];
   activeAgentId: string;
   waitingFor?: InterruptRequest;
@@ -253,13 +176,8 @@ export class Runtime {
   constructor(private readonly config: HarnessConfig) {
     this.coordinator = config.coordinator ?? new TurnCoordinator();
     this.agentsById = indexAgents(config.agents);
-    // Defence in depth: `defineAgent` validates `memory.extract` for callers that use it, but
-    // the runtime also accepts raw `AgentConfig` literals (e.g. from a deployment binder) that
-    // never went through `defineAgent` — validate again here so those configs fail fast too.
     for (const agent of this.agentsById.values()) {
-      if (agent.memory?.extract) {
-        validateExtractorList(agent.memory.extract);
-      }
+      if (agent.memory?.extract) validateExtractorList(agent.memory.extract);
     }
     this.sessionStore = config.sessionStore ?? new MemoryStore();
     this.defaultModel = config.defaultModel;
@@ -268,9 +186,10 @@ export class Runtime {
     this.hooks = config.hooks;
     const configuredSinks = config.tracing?.sinks ?? [];
     const configuredStore = config.tracing?.store ?? configuredSinks.find(isTraceStore);
-    this.traceStore = config.tracing?.enabled === false
-      ? undefined
-      : configuredStore ?? new MemoryTraceStore();
+    this.traceStore =
+      config.tracing?.enabled === false
+        ? undefined
+        : (configuredStore ?? new MemoryTraceStore());
     this.traceSinks = this.traceStore
       ? [this.traceStore, ...configuredSinks.filter((sink) => sink !== this.traceStore)]
       : [];
@@ -297,11 +216,19 @@ export class Runtime {
           onSpan: (span) => this.writeSpan(span),
         })
       : undefined;
-    const delivery = opts.idempotencyKey && opts.input !== undefined && !opts.signalDelivery
-      ? { key: opts.idempotencyKey, requestHash: valueHash({
-          user: opts.userId, agent: opts.agentId, selection: opts.selection, input: opts.input,
-        }) }
-      : undefined;
+    const delivery =
+      opts.idempotencyKey && opts.input !== undefined && !opts.signalDelivery
+        ? {
+            key: opts.idempotencyKey,
+            requestHash: valueHash({
+              user: opts.userId,
+              agent: opts.agentId,
+              selection: opts.selection,
+              input: opts.input,
+            }),
+          }
+        : undefined;
+
     const bus = createEventBus();
     const abortController = new AbortController();
     const cancel = () => abortController.abort(opts.abortSignal?.reason);
@@ -327,29 +254,15 @@ export class Runtime {
     void runIdPromise.catch(() => undefined);
 
     const execute = async (opened: OpenRunResult): Promise<TurnResult> => {
-      let runCtx!: import('../types/run-context.js').RunContext;
-      // Whether the user has been told anything at all this turn. A terminal handoff with
-      // no escalation handler configured used to emit zero text — seven consecutive turns
-      // were observed producing empty output while silently firing transfer_to_agent, which
-      // is indistinguishable from an outage.
+      let runCtx!: RunContext;
       let sawUserText = false;
-      // Handoff targets already announced this turn. `hostLoop` emits a handoff part when
-      // the transfer control tool fires, and the terminal branch below emits one too —
-      // but only SOME terminal handoffs come through hostLoop's control path (a validator
-      // escalate does not), so neither emitter can be deleted. Deduplicate instead: the
-      // double emit produced a spurious `human -> human` self-edge in the trace, because
-      // by the second emit the recorder's current agent was already the target.
       const announcedHandoffs = new Set<string>();
-      // Same shape as the handoff dedupe above, for the same reason. A failure is announced by
-      // every layer that catches it on the way up: ConversationLoop sees the model stream's
-      // error part and emits before rethrowing, and speakGated's catch emits again as the throw
-      // unwinds past it. Neither emitter can be deleted — each is the only announcement for
-      // failures that originate in its own path — so the funnel they share drops the repeat.
-      // One failure produced two identical `error` parts in the log, and a first-run TUI session
-      // with no API key showed the provider's message twice.
       const announcedErrors = new Set<string>();
+
       const emit = (part: StreamPart) => {
-        if (abortController.signal.aborted && part.channel === 'client' && part.type !== 'done') return;
+        if (abortController.signal.aborted && part.channel === 'client' && part.type !== 'done') {
+          return;
+        }
         if (part.type === 'error') {
           if (announcedErrors.has(part.payload.error)) return;
           announcedErrors.add(part.payload.error);
@@ -359,7 +272,6 @@ export class Runtime {
         recorder?.record(part);
         if (part.type === 'done') this.flushTraceSinks();
         bus.emit(part);
-        // Append outlives the turn bus — background work (e.g. non-blocking extraction) emits after done closes it.
         const pendingLog = this.config.eventLog?.append(
           sessionId,
           [scrubSecrets(part)],
@@ -370,65 +282,17 @@ export class Runtime {
       };
 
       const turnMessageBaseline = opened.runState.messages.length;
-      // `appendConversationAudit` writes into the live session during the turn.
-      // Stores with a dedicated audit log need only the entries created by this
-      // turn, not the complete inline history loaded with the session.
       const auditBaseline = opened.session.metadata?.audit?.length ?? 0;
       recorder?.setInitiatingAgent(opened.agent.id, opened.acceptedInput);
 
-      const policies = resolveAgentPolicies(opened.agent);
       const knowledgeProvider = this.config.knowledge
         ? buildKnowledgeProvider(this.config.knowledge)
         : undefined;
-      const openingSurface = await buildAgentToolSurface(opened.agent, opened.session, {
-        configTools: this.config.tools,
-        knowledgeProvider,
-        defaultWorkingMemoryStore: this.config.defaultWorkingMemoryStore,
-        extractedValueStore: this.extractedValueStore,
-        resolvedSkillCache: readResolvedSkillsCache(opened.runState.state, opened.agent.id),
-      });
-      if (openingSurface.skillContentHash) {
-        recorder?.recordSkillSnapshot(opened.agent.id, openingSurface.skillContentHash);
-      }
-
       const freshRunState = opened.runState;
-      const openingProcedures = opened.agent.procedures ?? [];
-      const openingProcedureTools = openingProcedures.length
-        ? buildProcedureTools(openingProcedures, () => freshRunState.state)
-        : {};
-      const toolExecutor = new CoreToolExecutor({
-        tools: { ...openingSurface.executorTools, ...openingProcedureTools },
-        enforcer: policies.enforcer,
-        agentId: opened.agent.id,
-        onInterim: (message) => {
-          const id = globalThis.crypto.randomUUID();
-          emit({ channel: 'client', type: 'text-start', payload: { id } });
-          emit({ channel: 'client', type: 'text-delta', payload: { id, delta: message } });
-          emit({ channel: 'client', type: 'text-end', payload: { id } });
-        },
-        onChunk: (chunk, toolName, toolCallId) => {
-          emit({
-            channel: 'internal',
-            type: 'tool-result',
-            payload: { toolName, result: chunk, toolCallId, preliminary: true },
-          });
-        },
-      });
-      const steps = opened.newRun ? [] : await loadRecordedSteps(opened.runStore, freshRunState.runId);
-      // Persist a freshly-resolved SkillResolver snapshot immediately (not deferred to some
-      // later save in the turn) so "once per session" holds even for a turn that never hits
-      // another `putRunState` call. A cache-hit (nothing changed) skips the write.
-      if (openingSurface.resolvedSkillSnapshot) {
-        const changed = mergeResolvedSkills(
-          freshRunState.state,
-          opened.agent.id,
-          openingSurface.resolvedSkillSnapshot,
-        );
-        if (changed) {
-          freshRunState.updatedAt = Date.now();
-          await opened.runStore.putRunState(freshRunState);
-        }
-      }
+      const steps = opened.newRun
+        ? []
+        : await loadRecordedSteps(opened.runStore, freshRunState.runId);
+
       if (
         opts.signalDelivery &&
         !steps.some((step) => step.signalId === opts.signalDelivery!.signalId)
@@ -445,78 +309,47 @@ export class Runtime {
           );
         }
       }
-      // Snapshot cumulative token usage as this turn opens, so the trace can report
-      // THIS turn's consumption (delta), not the running session total (see the
-      // per-turn scope requirement in the observability guide).
+
       const usageBaseline = readCumulativeUsage(freshRunState.state);
       resetTurnPeakPromptTokens(freshRunState.state);
-
-      // A run parked on a terminal-handoff escalation (status 'paused' with NO `waitingFor`)
-      // is held for a human until `resumeFromEscalation`. It must not re-run the agent —
-      // without this gate every later turn re-escalated, recycling the prior escalation's
-      // reason even for unrelated messages. `waitingFor` is the discriminator: suspend and
-      // approval waits also set status 'paused' but DO set `waitingFor` and resume by
-      // signal; gating those would hang every approval and every suspended tool.
       const heldForHuman = freshRunState.status === 'paused' && !freshRunState.waitingFor;
 
-      const model = opened.agent.model ?? this.defaultModel;
-      if (!model) {
+      const skillActivations: SkillActivation[] = [];
+      const openingModel = opened.agent.model ?? this.defaultModel;
+      if (!openingModel) {
         throw new Error('Runtime requires agent.model or config.defaultModel');
       }
 
-      const skillActivations: SkillActivation[] = [];
-
       runCtx = contextFromSnapshot({
-        policy: composePolicies(
-          skillRestrictionPolicy(() => skillActivations),
-          opened.agent.policy ?? this.config.policy ?? needsApprovalPolicy,
-        ),
+        policy: needsApprovalPolicy,
         skillActivations,
-        skillMetaByName: openingSurface.skillMetaByName,
-        skillCatalog: openingSurface.skillCatalog,
         session: opened.session,
         runState: freshRunState,
         runStore: opened.runStore,
         steps,
-        toolExecutor,
-        model,
-        controlModel: opened.agent.controlModel ?? model,
+        toolExecutor: new CoreToolExecutor({ tools: {}, agentId: opened.agent.id }),
+        model: openingModel,
+        controlModel: opened.agent.controlModel ?? openingModel,
         abortSignal: abortController.signal,
         emit,
-        validationPolicies: policies.validationPolicies,
-        outputProcessors: policies.outputProcessors,
-        limits: policies.limits,
-        autoRetrieve: knowledgeProvider
-          ? buildAutoRetrieveProvider(knowledgeProvider, opened.agent)
-          : undefined,
-        memoryService: buildMemoryService(opened.agent, this.extractedValueStore),
-        fs: openingSurface.resolvedWorkspace?.fs,
-        getSkill: openingSurface.getSkill,
         signalDelivery: opts.signalDelivery,
         telemetry: this.telemetry,
       });
-
       runCtx.retrievalCache = knowledgeProvider?.createSessionCache();
-      runCtx.baseInstructions = opened.agent.instructions;
-      runCtx.globalTools = openingSurface.globalTools;
-      runCtx.agentTools = opened.agent.tools ?? {};
-      runCtx.procedures = openingProcedures;
-      runCtx.procedureTools = openingProcedureTools;
-      runCtx.procedureCatalog = renderProcedureCatalog(openingProcedures) || undefined;
-      let activeAgent = opened.agent;
-      runCtx.skillPrompt = openingSurface.skillPrompt;
-      restoreLiveSkillCatalog(openingSurface.skillCatalog, freshRunState.state);
-      runCtx.workingMemoryPrompt = appendGoalsPrompt(
-        openingSurface.workingMemoryPrompt,
-        opened.session.workingMemory,
-      );
-      runCtx.workingMemoryTools = openingSurface.workingMemoryTools;
+
+      let activeAgent = await this.bindAgentSurface({
+        agent: opened.agent,
+        runCtx,
+        knowledgeProvider,
+        recorder,
+        emit,
+        isHandoff: false,
+      });
 
       let blocked = opened.blocked;
       if (!blocked) {
         await runCtx.resumePendingInterrupt();
       }
-
       await runHookSafely('onStart', () => this.hooks?.onStart?.(runCtx));
 
       if (opts.wake) {
@@ -524,305 +357,164 @@ export class Runtime {
       }
 
       const driver = opts.driver ?? this.config.driver ?? new TextDriver();
-
       let loopResult: HostLoopResult = { kind: 'turnComplete' };
       let handoffCount = 0;
-      let terminalOutcome: ConversationOutcome | undefined;
-
+      let ended = false;
+      let endReason: string | undefined;
       let overflowRetried = false;
 
       try {
         if (blocked) {
           announceInputBlock(runCtx, blocked);
         } else if (heldForHuman) {
-          // Mirror the degraded-turn shape so TurnHandle consumers see a normal text +
-          // `done` and do not hang: the hold message streams once, the turn is persisted,
-          // and the existing `finally` emits `done` and runs closeRun. The agent never runs.
-          const heldId = crypto.randomUUID();
-          emit({ channel: 'client', type: 'text-start', payload: { id: heldId } });
-          emit({ channel: 'client', type: 'text-delta', payload: { id: heldId, delta: HELD_FOR_HUMAN_MESSAGE } });
-          emit({ channel: 'client', type: 'text-end', payload: { id: heldId } });
+          emitTextMessage(emit, HELD_FOR_HUMAN_MESSAGE);
           runCtx.runState.messages = [
             ...runCtx.runState.messages,
             { role: 'assistant', content: HELD_FOR_HUMAN_MESSAGE },
           ];
           await runCtx.runStore.putRunState(runCtx.runState);
-          // NOT a terminal outcome: the run stays `paused` (closeRun only flips to
-          // `finished` when terminalOutcome is set). Setting it would both break the
-          // hold — the next turn would no longer see `paused` — and trip a stale-version
-          // outcome mark across multi-turn sessions.
           loopResult = { kind: 'ended', reason: 'held_for_human' };
         } else {
-        turnLoop: for (;;) {
-          try {
-            loopResult = await hostLoop({
-              agent: activeAgent,
-              run: runCtx.runState,
-              driver,
-              ctx: runCtx,
-              classify: this.config.hostClassify,
-            });
-          } catch (error) {
-            if (!overflowRetried && this.config.compaction && isContextOverflowError(error)) {
-              overflowRetried = true;
-              await this.recoverFromOverflow(runCtx, activeAgent, emit);
-              continue turnLoop;
-            }
-            throw error;
-          }
-
-          if (loopResult.kind === 'handoff') {
-            if (this.terminalHandoffTargets.has(loopResult.to)) {
-              // This emit is load-bearing for TERMINAL targets specifically. A terminal
-              // handoff breaks out of the loop here, before hostLoop's own emit and before
-              // handoffHistory is appended — so this is the only handoff part a client ever
-              // sees for an escalation. Removing it as "redundant" silently produced zero
-              // handoff parts for every escalation; escalation.test.ts catches it.
-              //
-              // The self-edge seen live (handoff human->human, two spans on one turn) is a
-              // real but SEPARATE defect on the non-terminal path — fix it there, not by
-              // deleting this.
-              if (!announcedHandoffs.has(loopResult.to)) {
-                emit({
-                  channel: 'internal',
-                  type: 'handoff',
-                  payload: { targetAgent: loopResult.to, reason: loopResult.reason },
-                });
+          turnLoop: for (;;) {
+            try {
+              loopResult = await hostLoop({
+                agent: activeAgent,
+                run: runCtx.runState,
+                driver,
+                ctx: runCtx,
+                classify: this.config.hostClassify,
+              });
+            } catch (error) {
+              if (!overflowRetried && this.config.compaction && isContextOverflowError(error)) {
+                overflowRetried = true;
+                await this.recoverFromOverflow(runCtx, activeAgent, emit);
+                continue turnLoop;
               }
-              // Record the terminal handoff in handoffHistory. This branch used to `break`
-              // before the non-terminal push below, so the array stayed empty and
-              // isHandoffOscillating could never see repeated escalations. The oscillation
-              // check only runs on the non-terminal branch and only counts consecutive
-              // same-pair hops, so appending `agent -> human` here cannot trip a false
-              // oscillation on a later legitimate handoff to a different target.
+              throw error;
+            }
+
+            if (loopResult.kind === 'handoff') {
+              if (this.terminalHandoffTargets.has(loopResult.to)) {
+                if (!announcedHandoffs.has(loopResult.to)) {
+                  emit({
+                    channel: 'internal',
+                    type: 'handoff',
+                    payload: { targetAgent: loopResult.to, reason: loopResult.reason },
+                  });
+                }
+                opened.session.handoffHistory.push({
+                  from: runCtx.runState.activeAgentId,
+                  to: loopResult.to,
+                  reason: loopResult.reason ?? 'handoff',
+                  timestamp: new Date(),
+                });
+                runCtx.runState.status = 'paused';
+                if (!sawUserText) {
+                  emitTextMessage(emit, HANDOFF_TO_HUMAN_MESSAGE);
+                  runCtx.runState.messages = [
+                    ...runCtx.runState.messages,
+                    { role: 'assistant', content: HANDOFF_TO_HUMAN_MESSAGE },
+                  ];
+                }
+                await runCtx.runStore.putRunState(runCtx.runState);
+                await this.dispatchEscalation(
+                  runCtx,
+                  activeAgent,
+                  { reason: loopResult.reason ?? 'handoff_to_human', category: loopResult.category },
+                  emit,
+                );
+                break;
+              }
+
+              handoffCount += 1;
+              if (handoffCount > this.maxHandoffs) {
+                throw new Error(`maxHandoffs exceeded (${this.maxHandoffs})`);
+              }
+              if (
+                isHandoffOscillating(
+                  opened.session.handoffHistory,
+                  runCtx.runState.activeAgentId,
+                  loopResult.to,
+                  this.maxHandoffs + 1,
+                )
+              ) {
+                throw new Error(
+                  `Handoff oscillation detected between "${runCtx.runState.activeAgentId}" and "${loopResult.to}"`,
+                );
+              }
+
+              const target = this.agentsById.get(loopResult.to);
+              if (!target) {
+                throw new Error(`Handoff target agent not found: ${loopResult.to}`);
+              }
+
               opened.session.handoffHistory.push({
                 from: runCtx.runState.activeAgentId,
                 to: loopResult.to,
                 reason: loopResult.reason ?? 'handoff',
                 timestamp: new Date(),
               });
-              runCtx.runState.status = 'paused';
-              // Never hand off in silence. dispatchEscalation returns immediately when no
-              // escalation handler is configured, so without this the turn ends with no
-              // assistant text at all and the user cannot tell an escalation from a crash.
-              if (!sawUserText) {
-                const handoffId = crypto.randomUUID();
-                emit({ channel: 'client', type: 'text-start', payload: { id: handoffId } });
-                emit({
-                  channel: 'client',
-                  type: 'text-delta',
-                  payload: { id: handoffId, delta: HANDOFF_TO_HUMAN_MESSAGE },
+
+              const handoffTarget = loopResult.to;
+              const routeFilter = activeAgent.routes?.find(
+                (r) => r.agent === handoffTarget,
+              )?.filter;
+              const inputFilter = routeFilter ?? this.config.handoffInputFilter;
+              if (inputFilter) {
+                const filtered = await inputFilter({
+                  messages: runCtx.runState.messages,
+                  workingMemory: runCtx.session.workingMemory,
+                  sourceAgentId: runCtx.runState.activeAgentId,
+                  targetAgentId: loopResult.to,
+                  reason: loopResult.reason,
                 });
-                emit({ channel: 'client', type: 'text-end', payload: { id: handoffId } });
-                runCtx.runState.messages = [
-                  ...runCtx.runState.messages,
-                  { role: 'assistant', content: HANDOFF_TO_HUMAN_MESSAGE },
-                ];
+                runCtx.runState.messages = filtered.messages;
+                runCtx.session.workingMemory = filtered.workingMemory;
               }
-              await runCtx.runStore.putRunState(runCtx.runState);
-              await this.dispatchEscalation(
+
+              runCtx.runState.activeAgentId = loopResult.to;
+              if (opened.hasInput) {
+                blocked = await admitInput(
+                  target,
+                  runCtx.session,
+                  runCtx.runState.messages,
+                  runCtx.abortSignal,
+                  runCtx.telemetry,
+                );
+                if (blocked) {
+                  announceInputBlock(runCtx, blocked);
+                  break;
+                }
+              }
+
+              activeAgent = await this.bindAgentSurface({
+                agent: target,
                 runCtx,
-                activeAgent,
-                { reason: loopResult.reason ?? 'handoff_to_human', category: loopResult.category },
+                knowledgeProvider,
+                recorder,
                 emit,
-                { setLatch: false },
-              );
-              break;
-            }
-
-            handoffCount += 1;
-            if (handoffCount > this.maxHandoffs) {
-              throw new Error(`maxHandoffs exceeded (${this.maxHandoffs})`);
-            }
-
-            // Cross-turn ping-pong safeguard (handoffCount resets each turn, so it
-            // can't catch A↔B oscillation spread across turns). This is a bound
-            // ABOVE maxHandoffs: within-run runaway is caught by the maxHandoffs
-            // check above; oscillation only fires for same-pair accumulation in the
-            // persisted handoffHistory beyond that, so it never pre-empts maxHandoffs.
-            if (
-              isHandoffOscillating(
-                opened.session.handoffHistory,
-                runCtx.runState.activeAgentId,
-                loopResult.to,
-                this.maxHandoffs + 1,
-              )
-            ) {
-              throw new Error(
-                `Handoff oscillation detected between "${runCtx.runState.activeAgentId}" and "${loopResult.to}"`,
-              );
-            }
-
-            const target = this.agentsById.get(loopResult.to);
-            if (!target) {
-              throw new Error(`Handoff target agent not found: ${loopResult.to}`);
-            }
-
-            opened.session.handoffHistory.push({
-              from: runCtx.runState.activeAgentId,
-              to: loopResult.to,
-              reason: loopResult.reason ?? 'handoff',
-              timestamp: new Date(),
-            });
-
-            const handoffTarget = loopResult.to;
-            const routeFilter = activeAgent.routes?.find((r) => r.agent === handoffTarget)?.filter;
-            const inputFilter = routeFilter ?? this.config.handoffInputFilter;
-            if (inputFilter) {
-              const filtered = await inputFilter({
-                messages: runCtx.runState.messages,
-                workingMemory: runCtx.session.workingMemory,
-                sourceAgentId: runCtx.runState.activeAgentId,
-                targetAgentId: handoffTarget,
-                reason: loopResult.reason,
+                isHandoff: true,
               });
-              runCtx.runState.messages = filtered.messages;
-              runCtx.session.workingMemory = filtered.workingMemory;
+              await runCtx.runStore.putRunState(runCtx.runState);
+              continue;
             }
 
-            runCtx.runState.activeAgentId = loopResult.to;
-            activeAgent = target;
-            if (opened.hasInput) {
-              blocked = await admitInput(target, runCtx.session, runCtx.runState.messages, runCtx.abortSignal, runCtx.telemetry);
-              if (blocked) {
-                announceInputBlock(runCtx, blocked);
-                break;
-              }
-            }
-            const targetSurface = await buildAgentToolSurface(target, opened.session, {
-              configTools: this.config.tools,
-              knowledgeProvider,
-              defaultWorkingMemoryStore: this.config.defaultWorkingMemoryStore,
-              extractedValueStore: this.extractedValueStore,
-              resolvedSkillCache: readResolvedSkillsCache(runCtx.runState.state, target.id),
-            });
-            if (targetSurface.skillContentHash) {
-              recorder?.recordSkillSnapshot(target.id, targetSurface.skillContentHash);
-            }
-            if (targetSurface.resolvedSkillSnapshot) {
-              const changed = mergeResolvedSkills(
-                runCtx.runState.state,
-                target.id,
-                targetSurface.resolvedSkillSnapshot,
-              );
-              if (changed) {
-                runCtx.runState.updatedAt = Date.now();
-                await runCtx.runStore.putRunState(runCtx.runState);
-              }
-            }
-            runCtx.autoRetrieve = knowledgeProvider
-              ? buildAutoRetrieveProvider(knowledgeProvider, target)
-              : undefined;
-            runCtx.globalTools = targetSurface.globalTools;
-            runCtx.agentTools = target.tools ?? {};
-            runCtx.skillPrompt = targetSurface.skillPrompt;
-            runCtx.workingMemoryPrompt = appendGoalsPrompt(
-              targetSurface.workingMemoryPrompt,
-              runCtx.session.workingMemory,
-            );
-            runCtx.workingMemoryTools = targetSurface.workingMemoryTools;
-            runCtx.fs = targetSurface.resolvedWorkspace?.fs;
-            runCtx.getSkill = targetSurface.getSkill ?? createNoSkillsGetSkill();
-            // Swap alongside getSkill/policy/toolExecutor so a `load_skill` the target issues
-            // after the handoff records the TARGET's `allowed-tools`. `skillActivations` is
-            // intentionally shared (not reset here): a restriction activated before the handoff
-            // survives into the target, which is the safer reading — a composed policy may only
-            // grow more restrictive, and silently dropping a restriction across a handoff would
-            // let a delegated worker shed a boundary it was meant to keep.
-            runCtx.skillMetaByName = targetSurface.skillMetaByName;
-            // Swap the live catalog with the metadata so add/remove mutate the target's
-            // roster and `load_skill` resolves against it after the handoff.
-            runCtx.skillCatalog = targetSurface.skillCatalog;
-            runCtx.memoryService = buildMemoryService(target, this.extractedValueStore);
-
-            const targetPolicies = resolveAgentPolicies(target);
-            const targetModel = target.model ?? this.defaultModel;
-            if (!targetModel) {
-              throw new Error('Runtime requires agent.model or config.defaultModel');
-            }
-            runCtx.baseInstructions =
-              (this.config.silentHandoff ?? true)
-                ? applyHandoffContinuation(target.instructions)
-                : target.instructions;
-            if (target.instructions && runCtx.baseInstructions !== target.instructions) {
-              activeAgent = { ...activeAgent, instructions: runCtx.baseInstructions };
-            }
-            const targetProcedures = target.procedures ?? [];
-            const targetProcedureTools = targetProcedures.length
-              ? buildProcedureTools(targetProcedures, () => runCtx.runState.state)
-              : {};
-            runCtx.procedures = targetProcedures;
-            runCtx.procedureTools = targetProcedureTools;
-            runCtx.procedureCatalog = renderProcedureCatalog(targetProcedures) || undefined;
-            runCtx.model = targetModel;
-            runCtx.controlModel = target.controlModel ?? targetModel;
-            runCtx.limits = targetPolicies.limits;
-            runCtx.validationPolicies = targetPolicies.validationPolicies;
-            runCtx.outputProcessors = targetPolicies.outputProcessors;
-            runCtx.policy = composePolicies(
-              skillRestrictionPolicy(() => runCtx.skillActivations ?? []),
-              target.policy ?? this.config.policy ?? needsApprovalPolicy,
-            );
-            runCtx.toolExecutor = new CoreToolExecutor({
-              tools: { ...targetSurface.executorTools, ...targetProcedureTools },
-              enforcer: targetPolicies.enforcer,
-              agentId: target.id,
-              onInterim: (message) => {
-                const id = globalThis.crypto.randomUUID();
-                emit({ channel: 'client', type: 'text-start', payload: { id } });
-                emit({
-                  channel: 'client',
-                  type: 'text-delta',
-                  payload: { id, delta: message },
-                });
-                emit({ channel: 'client', type: 'text-end', payload: { id } });
-              },
-              onChunk: (chunk, toolName, toolCallId) => {
-                emit({
-                  channel: 'internal',
-                  type: 'tool-result',
-                  payload: { toolName, result: chunk, toolCallId, preliminary: true },
-                });
-              },
-            });
-
-            await runCtx.runStore.putRunState(runCtx.runState);
-            continue;
-          }
-
-          if (loopResult.kind === 'ended') {
-            terminalOutcome =
-              loopResult.reason === 'failed-verification' ? 'failed-verification' : 'resolved';
-            break;
-          }
-
-          if (loopResult.kind === 'paused') {
-            if (runCtx.runState.waitingFor?.signalName === '__escalate') {
-              // Flow escalate() parks on the durable signal — notify the human
-              // side now; the latch keeps the post-resume terminal handoff from
-              // notifying a second time.
-              const meta = runCtx.runState.waitingFor.meta;
-              await this.dispatchEscalation(
-                runCtx,
-                activeAgent,
-                { reason: String(meta?.reason ?? 'flow_escalation') },
-                emit,
-                { setLatch: true },
-              );
+            if (loopResult.kind === 'ended') {
+              ended = true;
+              endReason = loopResult.reason;
             }
             break;
           }
 
-          break;
+          abortController.signal.throwIfAborted();
+          if (!blocked) await this.applyCompaction(runCtx, activeAgent, emit, false);
         }
 
-        // Post-turn maintenance: text already streamed, so the summarizer call
-        // is off the user's latency path; the NEXT turn starts compact.
-        abortController.signal.throwIfAborted();
-        if (!blocked) await this.applyCompaction(runCtx, activeAgent, emit, false);
-        }
         if (delivery && !blocked && !abortController.signal.aborted) {
-          runCtx.runState.lastDelivery = { ...delivery, text: collectAssistantText(runCtx.runState.messages) };
+          runCtx.runState.lastDelivery = {
+            ...delivery,
+            text: collectAssistantText(runCtx.runState.messages),
+          };
         }
       } catch (error) {
         if (error instanceof UncertainEffectError) runCtx.runState.status = 'error';
@@ -830,20 +522,14 @@ export class Runtime {
         if (!abortController.signal.aborted && isDegradableRuntimeError(error)) {
           const message = error instanceof Error ? error.message : String(error);
           emit({ channel: 'client', type: 'error', payload: { error: message } });
-          const degradedId = crypto.randomUUID();
-          emit({ channel: 'client', type: 'text-start', payload: { id: degradedId } });
-          emit({
-            channel: 'client',
-            type: 'text-delta',
-            payload: { id: degradedId, delta: SAFE_DEGRADED_MESSAGE },
-          });
-          emit({ channel: 'client', type: 'text-end', payload: { id: degradedId } });
+          emitTextMessage(emit, SAFE_DEGRADED_MESSAGE);
           runCtx.runState.messages = [
             ...runCtx.runState.messages,
             { role: 'assistant', content: SAFE_DEGRADED_MESSAGE },
           ];
           await runCtx.runStore.putRunState(runCtx.runState);
-          terminalOutcome = 'unresolved';
+          ended = true;
+          endReason = 'error_degraded';
           loopResult = { kind: 'ended', reason: 'error_degraded' };
         } else {
           throw error;
@@ -853,9 +539,8 @@ export class Runtime {
         const extractionConfig = resolveExtractionConfig(activeAgentConfig?.memory);
         const extractors = activeAgentConfig?.memory?.extract;
         const extractionModel =
-          activeAgentConfig?.controlModel ??
-          activeAgentConfig?.model ??
-          runCtx.controlModel;
+          activeAgentConfig?.controlModel ?? activeAgentConfig?.model ?? runCtx.controlModel;
+
         await closeRun({
           session: opened.session,
           runState: runCtx.runState,
@@ -864,10 +549,14 @@ export class Runtime {
           auditBaseline,
           hooks: this.hooks,
           ctx: runCtx,
-          terminalOutcome,
-          outcomeReason: loopResult.kind === 'ended' ? loopResult.reason : undefined,
+          ended,
+          endReason,
           extraction:
-            !abortController.signal.aborted && !blocked && extractionConfig && extractors?.length && extractionModel
+            !abortController.signal.aborted &&
+            !blocked &&
+            extractionConfig &&
+            extractors?.length &&
+            extractionModel
               ? {
                   config: extractionConfig,
                   turnMessageBaseline,
@@ -892,12 +581,6 @@ export class Runtime {
                 }
               : undefined,
         });
-        if (!abortController.signal.aborted && !blocked && this.config.trackGoals) {
-          const controlModel =
-            this.agentsById.get(runCtx.runState.activeAgentId)?.controlModel ??
-            runCtx.controlModel;
-          await updateGoalsFromTurn(runCtx, controlModel);
-        }
         await runHookSafely('onEnd', () => this.hooks?.onEnd?.(runCtx));
         emit({
           channel: 'client',
@@ -909,27 +592,19 @@ export class Runtime {
         });
       }
 
-      return { text: collectAssistantText(runCtx.runState.messages), toolResults: [], runId: opened.runState.runId };
+      return {
+        text: collectAssistantText(runCtx.runState.messages),
+        toolResults: [],
+        runId: opened.runState.runId,
+      };
     };
 
     const runTurn = async (): Promise<TurnResult> => {
       abortController.signal.throwIfAborted();
-      const target = await resolveTargetRunId(this.sessionStore, sessionId, {
-        runId: opts.runId,
-        signalDelivery: opts.signalDelivery,
-        kind: opts.kind,
-      });
-      const releaseSession =
-        target.lockKind === 'conversation'
-          ? await this.coordinator.sessions.acquire(sessionId)
-          : undefined;
-      const addressedRunId =
-        opts.runId ??
-        opts.signalDelivery?.runId ??
-        (opts.signalDelivery ? target.runId : undefined);
-      const releaseAddressedRun = addressedRunId
-        ? await this.coordinator.runs.acquire(addressedRunId)
-        : undefined;
+      const addressedRunId = opts.signalDelivery?.runId ?? opts.runId;
+      const runLockId = addressedRunId ?? sessionId;
+      const releaseSession = await this.coordinator.sessions.acquire(sessionId);
+      const releaseRun = await this.coordinator.runs.acquire(runLockId);
       try {
         abortController.signal.throwIfAborted();
         const opened = await openRun(this.agentsById, {
@@ -949,8 +624,7 @@ export class Runtime {
           defaultAgentId: this.config.defaultAgentId,
           sessionStore: this.sessionStore,
           runStore: this.runStoreOverride,
-          runId: addressedRunId ?? opts.runId,
-          kind: opts.kind,
+          runId: addressedRunId,
           leaseHolder: this.leaseHolder,
           abortSignal: abortController.signal,
         });
@@ -959,31 +633,21 @@ export class Runtime {
           ttlMs: DEFAULT_RUN_LEASE_TTL_MS,
         });
         settleRunId(opened.runState.runId);
-        const releaseMintedRun =
-          releaseAddressedRun === undefined
-            ? await this.coordinator.runs.acquire(opened.runState.runId)
-            : undefined;
-        try {
-          if (opened.duplicate) {
-            const { runId, lastDelivery } = opened.runState;
-            const receipt = delivery && lastDelivery?.key === delivery.key ? lastDelivery : undefined;
-            if (receipt && receipt.requestHash !== delivery?.requestHash) {
-              throw new Error('Input ID already used for another request');
-            }
-            // Return the receipt to the caller without broadcasting the same speech twice.
-            // Log followers still need a terminal frame for this request.
-            const done: StreamPart = { channel: 'client', type: 'done', payload: { sessionId } };
-            await this.config.eventLog?.append(sessionId, [done], runId);
-            bus.emit(done);
-            return { text: receipt?.text ?? '', toolResults: [], runId };
+        if (opened.duplicate) {
+          const { runId, lastDelivery } = opened.runState;
+          const receipt = delivery && lastDelivery?.key === delivery.key ? lastDelivery : undefined;
+          if (receipt && receipt.requestHash !== delivery?.requestHash) {
+            throw new Error('Input ID already used for another request');
           }
-          return await execute(opened);
-        } finally {
-          releaseMintedRun?.();
+          const done: StreamPart = { channel: 'client', type: 'done', payload: { sessionId } };
+          await this.config.eventLog?.append(sessionId, [done], runId);
+          bus.emit(done);
+          return { text: receipt?.text ?? '', toolResults: [], runId };
         }
+        return await execute(opened);
       } finally {
-        releaseAddressedRun?.();
-        releaseSession?.();
+        releaseRun();
+        releaseSession();
       }
     };
 
@@ -1005,6 +669,107 @@ export class Runtime {
     });
   }
 
+  /**
+   * Bind an agent's tool surface, procedures, skills, memory, policies, and model
+   * onto `runCtx`. Shared by both initial turn open and mid-turn agent handoffs.
+   */
+  private async bindAgentSurface(args: {
+    agent: AgentConfig;
+    runCtx: RunContext;
+    knowledgeProvider?: KnowledgeProvider;
+    recorder?: TraceRecorder;
+    emit: (part: StreamPart) => void;
+    isHandoff: boolean;
+  }): Promise<AgentConfig> {
+    const { agent, runCtx, knowledgeProvider, recorder, emit, isHandoff } = args;
+    const model = agent.model ?? this.defaultModel;
+    if (!model) {
+      throw new Error('Runtime requires agent.model or config.defaultModel');
+    }
+
+    const surface = await buildAgentToolSurface(agent, runCtx.session, {
+      configTools: this.config.tools,
+      knowledgeProvider,
+      defaultWorkingMemoryStore: this.config.defaultWorkingMemoryStore,
+      extractedValueStore: this.extractedValueStore,
+      resolvedSkillCache: readResolvedSkillsCache(runCtx.runState.state, agent.id),
+    });
+    if (surface.skillContentHash) {
+      recorder?.recordSkillSnapshot(agent.id, surface.skillContentHash);
+    }
+    if (surface.resolvedSkillSnapshot) {
+      const changed = mergeResolvedSkills(
+        runCtx.runState.state,
+        agent.id,
+        surface.resolvedSkillSnapshot,
+      );
+      if (changed) {
+        runCtx.runState.updatedAt = Date.now();
+        await runCtx.runStore.putRunState(runCtx.runState);
+      }
+    }
+    if (!isHandoff) {
+      restoreLiveSkillCatalog(surface.skillCatalog, runCtx.runState.state);
+    }
+
+    const policies = resolveAgentPolicies(agent);
+    const procedures = agent.procedures ?? [];
+    const procedureTools = procedures.length
+      ? buildProcedureTools(procedures, () => runCtx.runState.state)
+      : {};
+
+    const instructions =
+      isHandoff && (this.config.silentHandoff ?? true)
+        ? applyHandoffContinuation(agent.instructions)
+        : agent.instructions;
+    const effectiveAgent =
+      agent.instructions && instructions !== agent.instructions
+        ? { ...agent, instructions }
+        : agent;
+
+    runCtx.model = model;
+    runCtx.controlModel = agent.controlModel ?? model;
+    runCtx.baseInstructions = instructions;
+    runCtx.limits = policies.limits;
+    runCtx.validationPolicies = policies.validationPolicies;
+    runCtx.outputProcessors = policies.outputProcessors;
+    runCtx.policy = composePolicies(
+      skillRestrictionPolicy(() => runCtx.skillActivations ?? []),
+      agent.policy ?? this.config.policy ?? needsApprovalPolicy,
+    );
+    runCtx.autoRetrieve = knowledgeProvider
+      ? buildAutoRetrieveProvider(knowledgeProvider, agent)
+      : undefined;
+    runCtx.memoryService = buildMemoryService(agent, this.extractedValueStore);
+    runCtx.globalTools = surface.globalTools;
+    runCtx.agentTools = agent.tools ?? {};
+    runCtx.procedures = procedures;
+    runCtx.procedureTools = procedureTools;
+    runCtx.procedureCatalog = renderProcedureCatalog(procedures) || undefined;
+    runCtx.skillPrompt = surface.skillPrompt;
+    runCtx.workingMemoryPrompt = surface.workingMemoryPrompt;
+    runCtx.workingMemoryTools = surface.workingMemoryTools;
+    runCtx.fs = surface.resolvedWorkspace?.fs;
+    runCtx.getSkill = surface.getSkill ?? createNoSkillsGetSkill();
+    runCtx.skillMetaByName = surface.skillMetaByName;
+    runCtx.skillCatalog = surface.skillCatalog;
+    runCtx.toolExecutor = new CoreToolExecutor({
+      tools: { ...surface.executorTools, ...procedureTools },
+      enforcer: policies.enforcer,
+      agentId: agent.id,
+      onInterim: (message) => emitTextMessage(emit, message),
+      onChunk: (chunk, toolName, toolCallId) => {
+        emit({
+          channel: 'internal',
+          type: 'tool-result',
+          payload: { toolName, result: chunk, toolCallId, preliminary: true },
+        });
+      },
+    });
+
+    return effectiveAgent;
+  }
+
   async runOnce(opts: RunOptions): Promise<AgentTrace> {
     return recordRunOnce(this, opts);
   }
@@ -1014,12 +779,7 @@ export class Runtime {
   }
 
   async getSession(sessionId: string): Promise<Session | null> {
-    const session = await this.sessionStore.get(sessionId);
-    if (!session) {
-      return null;
-    }
-    sanitizeSessionMessages(session);
-    return session;
+    return this.sessionStore.get(sessionId);
   }
 
   async getTrace(traceId: string): Promise<AgentTrace | null> {
@@ -1036,7 +796,6 @@ export class Runtime {
     return this.traceStore;
   }
 
-  /** The agent used when neither the caller nor persisted state names one. */
   getDefaultAgentId(): string {
     return this.config.defaultAgentId;
   }
@@ -1053,7 +812,6 @@ export class Runtime {
     return resolveRunStore(this.sessionStore, sessionId, this.runStoreOverride);
   }
 
-  /** Resolves once every in-flight background extraction has settled. */
   async settled(): Promise<void> {
     await Promise.allSettled([...this.pendingExtractions]);
   }
@@ -1077,10 +835,6 @@ export class Runtime {
       return filterAuditEntries(inline, opts);
     }
 
-    // The inline copy is the crash-safe fallback: a session save and a
-    // dedicated audit append cannot be one transaction on every backend. Merge
-    // both views so a failed/partial append never makes an event disappear,
-    // while exact duplicates remain one logical audit record.
     const durable = await this.sessionStore.listAuditEntries(sessionId, opts);
     const byValue = new Map<string, ConversationAuditEntry>();
     for (const entry of [...durable, ...filterAuditEntries(inline, opts)]) {
@@ -1089,18 +843,52 @@ export class Runtime {
     return [...byValue.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   }
 
-  async markOutcome(
+  async getRun(runId: string, sessionId?: string): Promise<RunHandle | null> {
+    const scopeId = sessionId ?? runId;
+    const session = await this.sessionStore.get(scopeId);
+    if (!session) return null;
+    const runState = await this.runStoreFor(session.id).getRunState(runId);
+    if (!runState || runState.sessionId !== session.id) return null;
+    return {
+      runId: runState.runId,
+      sessionId: runState.sessionId,
+      status: runState.status,
+      activeAgentId: runState.activeAgentId,
+      waitingFor: runState.waitingFor,
+      createdAt: runState.createdAt,
+      updatedAt: runState.updatedAt,
+    };
+  }
+
+  async getConversationLength(sessionId: string): Promise<number> {
+    const runState = await this.runStoreFor(sessionId).getRunState(sessionId);
+    return runState?.messages.length ?? 0;
+  }
+
+  async resumeFromEscalation(
     sessionId: string,
-    outcome: ConversationOutcome,
-    opts?: { reason?: string; markedBy?: ConversationOutcomeMarkedBy },
+    opts?: { resolutionSummary?: string },
   ): Promise<void> {
     const session = await this.sessionStore.get(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
-    await markSessionOutcome(this.sessionStore, session, outcome, {
-      reason: opts?.reason,
-      markedBy: opts?.markedBy ?? 'http',
+    if (!session) throw new Error(`Session not found: ${sessionId}`);
+    const runStore = this.runStoreFor(sessionId);
+    const runState = await runStore.getRunState(sessionId);
+    if (!runState) throw new Error(`No run state for session: ${sessionId}`);
+
+    addSystemNote(
+      runState,
+      `[A human agent handled this conversation${
+        opts?.resolutionSummary ? `. Resolution: ${opts.resolutionSummary}` : ''
+      }. The assistant is now resuming.]`,
+      { lifetime: 'run', tag: 'escalation-resume' },
+    );
+    runState.status = 'idle';
+    runState.waitingFor = undefined;
+    runState.updatedAt = Date.now();
+    await runStore.putRunState(runState);
+
+    await mutateSessionWithRetry(this.sessionStore, sessionId, (latest) => {
+      latest.messages = [...runState.messages];
     });
   }
 
@@ -1108,7 +896,11 @@ export class Runtime {
     if (this.traceSinks.length === 0) return false;
     const sampling = this.config.tracing?.sampling;
     if (typeof sampling === 'function') {
-      try { return sampling({ sessionId, input }); } catch { return false; }
+      try {
+        return sampling({ sessionId, input });
+      } catch {
+        return false;
+      }
     }
     if (sampling === undefined) return true;
     return sampling > 0 && (sampling >= 1 || Math.random() < sampling);
@@ -1128,11 +920,13 @@ export class Runtime {
       try {
         const result = sink.write(span);
         if (result instanceof Promise) {
-          const pending = result.catch(() => {}).finally(() => this.pendingTraceWrites.delete(pending));
+          const pending = result
+            .catch(() => {})
+            .finally(() => this.pendingTraceWrites.delete(pending));
           this.pendingTraceWrites.add(pending);
         }
       } catch {
-        // Traces are derived observability and never participate in run correctness.
+        // Derived observability never affects run correctness.
       }
     }
   }
@@ -1154,20 +948,17 @@ export class Runtime {
       try {
         const result = sink.flush?.();
         if (result) {
-          const pending = result.catch(() => {}).finally(() => this.pendingTraceWrites.delete(pending));
+          const pending = result
+            .catch(() => {})
+            .finally(() => this.pendingTraceWrites.delete(pending));
           this.pendingTraceWrites.add(pending);
         }
       } catch {
-        // Export flushes are observational and never affect the run.
+        // Export flushes are observational only.
       }
     }
   }
 
-  /**
-   * Compact `runState.messages` when over the configured trigger (or always,
-   * when `force`). Persists both the run state and the session message mirror.
-   * Returns whether compaction applied.
-   */
   private async applyCompaction(
     runCtx: RunContext,
     agent: AgentConfig,
@@ -1175,13 +966,9 @@ export class Runtime {
     force: boolean,
   ): Promise<boolean> {
     const config = this.config.compaction;
-    if (!config) {
-      return false;
-    }
+    if (!config) return false;
     const model = config.model ?? agent.controlModel ?? agent.model ?? this.defaultModel;
-    if (!model) {
-      return false;
-    }
+    if (!model) return false;
 
     const result = await compactMessages({
       messages: runCtx.runState.messages,
@@ -1210,12 +997,6 @@ export class Runtime {
       tag: 'compaction-summary',
     });
 
-    // Compaction is already rewriting the cached prefix (a new summary message replaces the
-    // older ones), so it is the one point in the run where paying to rebase `skillPrompt` to
-    // the live roster is free — everywhere else that rewrite would discard prompt caching for
-    // no reason (see `skillCatalog.ts`). Folding the live roster into the prompt also makes
-    // the outstanding delta note redundant (the prompt now states the roster directly), so
-    // retire it rather than let it keep repeating information the prompt already carries.
     if (runCtx.skillCatalog) {
       const catalog = runCtx.skillCatalog;
       runCtx.skillPrompt = renderSkillCatalogPrompt(catalog.entries());
@@ -1228,7 +1009,6 @@ export class Runtime {
 
     runCtx.runState.updatedAt = Date.now();
     await runCtx.runStore.putRunState(runCtx.runState);
-
     await mutateSessionWithRetry(this.sessionStore, runCtx.session.id, (latest) => {
       latest.messages = [...result.messages];
     });
@@ -1246,11 +1026,6 @@ export class Runtime {
     return true;
   }
 
-  /**
-   * Context-overflow recovery: strip the failed turn's partial assistant/tool
-   * messages (the user's own message is preserved), force one compaction, and
-   * let the caller retry the turn once.
-   */
   private async recoverFromOverflow(
     runCtx: RunContext,
     agent: AgentConfig,
@@ -1261,74 +1036,23 @@ export class Runtime {
     runCtx.runState.messages = runCtx.session.messages;
 
     const compacted = await this.applyCompaction(runCtx, agent, emit, true);
-
     emit({
       channel: 'internal',
       type: 'context-overflow-recovered',
-      payload: {
-        strippedCount: recovery.strippedCount,
-        compacted,
-      },
+      payload: { strippedCount: recovery.strippedCount, compacted },
     });
   }
 
-  async getRun(runId: string, sessionId?: string): Promise<RunHandle | null> {
-    const scopeId = sessionId ?? runId;
-    const session = await this.sessionStore.get(scopeId);
-    if (!session) {
-      return null;
-    }
-    const runStore = this.runStoreFor(session.id);
-    const runState = await loadSanitizedRunState(runStore, runId);
-    if (!runState || runState.sessionId !== session.id) {
-      return null;
-    }
-    return {
-      runId: runState.runId,
-      sessionId: runState.sessionId,
-      kind: runKind(runState),
-      status: runState.status,
-      activeAgentId: runState.activeAgentId,
-      waitingFor: runState.waitingFor,
-      createdAt: runState.createdAt,
-      updatedAt: runState.updatedAt,
-    };
-  }
-
-  async getConversationLength(sessionId: string): Promise<number> {
-    const runStore = this.runStoreFor(sessionId);
-    const runState = await loadSanitizedRunState(runStore, sessionId);
-    return runState?.messages.length ?? 0;
-  }
-
-  /**
-   * Build the escalation request, invoke the configured handler, record the
-   * outcome on session metadata, and emit the `escalation` stream part.
-   * No-op without `config.escalation`. Handler errors become a `failed`
-   * outcome — escalation must never take down the turn.
-   */
   private async dispatchEscalation(
     runCtx: RunContext,
     agent: AgentConfig,
     info: { reason: string; category?: EscalationReason },
     emit: (part: StreamPart) => void,
-    opts: { setLatch: boolean },
   ): Promise<void> {
     const config = this.config.escalation;
-    if (!config) {
-      return;
-    }
+    if (!config) return;
 
-    if (!opts.setLatch && runCtx.runState.state[ESCALATION_NOTIFIED_KEY]) {
-      // The handler already fired when the flow parked on `__escalate`;
-      // consume the latch instead of notifying twice.
-      delete runCtx.runState.state[ESCALATION_NOTIFIED_KEY];
-      await runCtx.runStore.putRunState(runCtx.runState);
-      return;
-    }
-
-    const model =
-      config.model ?? agent.controlModel ?? agent.model ?? this.defaultModel;
+    const model = config.model ?? agent.controlModel ?? agent.model ?? this.defaultModel;
     const request = await buildEscalationRequest({
       session: runCtx.session,
       runState: runCtx.runState,
@@ -1349,9 +1073,6 @@ export class Runtime {
       };
     }
 
-    if (opts.setLatch) {
-      runCtx.runState.state[ESCALATION_NOTIFIED_KEY] = true;
-    }
     await runCtx.runStore.putRunState(runCtx.runState);
     const latestSession = await mutateSessionWithRetry(
       this.sessionStore,
@@ -1373,52 +1094,17 @@ export class Runtime {
       },
     });
   }
-
-  /**
-   * Hand the conversation back to the bot after a human resolved an
-   * escalation: appends a resolution note the model will see, clears any
-   * parked flow/escalation state, and marks the run runnable again. The next
-   * `run()` continues the conversation with full context.
-   */
-  async resumeFromEscalation(
-    sessionId: string,
-    opts?: { resolutionSummary?: string },
-  ): Promise<void> {
-    const session = await this.sessionStore.get(sessionId);
-    if (!session) {
-      throw new Error(`Session not found: ${sessionId}`);
-    }
-    const runStore = this.runStoreFor(sessionId);
-    const runState = await loadSanitizedRunState(runStore, sessionId);
-    if (!runState) {
-      throw new Error(`No run state for session: ${sessionId}`);
-    }
-
-    // `run` lifetime: the assistant needs to know a human intervened for the rest of this
-    // run, not just the next turn. As a system NOTE rather than a message it stops being a
-    // prompt-injection surface (the resolution summary is human-authored free text) and
-    // stops re-triggering the AI SDK warning on every post-resume turn.
-    addSystemNote(
-      runState,
-      `[A human agent handled this conversation${
-        opts?.resolutionSummary ? `. Resolution: ${opts.resolutionSummary}` : ''
-      }. The assistant is now resuming.]`,
-      { lifetime: 'run', tag: 'escalation-resume' },
-    );
-    runState.status = 'idle';
-    runState.waitingFor = undefined;
-    delete runState.state[ESCALATION_NOTIFIED_KEY];
-    runState.updatedAt = Date.now();
-    await runStore.putRunState(runState);
-
-    await mutateSessionWithRetry(this.sessionStore, sessionId, (latest) => {
-      latest.messages = [...runState.messages];
-    });
-  }
 }
 
 export function createRuntime(config: HarnessConfig): Runtime {
   return new Runtime(config);
+}
+
+function emitTextMessage(emit: (part: StreamPart) => void, text: string): void {
+  const id = globalThis.crypto.randomUUID();
+  emit({ channel: 'client', type: 'text-start', payload: { id } });
+  emit({ channel: 'client', type: 'text-delta', payload: { id, delta: text } });
+  emit({ channel: 'client', type: 'text-end', payload: { id } });
 }
 
 function indexAgents(agents: AgentConfig[]): Map<string, AgentConfig> {
@@ -1438,15 +1124,4 @@ function collectAssistantText(messages: ModelMessage[]): string {
     return last.content;
   }
   return '';
-}
-
-function appendGoalsPrompt(
-  workingMemoryPrompt: string | undefined,
-  workingMemory: Record<string, unknown>,
-): string | undefined {
-  const goalsPrompt = projectGoalsPromptFromState(workingMemory);
-  if (!goalsPrompt) {
-    return workingMemoryPrompt;
-  }
-  return [workingMemoryPrompt, goalsPrompt].filter((part) => part && part.trim()).join('\n\n');
 }

@@ -1,4 +1,3 @@
-import type { ConversationOutcome } from '../outcomes/types.js';
 import type { ChoiceOption } from './selection.js';
 import type { EscalationReason } from '../escalation/types.js';
 
@@ -68,29 +67,6 @@ export interface ModelCallEndPayload {
   cacheWriteTokens?: number;
 }
 
-export interface FlowEnterPayload {
-  flow: string;
-}
-
-export interface FlowEndPayload {
-  flow: string;
-  reason: string;
-  outcome?: 'failed-verification';
-}
-
-export interface NodeEnterPayload {
-  nodeName: string;
-}
-
-export interface NodeExitPayload {
-  nodeName: string;
-}
-
-export interface FlowTransitionPayload {
-  from: string;
-  to: string;
-}
-
 export interface HandoffPayload {
   targetAgent: string;
   reason?: string;
@@ -121,10 +97,6 @@ export interface HitlInterrupt {
 export interface PausedPayload {
   waitingFor: string;
   interrupt: HitlInterrupt;
-}
-
-export interface ConversationOutcomePayload {
-  outcome: ConversationOutcome;
 }
 
 export interface InteractivePayload {
@@ -257,15 +229,9 @@ interface StreamPayloadMap {
   'tool-result': ToolResultPayload;
   'model-call-start': ModelCallStartPayload;
   'model-call-end': ModelCallEndPayload;
-  'flow-enter': FlowEnterPayload;
-  'flow-end': FlowEndPayload;
-  'node-enter': NodeEnterPayload;
-  'node-exit': NodeExitPayload;
-  'flow-transition': FlowTransitionPayload;
   handoff: HandoffPayload;
   interrupted: InterruptedPayload;
   paused: PausedPayload;
-  'conversation-outcome': ConversationOutcomePayload;
   interactive: InteractivePayload;
   'turn-end': TurnEndPayload;
   'turn-incomplete': TurnIncompletePayload;
@@ -293,7 +259,6 @@ type ClientStreamPartType =
   | 'text-delta'
   | 'text-end'
   | 'text-cancel'
-  | 'conversation-outcome'
   | 'error'
   | 'done';
 
@@ -317,15 +282,9 @@ export const PART_CHANNEL: Record<StreamPart['type'], StreamChannel> = {
   'tool-result': 'internal',
   'model-call-start': 'internal',
   'model-call-end': 'internal',
-  'flow-enter': 'internal',
-  'flow-end': 'internal',
-  'node-enter': 'internal',
-  'node-exit': 'internal',
-  'flow-transition': 'internal',
   handoff: 'internal',
   interrupted: 'internal',
   paused: 'internal',
-  'conversation-outcome': 'client',
   interactive: 'internal',
   'turn-end': 'internal',
   'turn-incomplete': 'internal',

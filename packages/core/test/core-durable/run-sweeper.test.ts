@@ -93,7 +93,6 @@ describe('crash recovery scan', () => {
     await journal.initRun({
       runId: sessionId,
       sessionId,
-      kind: 'conversation',
       status: 'running',
       activeAgentId: defaultAgentId,
       state: {},

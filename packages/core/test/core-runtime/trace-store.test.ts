@@ -21,8 +21,8 @@ describe('TraceRecorder sinks', () => {
       secretGeneration: 9,
     };
     const recorder = new TraceRecorder({ sessionId: 'thread-1', deployment });
-    recorder.record({ channel: 'internal', type: 'flow-enter', payload: { flow: 'checkout' } });
-    recorder.record({ channel: 'internal', type: 'flow-end', payload: { flow: 'checkout', reason: 'completed' } });
+    recorder.record({ channel: 'internal', type: 'tool-call', payload: { toolName: 'lookup', args: {}, toolCallId: 'c1' } });
+    recorder.record({ channel: 'internal', type: 'tool-result', payload: { toolName: 'lookup', result: { ok: true }, toolCallId: 'c1' } });
     recorder.record({ channel: 'client', type: 'done', payload: { sessionId: 'thread-1' } });
 
     const trace = recorder.finish({ text: '', toolResults: [] });
@@ -34,10 +34,10 @@ describe('TraceRecorder sinks', () => {
   test('emits each completed span exactly once with a per-run trace id', () => {
     const spans: AgentSpan[] = [];
     const recorder = new TraceRecorder({ sessionId: 'session-a', onSpan: (span) => spans.push(span) });
-    recorder.record({ channel: 'internal', type: 'flow-enter', payload: { flow: 'checkout' } });
-    recorder.record({ channel: 'internal', type: 'flow-end', payload: { flow: 'checkout', reason: 'completed' } });
+    recorder.record({ channel: 'internal', type: 'tool-call', payload: { toolName: 'lookup', args: {}, toolCallId: 'c1' } });
+    recorder.record({ channel: 'internal', type: 'tool-result', payload: { toolName: 'lookup', result: { ok: true }, toolCallId: 'c1' } });
     recorder.record({ channel: 'client', type: 'done', payload: { sessionId: 'session-a' } });
-    expect(spans.map((span) => span.kind)).toEqual(['flow', 'turn']);
+    expect(spans.map((span) => span.kind)).toEqual(['tool', 'turn']);
     expect(new Set(spans.map((span) => span.traceId)).size).toBe(1);
     expect(spans[0]?.traceId).not.toBe('session-a');
   });

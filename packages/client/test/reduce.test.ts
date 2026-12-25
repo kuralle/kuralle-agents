@@ -5,7 +5,7 @@ import {
   approvalPauseEvents,
   coverageEvents,
   errorEvents,
-  flowTurnEvents,
+  turnEndEvents,
   handoffEvents,
   lateExtractionEvents,
   sampleInterrupt,
@@ -30,13 +30,6 @@ describe('reduce', () => {
       result: { status: 'shipped', carrier: 'DHL' },
       ms: 200,
     });
-  });
-
-  it('folds flow lifecycle blocks', () => {
-    const view = reduce(flowTurnEvents);
-    expect(view.status).toBe('completed');
-    const flows = view.blocks.filter((b) => b.kind === 'flow');
-    expect(flows.map((b) => b.phase)).toEqual(['enter', 'enter', 'transition', 'end', 'end']);
   });
 
   it('carries the full HitlInterrupt on pending for approval pause', () => {
@@ -74,7 +67,7 @@ describe('reduce', () => {
     const seen = new Set<string>();
     for (const event of [
       ...toolTurnEvents,
-      ...flowTurnEvents,
+      ...turnEndEvents,
       ...approvalPauseEvents,
       ...handoffEvents,
       ...errorEvents,

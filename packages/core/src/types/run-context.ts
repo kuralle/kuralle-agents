@@ -20,7 +20,6 @@ import type { ProcedureDefinition } from '../harness/procedure.js';
 
 export interface ResumedToolOutcome {
   requestId: string;
-  node?: string;
   toolName: string;
   args: unknown;
   toolCallId: string;
@@ -124,11 +123,9 @@ export interface RunContext {
   ): Promise<T>;
   now(): Promise<number>;
   uuid(): Promise<string>;
-  resetCallsites(): void;
   reserveCallsites(count: number): string[];
   attachInterruptContinuation(messages: ModelMessage[]): Promise<void>;
   resumePendingInterrupt(def?: AnyTool): Promise<ResumedToolOutcome | undefined>;
-  takeResumedToolOutcome(nodeId: string): ResumedToolOutcome | undefined;
 }
 
 export type ActionContext = Pick<

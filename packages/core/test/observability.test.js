@@ -60,15 +60,19 @@ test('tracing: handoff changes child attribution without rewriting the turn', ()
   });
   recorder.record({
     channel: 'internal',
-    type: 'node-enter',
-    payload: { nodeName: 'invoice' },
+    type: 'tool-call',
+    payload: { toolName: 'invoice', toolCallId: 'call-1', args: {} },
   });
-  recorder.record({ channel: 'internal', type: 'node-exit', payload: { nodeName: 'invoice' } });
+  recorder.record({
+    channel: 'internal',
+    type: 'tool-result',
+    payload: { toolName: 'invoice', toolCallId: 'call-1', result: { ok: true } },
+  });
   recorder.record({ channel: 'client', type: 'done', payload: { sessionId: 'trace-handoff' } });
 
   const trace = recorder.finish({ text: '', toolResults: [] });
   assert.equal(trace.spans.find((span) => span.kind === 'turn').attributes.agentId, 'triage');
-  assert.equal(trace.spans.find((span) => span.kind === 'node').attributes.agentId, 'billing');
+  assert.equal(trace.spans.find((span) => span.kind === 'tool').attributes.agentId, 'billing');
 });
 
 test('tracing: MemoryTraceStore reconstructs a pushed trace', async () => {

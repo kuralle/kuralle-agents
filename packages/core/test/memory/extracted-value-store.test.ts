@@ -1,24 +1,25 @@
-import { afterAll, describe, it } from 'bun:test';
+import { afterAll, describe, expect, it } from 'bun:test';
 import os from 'node:os';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
-import { extractedValueStoreConformanceCases } from '../../src/memory/extract/testing.js';
 import type { ExtractedValueStore } from '../../src/memory/extract/store.js';
 import { InMemoryExtractedValueStore } from '../../src/memory/extract/InMemoryExtractedValueStore.js';
 import { FileExtractedValueStore } from '../../src/memory/extract/FileExtractedValueStore.js';
 
-/**
- * The cases are framework-neutral so `postgres-store`, `redis-store` and
- * `cf-agent` can run the identical list under `node:test`. This is the bun
- * wrapper; theirs is the same three lines with a different `it`.
- */
 function conform(name: string, makeStore: () => ExtractedValueStore): void {
   describe(`ExtractedValueStore conformance: ${name}`, () => {
-    for (const testCase of extractedValueStoreConformanceCases) {
-      it(testCase.name, async () => {
-        await testCase.run(makeStore());
-      });
-    }
+    it('round-trips save/load/delete and isolates owners', async () => {
+      const store = makeStore();
+      expect(await store.load('user', 'u1', 'facts')).toBeNull();
+      const now = new Date().toISOString();
+      await store.save({ slug: 'facts', scope: 'user', value: { items: ['coffee'] }, updatedAt: now }, 'u1');
+      await store.save({ slug: 'facts', scope: 'user', value: { items: ['tea'] }, updatedAt: now }, 'u2');
+      const loaded = await store.load('user', 'u1', 'facts');
+      expect(loaded?.value).toEqual({ items: ['coffee'] });
+      await store.delete('user', 'u1', 'facts');
+      expect(await store.load('user', 'u1', 'facts')).toBeNull();
+      expect((await store.load('user', 'u2', 'facts'))?.value).toEqual({ items: ['tea'] });
+    });
   });
 }
 

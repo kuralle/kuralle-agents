@@ -8,7 +8,6 @@ import {
   type DeploymentTraceContext,
   type Policy,
   type ProcedureDefinition,
-  type RefinementCapability,
   type ValidationCapability,
 } from '@kuralle-agents/core';
 import { z } from 'zod';
@@ -70,7 +69,6 @@ export interface RuntimeBindings {
   inputPolicies?: VersionedRegistry<InputProcessor>;
   outputPolicies?: VersionedRegistry<OutputProcessor>;
   toolPolicies?: VersionedRegistry<Policy>;
-  refiners?: VersionedRegistry<RefinementCapability>;
   validators?: VersionedRegistry<ValidationCapability>;
   content?: ArtifactContentResolver;
   artifacts?: ArtifactResolver;
@@ -381,7 +379,6 @@ async function bindArtifact(
   const inputPolicy = resolveCapability(validated.policies.input, bindings.inputPolicies, 'input policy');
   const outputPolicy = resolveCapability(validated.policies.output, bindings.outputPolicies, 'output policy');
   const toolPolicy = resolveCapability(validated.policies.tool, bindings.toolPolicies, 'tool policy');
-  const refinement = resolveCapability(validated.policies.refine, bindings.refiners, 'refinement');
   const validation = resolveCapability(validated.policies.validate, bindings.validators, 'validation');
   const guardrails = inputPolicy !== undefined || outputPolicy !== undefined
     ? { input: inputPolicy !== undefined ? [inputPolicy] : undefined, output: outputPolicy !== undefined ? [outputPolicy] : undefined }
@@ -405,7 +402,6 @@ async function bindArtifact(
     ...(validated.memory ? { memory: rehydrateMemory(validated.memory) } : {}),
     ...(guardrails ? { guardrails } : {}),
     policy: toolPolicy,
-    refine: refinement ? [refinement] : undefined,
     validate: validation ? [validation] : undefined,
     workspace: bindings.workspace && hasWorkspaceContent
       ? async ({ session }) => {

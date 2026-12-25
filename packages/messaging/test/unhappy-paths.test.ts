@@ -134,13 +134,13 @@ async function* errorPartStream(): AsyncGenerator<StreamPart> {
 async function* nonTextStream(): AsyncGenerator<StreamPart> {
   yield {
     channel: 'internal',
-    type: 'node-enter' as const,
-    payload: { nodeName: 'greeting' },
+    type: 'handoff' as const,
+    payload: { targetAgent: 'billing', reason: 'routing' },
   };
   yield {
     channel: 'internal',
-    type: 'node-exit' as const,
-    payload: { nodeName: 'greeting' },
+    type: 'turn-end' as const,
+    payload: {},
   };
   yield { channel: 'client', type: 'done' as const, payload: { sessionId: 'sess1' } };
 }

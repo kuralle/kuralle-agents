@@ -31,11 +31,6 @@ export const ALL_CLIENT_STREAM_PARTS: StreamPart[] = [
     type: 'tool-result',
     payload: { toolName: 'lookup_order', result: { status: 'shipped' }, toolCallId: 'call-1' },
   },
-  { channel: 'internal', type: 'node-enter', payload: { nodeName: 'collect' } },
-  { channel: 'internal', type: 'node-exit', payload: { nodeName: 'collect' } },
-  { channel: 'internal', type: 'flow-enter', payload: { flow: 'checkout' } },
-  { channel: 'internal', type: 'flow-transition', payload: { from: 'collect', to: 'confirm' } },
-  { channel: 'internal', type: 'flow-end', payload: { flow: 'checkout', reason: 'completed' } },
   { channel: 'internal', type: 'handoff', payload: { targetAgent: 'billing', reason: 'refund' } },
   {
     channel: 'internal',
@@ -56,7 +51,6 @@ export const ALL_CLIENT_STREAM_PARTS: StreamPart[] = [
     type: 'pipeline-validation-block',
     payload: { rationale: 'ungrounded claim', userFacingMessage: 'Let me check that.' },
   },
-  { channel: 'client', type: 'conversation-outcome', payload: { outcome: 'resolved' } },
   { channel: 'internal', type: 'interrupted', payload: { reason: 'user barge-in' } },
   {
     channel: 'internal',

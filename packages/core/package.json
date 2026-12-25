@@ -57,10 +57,6 @@
       "types": "./dist/tracing/testing.d.ts",
       "default": "./dist/tracing/testing.js"
     },
-    "./testing": {
-      "types": "./dist/testing/index.d.ts",
-      "default": "./dist/testing/index.js"
-    },
     "./tools": {
       "types": "./dist/tools/index.d.ts",
       "default": "./dist/tools/index.js"
@@ -80,6 +76,10 @@
     "./capabilities": {
       "types": "./dist/capabilities/index.d.ts",
       "default": "./dist/capabilities/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
     }
   },
   "peerDependencies": {
@@ -102,7 +102,6 @@
   "scripts": {
     "prebuild": "rm -rf dist",
     "build": "tsc -p tsconfig.json",
-    "typecheck:audit": "tsc --noEmit -p tsconfig.audit.json",
     "typecheck:examples": "tsc --noEmit -p tsconfig.examples.json",
     "clean": "rm -rf dist",
     "prepublishOnly": "npm run clean && npm run build",
@@ -110,17 +109,11 @@
     "test:journal-key-workers": "vitest run --config vitest.config.ts",
     "test:workspace-autoregister": "bun test ./test/core-workspace/workspace-autoregister.test.ts",
     "test:skill-wire": "bun test ./test/core-skills/skill-wire.test.ts",
-    "smoke:textdriver": "bun test ./test/core-channel/textdriver.smoke.ts",
-    "smoke:flow": "bun test ./test/core-flow/flow.smoke.ts",
-    "smoke:agent": "bun test ./test/core-agent/agent.smoke.ts",
-    "smoke:approval": "bun test ./test/core-policy/approval.smoke.ts",
-    "smoke:knowledge": "bun test ./test/core-grounding/knowledge.smoke.ts",
     "test:turn-loop": "bun test test/core-channel/turn-loop-step-exhaustion.test.ts"
   },
   "dependencies": {
     "@ai-sdk/otel": "^1.0.76",
     "@opentelemetry/api": "^1.9.0",
-    "chrono-node": "^2.6.0",
     "yaml": "^2.8.0"
   }
 }

@@ -136,7 +136,6 @@ export function createMockRuntime(
     },
     abortSession: () => {},
     replayAuditLog: async () => [],
-    markOutcome: async () => {},
     getConversationLength: async () => 0,
   };
 }

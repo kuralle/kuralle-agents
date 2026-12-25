@@ -38,12 +38,16 @@ export function generateCapabilityRegistrySource(
   const registrations = modules.map((module, index) => {
     const entry = `{ id: ${literal(module.capability)}, version: ${literal(module.version)}, value: capability${index} }`;
     if (module.kind === 'tool') return `  bindings.tools.register(${entry});`;
-    if (module.kind === 'flow') return `  bindings.flows.register(${entry});`;
+    if (module.kind === 'flow') {
+      return [
+        `  if (!bindings.procedures) throw new Error('missing procedures registry');`,
+        `  bindings.procedures.register(${entry});`,
+      ].join('\n');
+    }
     const registry = {
       input: 'inputPolicies',
       output: 'outputPolicies',
       tool: 'toolPolicies',
-      refine: 'refiners',
       validate: 'validators',
     }[module.id];
     if (!registry) throw new Error(`unsupported policy module id ${module.id}`);

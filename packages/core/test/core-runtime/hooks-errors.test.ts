@@ -1,12 +1,10 @@
 import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { defineAgent } from '../../src/types/agentConfig.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
-import { markSessionOutcome } from '../../src/runtime/outcomeMarking.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import type { ChannelDriver } from '../../src/types/channel.js';
 import type { Hooks } from '../../src/types/hooks.js';
 import { stubModel } from '../core-durable/helpers.js';
-import { makeTestSession } from '../core-durable/helpers.js';
 
 afterEach(() => {
   mock.restore();
@@ -62,6 +60,15 @@ async function allowHookReportsToSettle(): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
+const endingDriver: ChannelDriver = {
+  async runAgentTurn() {
+    return { text: 'ok', toolResults: [], control: { type: 'end', reason: 'done' } };
+  },
+  async awaitUser() {
+    return { type: 'message', input: 'next' };
+  },
+};
+
 describe('lifecycle hook error isolation', () => {
   for (const mode of ['throw', 'reject'] as const) {
     for (const name of ['onStart', 'onStreamPart', 'onEnd', 'onConversationEnd'] as const) {
@@ -70,16 +77,10 @@ describe('lifecycle hook error isolation', () => {
         spyOn(console, 'error').mockImplementation((...args) => reports.push(args.map(String).join(' ')));
         const sessionId = `${name}-${mode}`;
         const sessionStore = new MemoryStore();
-        if (name === 'onConversationEnd') {
-          await sessionStore.save(makeTestSession(sessionId));
-          const session = await sessionStore.get(sessionId);
-          if (!session) throw new Error(`Missing test session ${sessionId}`);
-          await markSessionOutcome(sessionStore, session, 'resolved');
-        }
         const result = await runtimeWithHooks(hooksWithFailure(name, mode), sessionStore).run({
           sessionId,
           input: 'hello',
-          driver: successfulDriver,
+          driver: name === 'onConversationEnd' ? endingDriver : successfulDriver,
         });
 
         await allowHookReportsToSettle();
@@ -130,15 +131,11 @@ describe('lifecycle hook error isolation', () => {
     spyOn(console, 'error').mockImplementation(() => {});
     const sessionId = 'onConversationEnd-persistence';
     const sessionStore = new MemoryStore();
-    await sessionStore.save(makeTestSession(sessionId));
-    const session = await sessionStore.get(sessionId);
-    if (!session) throw new Error(`Missing test session ${sessionId}`);
-    await markSessionOutcome(sessionStore, session, 'resolved');
 
     await runtimeWithHooks({ onConversationEnd: hookFailure('onConversationEnd', 'throw') }, sessionStore).run({
       sessionId,
       input: 'hello',
-      driver: successfulDriver,
+      driver: endingDriver,
     });
 
     const stored = await sessionStore.get(sessionId);

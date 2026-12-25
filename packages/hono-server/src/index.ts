@@ -1,19 +1,14 @@
-import { createUIMessageStreamResponse } from 'ai';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import type { Context, Handler } from 'hono';
 import {
-  harnessToUIMessageStream,
   settledTurnEvents,
   sanitizePart,
   shouldEmit,
-  userInputToText,
   type StreamEventFilter,
 } from '@kuralle-agents/core';
 import { runInputErrorBody, runInputErrorStatus } from './runInputErrors.js';
 import type {
-  ConversationOutcome,
-  CsatRecord,
   StreamPart,
   RunOptions,
   RuntimeLike,
@@ -51,14 +46,6 @@ export {
 import { wantsRawStreamFormat } from './streamFormat.js';
 import { debug } from './debug.js';
 
-type FlowRouterManager = {
-  process: (input: string) => AsyncGenerator<StreamPart>;
-  currentNodeName: string;
-  nodeHistory: string[];
-  hasEnded: boolean;
-  collectedData: unknown;
-};
-
 type WidgetWelcomeMode = 'off' | 'model' | 'static';
 
 export type ChatRequest = {
@@ -87,31 +74,6 @@ export type ResumeRequest = {
     reason?: string;
     payload?: unknown;
   };
-};
-
-export type FlowRequest = {
-  message: string;
-  sessionId?: string;
-  userId?: string;
-};
-
-export type FlowResponse = {
-  sessionId: string;
-  currentNode: string;
-  nodeHistory: string[];
-  hasEnded: boolean;
-  response: string;
-  timestamp: string;
-};
-
-type OutcomeRequest = {
-  outcome?: unknown;
-  reason?: unknown;
-};
-
-type CsatRequest = {
-  score?: unknown;
-  comment?: unknown;
 };
 
 type AuditQuery =
@@ -185,13 +147,6 @@ export type KuralleChatRouterOptions = {
    * honest but means the audit log cannot tell you which human approved.
    */
   resolveSignalActor?: (c: Context) => SignalActor | undefined | Promise<SignalActor | undefined>;
-};
-
-export type KuralleRouterOptions = {
-  flowManager: FlowRouterManager;
-  sessionId: string;
-  upgradeWebSocket?: UpgradeWebSocket;
-  streamFilter?: StreamEventFilter;
 };
 
 const parseJsonBody = async <T>(c: Context): Promise<T | null> => {
@@ -360,26 +315,6 @@ const formatSessionResponse = (session: Session) => ({
   createdAt: session.createdAt,
   updatedAt: session.updatedAt,
 });
-
-const isConversationOutcome = (value: unknown): value is ConversationOutcome =>
-  value === 'resolved' ||
-  value === 'unresolved' ||
-  value === 'escalated' ||
-  value === 'abandoned';
-
-const ensureMetadata = (session: Session): NonNullable<Session['metadata']> => {
-  if (!session.metadata) {
-    const now = new Date();
-    session.metadata = {
-      createdAt: session.createdAt,
-      lastActiveAt: now,
-      totalTokens: 0,
-      totalSteps: 0,
-      handoffHistory: [],
-    };
-  }
-  return session.metadata;
-};
 
 const parseAuditQuery = (c: Context): AuditQuery => {
   const fromRaw = c.req.query('from');
@@ -649,40 +584,6 @@ export const createKuralleChatRouter = ({
     return c.json(formatSessionResponse(session));
   });
 
-  app.post('/api/sessions/:id/outcome', async (c) => {
-    const sessionId = c.req.param('id');
-    const body = await parseJsonBody<OutcomeRequest>(c);
-    if (!body || !isConversationOutcome(body.outcome)) {
-      return c.json({ error: 'valid outcome required' }, 400);
-    }
-    if (body.reason !== undefined && typeof body.reason !== 'string') {
-      return c.json({ error: 'reason must be a string' }, 400);
-    }
-
-    try {
-      await runtime.markOutcome(sessionId, body.outcome, {
-        markedBy: 'http',
-        ...(body.reason ? { reason: body.reason } : {}),
-      });
-      const session = await runtime.getSession(sessionId);
-      return c.json({ outcome: session?.metadata?.outcome });
-    } catch (error) {
-      const message = (error as Error).message;
-      const status = /session not found/i.test(message) ? 404 : 500;
-      return c.json({ error: message }, status as 404 | 500);
-    }
-  });
-
-  app.get('/api/sessions/:id/outcome', async (c) => {
-    const sessionId = c.req.param('id');
-    const session = await runtime.getSession(sessionId);
-    if (!session?.metadata?.outcome) {
-      return c.json({ error: 'Outcome not found' }, 404);
-    }
-
-    return c.json({ outcome: session.metadata.outcome });
-  });
-
   app.get('/api/sessions/:id/audit', async (c) => {
     const sessionId = c.req.param('id');
     const query = parseAuditQuery(c);
@@ -698,61 +599,10 @@ export const createKuralleChatRouter = ({
     }
   });
 
-  app.post('/api/sessions/:id/csat', async (c) => {
-    const sessionId = c.req.param('id');
-    const body = await parseJsonBody<CsatRequest>(c);
-    const score = body?.score;
-    if (!Number.isInteger(score) || (score as number) < 1 || (score as number) > 5) {
-      return c.json({ error: 'score must be an integer from 1 to 5' }, 400);
-    }
-    if (body?.comment !== undefined && typeof body.comment !== 'string') {
-      return c.json({ error: 'comment must be a string' }, 400);
-    }
-
-    const session = await runtime.getSession(sessionId);
-    if (!session) {
-      return c.json({ error: 'Session not found' }, 404);
-    }
-
-    const csat: CsatRecord = {
-      score: score as CsatRecord['score'],
-      ...(body?.comment ? { comment: body.comment } : {}),
-      collectedAt: new Date().toISOString(),
-    };
-    ensureMetadata(session).csat = csat;
-    await runtime.getSessionStore().save(session);
-
-    return c.json({ csat });
-  });
-
   app.delete('/api/session/:id', async (c) => {
     const sessionId = c.req.param('id');
     await runtime.deleteSession(sessionId);
     return c.json({ success: true });
-  });
-
-  // PR-13 — manual compaction trigger. Useful for /compress slash
-  // commands in UIs and pre-emptive compression before known-expensive
-  // turns. Body: { focusTopic?: string, force?: boolean }.
-  app.post('/api/session/:id/compress', async (c) => {
-    const sessionId = c.req.param('id');
-    let body: { focusTopic?: string; force?: boolean } = {};
-    try {
-      body = (await c.req.json()) as { focusTopic?: string; force?: boolean };
-    } catch {
-      // No body is fine — use defaults
-    }
-    if (typeof runtime.compressNow !== 'function') {
-      return c.json({ error: 'compressNow not available on this Runtime' }, 501);
-    }
-    try {
-      const result = await runtime.compressNow(sessionId, body);
-      return c.json(result);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'compression failed';
-      const code = /session not found/i.test(message) ? 404 : 500;
-      return c.json({ error: message }, code as 404 | 500);
-    }
   });
 
   // Agent configuration endpoint
@@ -967,216 +817,3 @@ export const createKuralleChatRouter = ({
 };
 
 export type { StreamPart };
-
-// ═══════════════════════════════════════════════════════════════
-// Flow Support
-// ═══════════════════════════════════════════════════════════════
-
-const sendFlowSSEPart = async (
-  stream: { writeSSE: (data: { event: string; data: string }) => Promise<void> },
-  part: StreamPart
-) => {
-  await stream.writeSSE({ event: part.type, data: JSON.stringify(part) });
-};
-
-const collectFlowResponse = async (
-  flowManager: FlowRouterManager,
-  message: string
-): Promise<{ response: string; hasEnded: boolean }> => {
-  let response = '';
-
-  for await (const part of flowManager.process(message)) {
-    if (part.type === 'text-delta') {
-      response += part.payload.delta;
-    }
-
-    if (part.type === 'error') {
-      throw new Error(part.payload.error);
-    }
-  }
-
-  return {
-    response,
-    hasEnded: flowManager.hasEnded,
-  };
-};
-
-export const createKuralleRouter = ({
-  flowManager,
-  sessionId,
-  upgradeWebSocket,
-  streamFilter: streamFilterOption,
-}: KuralleRouterOptions): Hono => {
-  const app = new Hono();
-  const streamFilter: StreamEventFilter = streamFilterOption ?? 'safe';
-
-  app.get('/health', (c) => c.json({ status: 'ok' }));
-
-  app.get('/info', (c) =>
-    c.json({
-      sessionId,
-      currentNode: flowManager.currentNodeName,
-      nodeHistory: flowManager.nodeHistory,
-      hasEnded: flowManager.hasEnded,
-      collectedData: flowManager.collectedData,
-      timestamp: new Date().toISOString(),
-    })
-  );
-
-  app.get('/flow-state', (c) =>
-    c.json({
-      currentNode: flowManager.currentNodeName,
-      nodeHistory: flowManager.nodeHistory,
-      collectedData: flowManager.collectedData,
-      hasEnded: flowManager.hasEnded,
-    })
-  );
-
-  app.post('/api/flow/chat', async (c) => {
-    const body = await parseJsonBody<FlowRequest>(c);
-    if (!body || !body.message) {
-      return c.json({ error: 'message required' }, 400);
-    }
-
-    try {
-      const result = await collectFlowResponse(flowManager, body.message);
-
-      return c.json({
-        sessionId,
-        currentNode: flowManager.currentNodeName,
-        nodeHistory: flowManager.nodeHistory,
-        hasEnded: flowManager.hasEnded,
-        response: result.response,
-        timestamp: new Date().toISOString(),
-      } satisfies FlowResponse);
-    } catch (error) {
-      return c.json({ error: (error as Error).message }, 500);
-    }
-  });
-
-  app.post('/api/flow/stream', async (c) => {
-    const body = await parseJsonBody<Record<string, unknown>>(c);
-    if (!body) {
-      return c.json({ error: 'invalid body' }, 400);
-    }
-
-    const { input: rawInput, sessionId } = extractInputFromBody(body);
-    // The legacy flow processor is string-only; media degrades to its text projection.
-    const input = userInputToText(rawInput);
-
-    if (!input) {
-      return c.json({ error: 'message required' }, 400);
-    }
-
-    const encoder = new TextEncoder();
-    const stream = new ReadableStream({
-      async start(controller) {
-        try {
-          for await (const part of flowManager.process(input)) {
-            if (part.type === 'text-delta') {
-              controller.enqueue(encoder.encode(part.payload.delta));
-            }
-          }
-        } catch (error) {
-          controller.enqueue(encoder.encode(`\nError: ${(error as Error).message}`));
-        }
-        controller.close();
-      },
-    });
-
-    return new Response(stream, {
-      headers: {
-        'Content-Type': 'text/plain; charset=utf-8',
-        'Transfer-Encoding': 'chunked',
-      },
-    });
-  });
-
-  app.post('/api/flow/sse', async (c) => {
-    const body = await parseJsonBody<Record<string, unknown>>(c);
-    if (!body) {
-      return c.json({ error: 'invalid body' }, 400);
-    }
-
-    const { input: rawInput, sessionId: bodySessionId } = extractInputFromBody(body);
-    // The legacy flow processor is string-only; media degrades to its text projection.
-    const input = userInputToText(rawInput);
-    if (!input) {
-      return c.json({ error: 'message required' }, 400);
-    }
-
-    if (wantsRawStreamFormat(c)) {
-      return streamSSE(c, async (stream) => {
-        try {
-          for await (const part of flowManager.process(input)) {
-            await sendFlowSSEPart(stream, part);
-          }
-        } catch (error) {
-          await stream.writeSSE({
-            event: 'error',
-            data: JSON.stringify({ error: (error as Error).message }),
-          });
-        }
-      });
-    }
-
-    return createUIMessageStreamResponse({
-      stream: harnessToUIMessageStream(flowManager.process(input), {
-        sessionId: bodySessionId ?? sessionId,
-      }),
-    });
-  });
-
-  if (upgradeWebSocket) {
-    app.get('/ws', upgradeWebSocket(() => ({
-      onOpen(_event, ws) {
-        // Generate sessionId for this connection
-        const sessionId = `session_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-
-        sendTransportFrameToWs(ws, {
-          type: 'connected',
-          sessionId,
-          timestamp: new Date().toISOString(),
-        });
-
-        // Note: Automatic greeting would require async, but this is sync
-        // The greeting will be sent on first message instead
-      },
-
-      async onMessage(event, ws) {
-        try {
-          const payload = JSON.parse(coerceToString(event.data));
-          const input = payload.content ?? payload.message;
-
-          if (payload.type === 'message') {
-            if (typeof input !== 'string' || !input.trim()) {
-              sendStreamPartToWs(ws, errorPart('message content required'), streamFilter);
-              return;
-            }
-
-            // For the first message, prepend a greeting
-            let fullInput = input;
-            if (!payload.sessionId) {
-              const greeting = "Hello! I'm here to help you. ";
-              fullInput = greeting + input;
-            }
-
-            for await (const part of flowManager.process(fullInput)) {
-              sendStreamPartToWs(ws, part, streamFilter);
-            }
-
-            return;
-          }
-
-          if (payload.type === 'ping') {
-            sendTransportFrameToWs(ws, { type: 'pong' });
-          }
-        } catch (error) {
-          sendStreamPartToWs(ws, errorPart((error as Error).message), streamFilter);
-        }
-      }
-    })));
-  }
-
-  return app;
-};

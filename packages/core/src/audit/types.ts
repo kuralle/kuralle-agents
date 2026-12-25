@@ -1,4 +1,3 @@
-import type { ConversationOutcome, ConversationOutcomeMarkedBy } from '../outcomes/types.js';
 import type { ChannelId } from '../types/session.js';
 import type { SignalActor } from '../runtime/durable/types.js';
 
@@ -140,12 +139,6 @@ export type ConversationAuditEntry =
       tokensBefore: number;
       tokensAfter: number;
       savingsPct: number;
-    })
-  | (AuditEntryBase & {
-      type: 'outcome-marked';
-      outcome: ConversationOutcome;
-      reason?: string;
-      markedBy: ConversationOutcomeMarkedBy;
     });
 
 export type ConversationAuditLog = ConversationAuditEntry[];

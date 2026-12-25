@@ -1,5 +1,4 @@
 import type { FileSystem } from '../types/filesystem.js';
-import type { Shell } from '../types/shell.js';
 import type {
   AgentWorkspaceConfig,
   AgentWorkspaceDefinition,
@@ -8,7 +7,6 @@ import type {
 
 export interface ResolvedAgentWorkspace {
   fs: FileSystem;
-  shell?: Shell;
   readOnly: boolean;
   modelWritable: boolean;
   instructions?: string;
@@ -17,9 +15,7 @@ export interface ResolvedAgentWorkspace {
 export function resolveAgentWorkspace(
   workspace: AgentWorkspaceConfig | undefined,
 ): ResolvedAgentWorkspace | undefined {
-  if (!workspace) {
-    return undefined;
-  }
+  if (!workspace) return undefined;
   if (typeof workspace === 'function') {
     throw new Error(
       'A workspace resolver requires session context. Use resolveAgentWorkspaceForSession().',
@@ -28,7 +24,6 @@ export function resolveAgentWorkspace(
   if (typeof workspace === 'object' && workspace !== null && 'fs' in workspace) {
     return {
       fs: workspace.fs,
-      shell: workspace.shell,
       readOnly: workspace.readOnly !== false,
       modelWritable: workspace.modelWritable === true,
       instructions: workspace.instructions,
@@ -38,7 +33,6 @@ export function resolveAgentWorkspace(
     fs: workspace as FileSystem,
     readOnly: true,
     modelWritable: false,
-    shell: undefined,
   };
 }
 

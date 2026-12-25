@@ -119,6 +119,9 @@ async function runAnsweringAgent(
   recordTurnUsageInMemory(ctx.runState, turn);
 
   if (turn.control && isValidControl(turn.control, agent)) {
+    if (turn.control.type === 'end' && turn.text.trim()) {
+      run.messages = [...run.messages, { role: 'assistant', content: turn.text }];
+    }
     return executeHostControl(ctx, turn.control);
   }
 

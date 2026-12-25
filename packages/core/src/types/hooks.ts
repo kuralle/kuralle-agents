@@ -1,4 +1,3 @@
-import type { ConversationOutcomeRecord } from '../outcomes/types.js';
 import type { StreamPart } from './stream.js';
 import type { RunContext } from './run-context.js';
 import type { Session } from './session.js';
@@ -10,7 +9,7 @@ export interface Hooks {
   onEnd?: (ctx: RunContext) => void | Promise<void>;
   onConversationEnd?: (args: {
     session: Session;
-    outcome?: ConversationOutcomeRecord;
+    reason?: string;
     usage?: TurnUsage;
   }) => void | Promise<void>;
   onError?: (ctx: RunContext, error: Error) => void | Promise<void>;

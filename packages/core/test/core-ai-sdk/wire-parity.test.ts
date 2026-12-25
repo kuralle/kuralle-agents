@@ -52,7 +52,6 @@ describe('UIMessageStream wire parity', () => {
     expect(types).toContain('data-kuralle-safety');
     expect(types).toContain('data-kuralle-control');
     expect(types).toContain('data-kuralle-handoff');
-    expect(types).toContain('data-kuralle-outcome');
 
     // `sessionId` reaches the client as message metadata, not as a data part.
     expect(types).toContain('start');
@@ -89,11 +88,9 @@ describe('UIMessageStream wire parity', () => {
     for (const type of [
       'text-start', 'text-delta', 'text-end', 'text-cancel',
       'tool-call', 'tool-result',
-      'node-enter', 'node-exit',
-      'flow-enter', 'flow-end', 'flow-transition',
       'handoff', 'interactive',
       'safety-blocked', 'pipeline-validation-block',
-      'conversation-outcome', 'interrupted', 'paused',
+      'interrupted', 'paused',
       'custom', 'turn-end', 'done', 'error',
     ]) {
       expect(covered).toContain(type);

@@ -5,34 +5,16 @@ import { transcribeAudioParts, type UserInputContent } from './userInput.js';
 import type { Session } from '../types/session.js';
 import type { SessionStore } from '../session/SessionStore.js';
 import type { AgentConfig } from '../types/agentConfig.js';
-import type { SignalDelivery } from './durable/types.js';
-import {
-  readSessionDurableRuns,
-  runKind,
-  type RunKind,
-  type RunState,
-} from './durable/types.js';
-import { setPendingUserInput } from './channels/inputBuffer.js';
+import type { RunState, SignalDelivery } from './durable/types.js';
 import { SessionRunStore } from './durable/SessionRunStore.js';
-import {
-  assertResumableEffectKeys,
-  EFFECT_KEY_VERSION,
-  shouldAdoptCurrentEffectKeyVersion,
-} from './durable/effectKeyVersion.js';
 import { RunNotFoundError, type RunStore } from './durable/RunStore.js';
 import type { ResolvedSelection } from '../types/selection.js';
 import { resetTurnCount } from './policies/limits.js';
 import { addSystemNote } from './systemNotes.js';
-import {
-  loadSanitizedRunState,
-  rejectSystemRoleInCallerMessages,
-} from './stripSystemRoleMessages.js';
+import { rejectSystemRoleInCallerMessages } from './stripSystemRoleMessages.js';
 import { mutateSessionWithRetry } from '../session/utils.js';
 import { stripInternalKeys } from './internalRunState.js';
-import {
-  DEFAULT_RUN_LEASE_TTL_MS,
-  takeRunLease,
-} from './durable/runLease.js';
+import { DEFAULT_RUN_LEASE_TTL_MS, takeRunLease } from './durable/runLease.js';
 
 export interface OpenRunOptions {
   sessionId: string;
@@ -44,25 +26,15 @@ export interface OpenRunOptions {
   agentId?: string;
   seedMessages?: ModelMessage[];
   historyDelta?: ModelMessage[];
-  /** See `RunOptions.callerInstructions`. */
   callerInstructions?: string;
   signalDelivery?: SignalDelivery;
-  /** Stable key for this inbound user message; duplicate webhook retries are ignored (H2). */
   idempotencyKey?: string;
   transcriptionModel?: TranscriptionModel;
   telemetry?: TelemetryOptions;
   defaultAgentId: string;
   sessionStore: SessionStore;
-  /**
-   * Address an existing run. Unknown and cross-session values throw.
-   * Omit to open the session's conversation run, or to mint a new flow run
-   * when `kind` is `'flow'`.
-   */
   runId?: string;
-  kind?: RunKind;
-  mint?: () => string;
   runStore?: RunStore;
-  /** Execution-lease holder. Runtime passes a stable per-instance id. */
   leaseHolder?: string;
   leaseTtlMs?: number;
   abortSignal?: AbortSignal;
@@ -92,31 +64,6 @@ export function mintRunId(uuid: () => string = () => globalThis.crypto.randomUUI
   return uuid();
 }
 
-export interface ResolvedRunTarget {
-  runId?: string;
-  lockKind: RunKind;
-}
-
-export async function resolveTargetRunId(
-  sessionStore: SessionStore,
-  sessionId: string,
-  opts: { runId?: string; signalDelivery?: SignalDelivery; kind?: RunKind },
-): Promise<ResolvedRunTarget> {
-  const addressed = opts.runId ?? opts.signalDelivery?.runId;
-  if (addressed) {
-    return { runId: addressed, lockKind: 'conversation' };
-  }
-  if (opts.signalDelivery) {
-    const session = await sessionStore.get(sessionId);
-    if (session) {
-      const scanned = findLegacySignalRun(session, opts.signalDelivery);
-      if (scanned) return { runId: scanned, lockKind: 'conversation' };
-    }
-    return { runId: undefined, lockKind: 'conversation' };
-  }
-  return { runId: sessionId, lockKind: 'conversation' };
-}
-
 type AgentLookup = Pick<ReadonlyMap<string, AgentConfig>, 'get'>;
 
 export async function openRun(
@@ -132,55 +79,41 @@ export async function openRun(
 
   const session = await loadOrCreateSession(options);
   const runStore = resolveRunStore(options.sessionStore, session.id, options.runStore);
-  const addressedRunId = resolveAddressedRunId(options, session);
+  const addressedRunId = options.signalDelivery?.runId ?? options.runId;
 
   let runId: string;
   let runState: RunState | null;
 
   if (addressedRunId !== undefined) {
-    runState = await loadSanitizedRunState(runStore, addressedRunId);
+    runState = await runStore.getRunState(addressedRunId);
     if (!runState || runState.sessionId !== session.id) {
       throw new RunNotFoundError(addressedRunId);
     }
     runId = addressedRunId;
   } else {
     runId = session.id;
-    runState = await loadSanitizedRunState(runStore, runId);
+    runState = await runStore.getRunState(runId);
   }
 
   const mintedThisCall = !runState;
   if (!runState) {
     const now = Date.now();
-    const initialMessages = options.seedMessages ?? [];
     runState = {
       runId,
       sessionId: session.id,
-      kind: 'conversation',
       status: 'running',
       activeAgentId: options.agentId ?? options.defaultAgentId,
       state: {},
-      messages: [...initialMessages],
+      messages: [...(options.seedMessages ?? [])],
       createdAt: now,
       updatedAt: now,
-      effectKeyVersion: EFFECT_KEY_VERSION,
     };
   }
-  runState.kind ??= 'conversation';
   const agent = agentsById.get(runState.activeAgentId);
   if (!agent) throw new Error(`Unknown activeAgentId "${runState.activeAgentId}"`);
 
   if (options.idempotencyKey && runState.processedInboundKeys?.includes(options.idempotencyKey)) {
     return { session, runState, runStore, agent, hasInput: false, duplicate: true };
-  }
-
-  const isConversation = runKind(runState) === 'conversation';
-
-  if (runState.effectKeyVersion !== EFFECT_KEY_VERSION) {
-    const journaled = await runStore.getSteps(runId);
-    assertResumableEffectKeys(runState, journaled);
-    if (shouldAdoptCurrentEffectKeyVersion(runState, journaled)) {
-      runState.effectKeyVersion = EFFECT_KEY_VERSION;
-    }
   }
 
   if (options.historyDelta?.length) {
@@ -210,17 +143,21 @@ export async function openRun(
     blocked = await admitInput(agent, session, draft, options.abortSignal, options.telemetry);
     const accepted = draft.at(-1);
     effectiveInput = !blocked && accepted?.role === 'user' ? accepted.content : undefined;
-  } else if ((options.historyDelta?.length || (mintedThisCall && options.seedMessages?.length)) &&
-      runState.messages.at(-1)?.role === 'user') {
+  } else if (
+    (options.historyDelta?.length || (mintedThisCall && options.seedMessages?.length)) &&
+    runState.messages.at(-1)?.role === 'user'
+  ) {
     blocked = await admitInput(agent, session, runState.messages, options.abortSignal, options.telemetry);
   }
   if (!blocked && options.selection?.formData) {
     runState.state = { ...runState.state, ...stripInternalKeys(options.selection.formData) };
   }
-  const advanceEpoch = !blocked && isConversation && (hasInput || !!options.wake) && !options.signalDelivery;
+
+  const advanceEpoch = !blocked && (hasInput || !!options.wake) && !options.signalDelivery;
   if (advanceEpoch && (runState.leaseHolder || runState.status === 'error')) {
-    const pending = (await runStore.getSteps(runId)).find(step =>
-      step.kind === 'tool' && step.status === 'running' && step.name !== '__reserve');
+    const pending = (await runStore.getSteps(runId)).find(
+      (step) => step.kind === 'tool' && step.status === 'running' && step.name !== '__reserve',
+    );
     if (pending) throw new UncertainEffectError(pending.name, pending.key);
     runState.status = 'running';
   }
@@ -252,10 +189,14 @@ export async function openRun(
 
   const now = Date.now();
   if (runState.status === 'idle' || runState.status === 'finished') runState.status = 'running';
-  takeRunLease(runState, options.leaseHolder ?? globalThis.crypto.randomUUID(), options.leaseTtlMs ?? DEFAULT_RUN_LEASE_TTL_MS, now);
+  takeRunLease(
+    runState,
+    options.leaseHolder ?? globalThis.crypto.randomUUID(),
+    options.leaseTtlMs ?? DEFAULT_RUN_LEASE_TTL_MS,
+    now,
+  );
   runState.updatedAt = now;
   const mirror = (latest: Session) => {
-    if (!isConversation) return;
     latest.currentAgent = latest.activeAgentId = agent.id;
     latest.messages = [...runState.messages];
   };
@@ -269,54 +210,26 @@ export async function openRun(
     if (advanceEpoch && !mintedThisCall) {
       await runStore.pruneStepsBeforeEpoch?.(runId, runState.runEpoch!);
     }
-    if (isConversation) {
-      openedSession = await mutateSessionWithRetry(options.sessionStore, session.id, mirror);
-    }
+    openedSession = await mutateSessionWithRetry(options.sessionStore, session.id, mirror);
   }
-  return { session: openedSession, runState, runStore, agent, hasInput, newRun: mintedThisCall, blocked, acceptedInput: effectiveInput };
-}
-
-function resolveAddressedRunId(options: OpenRunOptions, session: Session): string | undefined {
-  const addressed = options.signalDelivery?.runId ?? options.runId;
-  if (addressed) {
-    return addressed;
-  }
-  if (options.signalDelivery) {
-    return findLegacySignalRun(session, options.signalDelivery);
-  }
-  return undefined;
-}
-
-function findLegacySignalRun(session: Session, delivery: SignalDelivery): string | undefined {
-  const matches: string[] = [];
-  for (const [runId, persisted] of Object.entries(readSessionDurableRuns(session))) {
-    const waiting = persisted.runState.waitingFor;
-    if (
-      waiting &&
-      waiting.signalName === delivery.name &&
-      waiting.requestId === delivery.requestId
-    ) {
-      matches.push(runId);
-    }
-  }
-  if (matches.length > 1) {
-    throw new Error(
-      `Signal ${delivery.name}/${delivery.requestId} matches multiple runs; pass signalDelivery.runId`,
-    );
-  }
-  return matches[0];
+  return {
+    session: openedSession,
+    runState,
+    runStore,
+    agent,
+    hasInput,
+    newRun: mintedThisCall,
+    blocked,
+    acceptedInput: effectiveInput,
+  };
 }
 
 async function loadOrCreateSession(options: OpenRunOptions): Promise<Session> {
   const existing = await options.sessionStore.get(options.sessionId);
-  if (existing) {
-    return existing;
-  }
+  if (existing) return existing;
 
   const probeId = options.runId ?? options.signalDelivery?.runId;
-  if (probeId) {
-    throw new RunNotFoundError(probeId);
-  }
+  if (probeId) throw new RunNotFoundError(probeId);
 
   const now = new Date();
   const session: Session = {

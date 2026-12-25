@@ -6,7 +6,6 @@ import {
   defineTool,
   ToolTimeoutError,
 } from '../../src/tools/effect/index.js';
-import { TraceRecorder } from '../../src/runtime/TraceRecorder.js';
 import { setupDurableHarness } from '../core-durable/helpers.js';
 import { createMockSession } from '../../src/testing/mocks.js';
 import type { StreamPart } from '../../src/types/stream.js';
@@ -141,42 +140,5 @@ describe('tool timeoutMs', () => {
 
     await executor.execute({ name: 'quick', args: {}, session });
     await new Promise((r) => setTimeout(r, 150));
-  });
-});
-
-describe('defineTool filler alias convergence', () => {
-  it('maps filler and estimatedDurationMs to interim fields', async () => {
-    const parts: string[] = [];
-    const legacy = defineTool({
-      name: 'legacy',
-      description: 'Legacy filler',
-      filler: 'hold on…',
-      estimatedDurationMs: 10,
-      execute: async () => {
-        await new Promise((r) => setTimeout(r, 50));
-        return { ok: true };
-      },
-    });
-    expect(legacy.interim).toBe('hold on…');
-    expect(legacy.interimAfterMs).toBe(10);
-
-    const executor = new CoreToolExecutor({
-      tools: { legacy },
-      onInterim: (msg) => parts.push(msg),
-    });
-    await executor.execute({ name: 'legacy', args: {}, session: createMockSession({ id: 's1' }) });
-    expect(parts).toEqual(['hold on…']);
-  });
-});
-
-describe('trace recorder node span attribution', () => {
-  it('attributes node spans to the active agent', () => {
-    const recorder = new TraceRecorder({ sessionId: 'trace-extraction', agentId: 'intake' });
-    recorder.record({ channel: 'internal', type: 'node-enter', payload: { nodeName: 'contact' } });
-    recorder.record({ channel: 'internal', type: 'node-exit', payload: { nodeName: 'contact' } });
-    recorder.record({ channel: 'client', type: 'done', payload: { sessionId: 'trace-extraction' } });
-
-    const node = recorder.finish({ text: '', toolResults: [] }).spans.find((span) => span.kind === 'node');
-    expect(node?.attributes).toMatchObject({ agentId: 'intake', nodeId: 'contact' });
   });
 });

@@ -35,11 +35,6 @@ const FULL_HARNESS_SEQUENCE: StreamPart[] = [
   { channel: 'client', type: 'text-cancel', payload: { id: 't2', reason: 'user-abort' } },
   { channel: 'internal', type: 'tool-call', payload: { toolName: 'search', args: { q: 'kuralle' }, toolCallId: 'tc-1' } },
   { channel: 'internal', type: 'tool-result', payload: { toolName: 'search', result: { hits: 1 }, toolCallId: 'tc-1' } },
-  { channel: 'internal', type: 'node-enter', payload: { nodeName: 'greet' } },
-  { channel: 'internal', type: 'node-exit', payload: { nodeName: 'greet' } },
-  { channel: 'internal', type: 'flow-enter', payload: { flow: 'onboarding' } },
-  { channel: 'internal', type: 'flow-transition', payload: { from: 'greet', to: 'collect' } },
-  { channel: 'internal', type: 'flow-end', payload: { flow: 'onboarding', reason: 'completed' } },
   { channel: 'internal', type: 'handoff', payload: { targetAgent: 'support', reason: 'escalation' } },
   {
     channel: 'internal',
@@ -67,7 +62,6 @@ const FULL_HARNESS_SEQUENCE: StreamPart[] = [
       userFacingMessage: 'Try again',
     },
   },
-  { channel: 'client', type: 'conversation-outcome', payload: { outcome: 'resolved' } },
   { channel: 'internal', type: 'interrupted', payload: { reason: 'timeout', lastStep: 2 } },
   {
     channel: 'internal',
@@ -122,39 +116,6 @@ describe('harnessToUIMessageStream', () => {
       output: { hits: 1 },
     });
 
-    const nodeChunks = chunksOfType(chunks, 'data-kuralle-node');
-    expect(nodeChunks).toEqual([
-      {
-        type: 'data-kuralle-node',
-        data: { event: 'enter', node: 'greet' },
-        transient: true,
-      },
-      {
-        type: 'data-kuralle-node',
-        data: { event: 'exit', node: 'greet' },
-        transient: true,
-      },
-    ]);
-
-    const flowChunks = chunksOfType(chunks, 'data-kuralle-flow');
-    expect(flowChunks).toEqual([
-      {
-        type: 'data-kuralle-flow',
-        data: { event: 'enter', flow: 'onboarding' },
-        transient: true,
-      },
-      {
-        type: 'data-kuralle-flow',
-        data: { event: 'transition', from: 'greet', to: 'collect' },
-        transient: true,
-      },
-      {
-        type: 'data-kuralle-flow',
-        data: { event: 'end', flow: 'onboarding', reason: 'completed' },
-        transient: true,
-      },
-    ]);
-
     const handoffChunks = chunksOfType(chunks, 'data-kuralle-handoff');
     expect(handoffChunks).toHaveLength(1);
     expect(handoffChunks[0]).toMatchObject({
@@ -197,14 +158,6 @@ describe('harnessToUIMessageStream', () => {
       },
     });
     expect(safetyChunks[1]?.transient).toBeUndefined();
-
-    const outcomeChunks = chunksOfType(chunks, 'data-kuralle-outcome');
-    expect(outcomeChunks).toHaveLength(1);
-    expect(outcomeChunks[0]).toMatchObject({
-      type: 'data-kuralle-outcome',
-      data: { outcome: 'resolved' },
-    });
-    expect(outcomeChunks[0]?.transient).toBeUndefined();
 
     const controlChunks = chunksOfType(chunks, 'data-kuralle-control');
     expect(controlChunks).toEqual([

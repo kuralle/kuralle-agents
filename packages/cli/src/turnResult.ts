@@ -59,13 +59,6 @@ const blockSchema: z.ZodType<Block> = z.discriminatedUnion('kind', [
   }).strict(),
   z.object({
     id: z.string(),
-    kind: z.literal('flow'),
-    flow: z.string(),
-    node: z.string().optional(),
-    phase: z.enum(['enter', 'transition', 'end']),
-  }).strict(),
-  z.object({
-    id: z.string(),
     kind: z.literal('handoff'),
     to: z.string(),
     reason: z.string().optional(),

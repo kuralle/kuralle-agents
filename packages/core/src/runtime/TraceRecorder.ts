@@ -14,8 +14,6 @@ export interface TraceRecorderOptions {
 export class TraceRecorder {
   private readonly trace: AgentTrace;
   private readonly root: AgentSpan;
-  private currentFlow?: AgentSpan;
-  private currentNode?: AgentSpan;
   private readonly openTools: AgentSpan[] = [];
   private readonly toolCallIds = new Map<AgentSpan, string | undefined>();
   private readonly openLlms = new Map<string, AgentSpan>();
@@ -27,7 +25,7 @@ export class TraceRecorder {
   constructor(options: TraceRecorderOptions = {}) {
     const startedAt = Date.now();
     const sessionId = options.sessionId ?? '';
-    const traceId = crypto.randomUUID().replaceAll('-', '');
+    const traceId = globalThis.crypto.randomUUID().replaceAll('-', '');
     this.onSpan = options.onSpan;
     this.deployment = options.deployment ? { ...options.deployment } : {};
     this.currentAgentId = options.agentId;
@@ -80,49 +78,15 @@ export class TraceRecorder {
           }
           this.trace.answer += part.payload.delta;
           break;
-        case 'flow-enter':
-          this.closeNode(at);
-          this.closeFlow(at);
-          this.currentFlow = this.openSpan({
-            name: `flow:${part.payload.flow}`,
-            kind: 'flow',
-            parentSpanId: this.root.spanId,
-            at,
-            attributes: { activeFlow: part.payload.flow },
-          });
-          break;
-        case 'flow-end':
-          this.closeNode(at);
-          this.closeFlow(at);
-          break;
-        case 'node-enter':
-          this.closeNode(at);
-          this.currentNode = this.openSpan({
-            name: `node:${part.payload.nodeName}`,
-            kind: 'node',
-            parentSpanId: this.currentFlow?.spanId ?? this.root.spanId,
-            at,
-            attributes: {
-              ...(this.currentFlow ? { activeFlow: activeFlowName(this.currentFlow) } : {}),
-              nodeId: part.payload.nodeName,
-            },
-          });
-          break;
-        case 'node-exit':
-          this.closeNode(at);
-          break;
         case 'tool-call': {
           const span = this.openSpan({
             name: `tool:${part.payload.toolName}`,
             kind: 'tool',
-            parentSpanId: this.currentNode?.spanId ?? this.root.spanId,
+            parentSpanId: this.root.spanId,
             at,
             attributes: {
-              ...(this.currentFlow ? { activeFlow: activeFlowName(this.currentFlow) } : {}),
-              ...(this.currentNode ? { nodeId: nodeName(this.currentNode) } : {}),
               toolName: part.payload.toolName,
               input: toJsonValue(part.payload.args),
-              ...(part.payload.imperative ? { imperative: true } : {}),
             },
           });
           this.toolCallIds.set(span, part.payload.toolCallId);
@@ -138,17 +102,14 @@ export class TraceRecorder {
           this.trace.usedTool = true;
           const result = toJsonValue(part.payload.result);
           this.trace.toolResults.push({ name: part.payload.toolName, result });
-          const span = this.takeToolSpan(part.payload.toolName, part.payload.toolCallId) ??
+          const span =
+            this.takeToolSpan(part.payload.toolName, part.payload.toolCallId) ??
             this.openSpan({
               name: `tool:${part.payload.toolName}`,
               kind: 'tool',
-              parentSpanId: this.currentNode?.spanId ?? this.root.spanId,
+              parentSpanId: this.root.spanId,
               at,
-              attributes: {
-                ...(this.currentFlow ? { activeFlow: activeFlowName(this.currentFlow) } : {}),
-                ...(this.currentNode ? { nodeId: nodeName(this.currentNode) } : {}),
-                toolName: part.payload.toolName,
-              },
+              attributes: { toolName: part.payload.toolName },
             });
           span.attributes.output = result;
           span.endTime = at;
@@ -156,17 +117,12 @@ export class TraceRecorder {
           break;
         }
         case 'model-call-start': {
-          const parentSpanId = part.payload.controlPath
-            ? this.root.spanId
-            : (this.currentNode?.spanId ?? this.root.spanId);
           const span = this.openSpan({
             name: `llm:${part.payload.modelId}`,
             kind: 'llm',
-            parentSpanId,
+            parentSpanId: this.root.spanId,
             at,
             attributes: {
-              ...(this.currentFlow ? { activeFlow: activeFlowName(this.currentFlow) } : {}),
-              ...(this.currentNode ? { nodeId: nodeName(this.currentNode) } : {}),
               modelId: part.payload.modelId,
               step: part.payload.step,
               ...(part.payload.controlPath ? { controlPath: true } : {}),
@@ -198,11 +154,6 @@ export class TraceRecorder {
           this.emitSpan(span);
           break;
         }
-        case 'turn-end':
-          if (this.currentNode && part.payload.rendered) {
-            this.currentNode.attributes.rendered = part.payload.rendered;
-          }
-          break;
         case 'handoff': {
           const handoffFrom = this.currentAgentId;
           const span = this.openSpan({
@@ -220,18 +171,8 @@ export class TraceRecorder {
           this.currentAgentId = part.payload.targetAgent;
           break;
         }
-        case 'custom': {
-          if (part.payload.name !== 'flow.extraction.update' || !this.currentNode) break;
-          const data = part.payload.data as { slotSources?: Record<string, 'deterministic' | 'model'> };
-          if (!data?.slotSources || typeof data.slotSources !== 'object') break;
-          this.currentNode.attributes.slotSources = {
-            ...this.currentNode.attributes.slotSources,
-            ...data.slotSources,
-          };
-          break;
-        }
         case 'error': {
-          const span = this.openTools.at(-1) ?? this.currentNode ?? this.currentFlow ?? this.root;
+          const span = this.openTools.at(-1) ?? this.root;
           span.status = 'error';
           span.attributes.error = part.payload.error;
           this.root.status = 'error';
@@ -316,38 +257,20 @@ export class TraceRecorder {
     return span;
   }
 
-  private closeTools(at: number): void {
+  private close(at: number): void {
     for (const span of this.openTools.splice(0)) {
       span.endTime ??= at;
       this.toolCallIds.delete(span);
       this.emitSpan(span);
     }
-  }
-
-  private closeLlms(at: number): void {
     for (const [callId, span] of this.openLlms) {
       this.openLlms.delete(callId);
       span.endTime ??= at;
       this.emitSpan(span);
     }
-  }
-
-  private closeNode(at: number): void {
-    this.closeTools(at);
-    this.closeLlms(at);
-    if (this.currentNode) {
-      this.currentNode.endTime ??= at;
-      this.emitSpan(this.currentNode);
-      this.currentNode = undefined;
-    }
-  }
-
-  private closeFlow(at: number): void {
-    if (this.currentFlow) {
-      this.currentFlow.endTime ??= at;
-      this.emitSpan(this.currentFlow);
-      this.currentFlow = undefined;
-    }
+    this.trace.endedAt ??= at;
+    this.root.endTime ??= at;
+    this.emitSpan(this.root);
   }
 
   private setSessionId(sessionId: string): void {
@@ -357,32 +280,17 @@ export class TraceRecorder {
     }
   }
 
-  private close(at: number): void {
-    this.closeNode(at);
-    this.closeFlow(at);
-    this.trace.endedAt ??= at;
-    this.root.endTime ??= at;
-    this.emitSpan(this.root);
-  }
-
   private emitSpan(span: AgentSpan): void {
     if (this.emitted.has(span.spanId) || span.endTime === undefined) return;
     this.emitted.add(span.spanId);
     try {
       this.onSpan?.(structuredClone(span));
     } catch {
-      // A tracing callback is never allowed to change run behavior.
+      // Observational only.
     }
   }
 }
 
-/**
- * What the standalone {@link runOnce} needs from a runtime. `run` is required;
- * the optional accessors let it resolve the same agent `Runtime.runOnce` would.
- *
- * It must NOT call `runtime.runOnce` — that method delegates here, so delegating
- * back is infinite recursion.
- */
 export interface RunOnceRuntime {
   run(opts: RunOptions): TurnHandle;
   getSessionStore?(): { get(id: string): Promise<{ activeAgentId?: string; currentAgent?: string } | null> };
@@ -411,16 +319,8 @@ export async function runOnce(
   return recorder.finish(await handle);
 }
 
-function activeFlowName(span: AgentSpan): string {
-  return span.attributes.activeFlow ?? span.name.slice('flow:'.length);
-}
-
-function nodeName(span: AgentSpan): string {
-  return span.attributes.nodeId ?? span.name.slice('node:'.length);
-}
-
 function newSpanId(): string {
-  return crypto.randomUUID().replaceAll('-', '').slice(0, 16);
+  return globalThis.crypto.randomUUID().replaceAll('-', '').slice(0, 16);
 }
 
 function toJsonValue(value: unknown, seen = new WeakSet<object>()): unknown {

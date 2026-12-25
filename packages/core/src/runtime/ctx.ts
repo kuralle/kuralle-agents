@@ -54,8 +54,7 @@ import {
   SKILL_CATALOG_NOTE_TAG,
 } from '../skills/skillCatalog.js';
 import { addSystemNote } from './systemNotes.js';
-import { withInternalState, readInternalState } from './internalRunState.js';
-import { EFFECT_KEY_VERSION } from './durable/effectKeyVersion.js';
+import { withInternalState } from './internalRunState.js';
 
 const APPROVAL_SIGNAL = '__approval';
 const APPROVAL_DELIVERY_SCHEMA = z.object({}).strict();
@@ -360,15 +359,6 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
     return result;
   };
 
-  // `resetCallsites()` rebases the effect ordinal to 0 on every flow entry so a resumed
-  // run anchors its callsites to the flow rather than to the answering turn before it.
-  // That makes callsite 0 ambiguous across flows, so the flow has to be part of the
-  // namespace: without it, two flows in one logical run calling a same-named tool with
-  // the same arguments collide, and the second REPLAYS the first one's result. Live, that
-  // made a handed-off agent replay the previous agent's "hand off to you" instruction and
-  // loop until maxHandoffs. Version 2 keys by `flow@digest` so a same-named redefinition
-  // cannot replay the old version's journal. Version 1 keeps the bare flow name — appending
-  // `@digest` because a stamp appeared would orphan every already-journaled step.
   const effectRunId = () => logicalRunId(deps.runState.runId, deps.runState.runEpoch);
 
   let resumedToolOutcome: import('../types/run-context.js').ResumedToolOutcome | undefined;
@@ -589,15 +579,6 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
     bargeIn: deps.bargeIn,
     abortSignal: deps.abortSignal,
     telemetry: deps.telemetry,
-    // Rebase durable effect callsites to 0. Called at flow entry so a flow's
-    // effects (and any suspend/resume callsite) are anchored to the flow itself —
-    // identical whether the flow was entered fresh after an answering turn (which
-    // may have consumed callsites via enter_flow / tool calls) or re-entered on
-    // resume (where that answering turn does not re-run). Without this, a suspend's
-    // recorded callsite would not match on resume and the run would re-suspend.
-    resetCallsites: () => {
-      effectOrdinal = 0;
-    },
     reserveCallsites: (count: number) => {
       const sites: string[] = [];
       for (let i = 0; i < count; i++) {
@@ -836,7 +817,6 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
         ];
         resumedToolOutcome = {
           requestId: request.requestId,
-          ...(operation.node !== undefined ? { node: operation.node } : {}),
           toolName: operation.toolName,
           args: operation.args,
           toolCallId: operation.toolCallId,
@@ -850,12 +830,6 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
       deps.runState.updatedAt = Date.now();
       await deps.runStore.putRunState(deps.runState);
       return resumedToolOutcome;
-    },
-    takeResumedToolOutcome: (nodeId) => {
-      if (!resumedToolOutcome || resumedToolOutcome.node !== nodeId) return undefined;
-      const outcome = resumedToolOutcome;
-      resumedToolOutcome = undefined;
-      return outcome;
     },
     now: async () => {
       const callsite = consumeCallsite();

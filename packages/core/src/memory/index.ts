@@ -1,6 +1,5 @@
 export { preloadMemoryContext } from './preloadMemory.js';
 
-// ── Persistent memory blocks (PR-5) ─────────────────────────────────
 export type {
   PersistentMemoryStore,
   PersistentMemoryBlock,
@@ -17,12 +16,6 @@ export {
   FilePersistentMemoryStore,
   type FilePersistentMemoryStoreOptions,
 } from './blocks/FilePersistentMemoryStore.js';
-export {
-  RoutedPersistentMemoryStore,
-  type RoutedPersistentMemoryStoreConfig,
-  type MemoryRouteFn,
-} from './blocks/RoutedPersistentMemoryStore.js';
-export { TieredPersistentMemoryStore } from './blocks/TieredPersistentMemoryStore.js';
 export { scanMemoryWrite, type SafetyScanResult } from './blocks/safetyScanner.js';
 export { buildMemoryBlockTool, type MemoryBlockToolOptions } from './blocks/memoryBlockTool.js';
 export {
@@ -34,12 +27,10 @@ export {
   isValidBlockKey,
   withOwnerValidation,
   encodeSegment,
-  encodeRedisSegment,
   encodeFileSegment,
   decodeFileSegment,
 } from './blocks/ownerKey.js';
 
-// ── Memory extractors ───────────────────────────────────────────────
 export type {
   Extractor,
   ExtractorRuntimeContext,
@@ -58,10 +49,6 @@ export {
 export type { ExtractedValue, ExtractedValueStore } from './extract/store.js';
 export { InMemoryExtractedValueStore } from './extract/InMemoryExtractedValueStore.js';
 export { FileExtractedValueStore } from './extract/FileExtractedValueStore.js';
-export {
-  extractedValueStoreConformanceCases,
-  type ExtractedValueStoreConformanceCase,
-} from './extract/testing.js';
 export {
   runExtractors,
   type RunExtractorsOptions,

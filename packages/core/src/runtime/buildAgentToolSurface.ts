@@ -4,7 +4,6 @@ import type { AnyTool } from '../types/effectTool.js';
 import type { PersistentMemoryStore } from '../memory/blocks/types.js';
 import type { ExtractedValueStore } from '../memory/extract/store.js';
 import { createFsTool } from '../tools/fs/createFsTool.js';
-import { createShellTool } from '../tools/fs/createShellTool.js';
 import { wireAgentSkills } from '../skills/wireAgentSkills.js';
 import type { SkillHandle } from '../skills/skillHandle.js';
 import { LiveSkillCatalog } from '../skills/liveSkillCatalog.js';
@@ -76,10 +75,6 @@ export async function buildAgentToolSurface(
           readOnly: true,
           instructions: resolvedWorkspace.instructions,
         });
-  }
-
-  if (resolvedWorkspace?.shell) {
-    executorTools.bash = createShellTool({ shell: resolvedWorkspace.shell });
   }
 
   const wiredWorkingMemory = await wireWorkingMemory(

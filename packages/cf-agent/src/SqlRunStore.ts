@@ -203,7 +203,7 @@ export class SqlRunStore implements RunStore {
     const result = this.sql<{ version: number }>`
       INSERT INTO kuralle_run_state (run_id, session_id, kind, status, flow_name, state, version, updated_at)
       VALUES (
-        ${persisted.runId}, ${persisted.sessionId}, ${persisted.kind ?? null},
+        ${persisted.runId}, ${persisted.sessionId}, ${'conversation'},
         ${persisted.status}, ${null}, ${JSON.stringify(persisted)},
         ${1}, ${persisted.updatedAt}
       )
@@ -235,7 +235,7 @@ export class SqlRunStore implements RunStore {
       this.sql`
         INSERT INTO kuralle_run_state (run_id, session_id, kind, status, flow_name, state, version, updated_at)
         VALUES (
-          ${persisted.runId}, ${persisted.sessionId}, ${persisted.kind ?? null},
+          ${persisted.runId}, ${persisted.sessionId}, ${'conversation'},
           ${persisted.status}, ${null}, ${JSON.stringify(persisted)},
           ${1}, ${persisted.updatedAt}
         )
@@ -325,11 +325,6 @@ export class SqlRunStore implements RunStore {
     const clauses: Clause[] = [];
     if (filter.status !== undefined) {
       clauses.push({ sql: 'status = ', value: filter.status });
-    }
-    if (filter.kind === 'conversation') {
-      clauses.push({ sql: `(kind IS NULL OR kind = 'conversation')` });
-    } else if (filter.kind === 'flow') {
-      clauses.push({ sql: `kind = 'flow'` });
     }
     if (filter.waitingSignalId !== undefined) {
       clauses.push({

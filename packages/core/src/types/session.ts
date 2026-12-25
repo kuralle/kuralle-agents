@@ -1,20 +1,8 @@
 import type { ModelMessage } from 'ai';
-import type { RetrievalCacheAdapter } from './knowledge.js';
 import type { EscalationReason, EscalationOutcome } from '../escalation/types.js';
-import type { ConversationOutcomeRecord, CsatRecord } from '../outcomes/types.js';
 import type { ConversationAuditEntry } from '../audit/types.js';
 
 export type ChannelId = 'web' | 'email' | 'sms' | 'voice' | 'api' | 'slack' | 'discord' | (string & {});
-
-/** Structured goal/thread entry on session.workingMemory.__goals (G5). */
-export type GoalStatus = 'open' | 'resolved';
-
-export interface TrackedGoal {
-  topic: string;
-  status: GoalStatus;
-  lastTurn: number;
-  note?: string;
-}
 
 // ============================================
 // WORKING MEMORY / AGENT CONTEXT
@@ -71,12 +59,8 @@ export interface SessionMetadata {
   totalTokens: number;
   totalSteps: number;
   handoffHistory: HandoffRecord[];
-  outcome?: ConversationOutcomeRecord;
-  csat?: CsatRecord;
   /** Whether the previous turn involved at least one tool call. */
   lastTurnHadToolCalls?: boolean;
-  /** Previous turn's aggregate refinement confidence, when refinement was configured. */
-  lastRefinementConfidence?: number;
   /** Previous turn's aggregate validation confidence, when validation was configured. */
   lastValidationConfidence?: number;
   /** Previous escalation outcome, when the escalation gate was triggered. */

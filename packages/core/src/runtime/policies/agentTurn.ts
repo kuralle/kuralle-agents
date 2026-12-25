@@ -192,42 +192,33 @@ export async function admitInput(
   telemetry?: TelemetryOptions,
 ): Promise<InputBlock | undefined> {
   const processors = agent.guardrails?.input ?? [];
-  const policies = agent.refine ?? [];
-  if (!processors.length && !policies.length) return;
+  if (!processors.length) return;
   let index = messages.length - 1;
   while (index >= 0 && messages[index]?.role !== 'user') index--;
   const message = messages[index];
   if (message?.role !== 'user') return;
   const original = userTextProjection(message.content);
   const result = await runInputProcessors({
-    processors, input: original, messages,
+    processors,
+    input: original,
+    messages,
     context: { session, agentId: agent.id, abortSignal, telemetry },
   });
   if (result.blocked) {
     messages.splice(index, 1);
-    return { moderator: result.processorId, rationale: result.reason, userFacingMessage: result.message };
+    return {
+      moderator: result.processorId,
+      rationale: result.reason,
+      userFacingMessage: result.message,
+    };
   }
-  let text = result.input;
-  for (const policy of [...policies].sort((a, b) => a.name.localeCompare(b.name))) {
-    const decision = await policy.refine({
-      session, userMessage: text, knowledgeProvider: undefined, abortSignal,
-    });
-    if (decision.decision === 'block') {
-      messages.splice(index, 1);
-      return {
-        moderator: policy.name,
-        rationale: decision.rationale ?? 'Input blocked',
-        userFacingMessage: decision.userFacingMessage ?? decision.rationale ?? 'Input blocked',
-      };
-    }
-    if (decision.decision === 'rewrite') text = decision.rewrittenMessage;
-  }
+  const text = result.input;
   if (text !== original) {
     messages[index] = {
       ...message,
       content: typeof message.content === 'string'
         ? text
-        : [{ type: 'text', text }, ...message.content.filter(part => part.type !== 'text')],
+        : [{ type: 'text', text }, ...message.content.filter((part) => part.type !== 'text')],
     };
   }
   return undefined;

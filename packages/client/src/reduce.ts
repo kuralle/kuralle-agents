@@ -50,7 +50,6 @@ export type Block =
       ms?: number;
       startedAt?: number;
     }
-  | { id: string; kind: 'flow'; flow: string; node?: string; phase: 'enter' | 'transition' | 'end' }
   | { id: string; kind: 'handoff'; to: string; reason?: string }
   | { id: string; kind: 'notice'; level: 'info' | 'warn' | 'error'; text: string };
 
@@ -92,17 +91,6 @@ function findAssistantBlockIndex(view: TurnView, id: string): number | undefined
 function findToolBlockIndex(view: TurnView, toolCallId: string): number | undefined {
   const index = view.blocks.findIndex((b) => b.kind === 'tool' && b.id === toolCallId);
   return index === -1 ? undefined : index;
-}
-
-function currentFlowFromBlocks(view: TurnView): string | null {
-  let current: string | null = null;
-  for (const block of view.blocks) {
-    if (block.kind === 'flow') {
-      if (block.phase === 'enter') current = block.flow;
-      if (block.phase === 'end') current = null;
-    }
-  }
-  return current;
 }
 
 function markStreaming(view: TurnView): void {
@@ -203,17 +191,6 @@ function resolveToolResult(
   block.state = failed ? 'error' : 'ok';
 }
 
-function pushFlowBlock(
-  view: TurnView,
-  id: string,
-  flow: string,
-  phase: 'enter' | 'transition' | 'end',
-  node?: string,
-): void {
-  markStreaming(view);
-  view.blocks.push({ id, kind: 'flow', flow, node, phase });
-}
-
 function foldEvent(view: TurnView, event: LoggedEvent): void {
   if (view.startedAt === null) view.startedAt = event.at;
   const { part } = event;
@@ -243,39 +220,6 @@ function foldEvent(view: TurnView, event: LoggedEvent): void {
     case 'model-call-start':
     case 'model-call-end':
       break;
-    case 'flow-enter':
-      pushFlowBlock(view, id, part.payload.flow, 'enter');
-      break;
-    case 'flow-end':
-      pushFlowBlock(view, id, part.payload.flow, 'end');
-      break;
-    case 'flow-transition':
-      pushFlowBlock(
-        view,
-        id,
-        part.payload.to,
-        'transition',
-        part.payload.from,
-      );
-      break;
-    case 'node-enter':
-      pushFlowBlock(
-        view,
-        id,
-        currentFlowFromBlocks(view) ?? part.payload.nodeName,
-        'enter',
-        part.payload.nodeName,
-      );
-      break;
-    case 'node-exit':
-      pushFlowBlock(
-        view,
-        id,
-        currentFlowFromBlocks(view) ?? part.payload.nodeName,
-        'end',
-        part.payload.nodeName,
-      );
-      break;
     case 'handoff':
       markStreaming(view);
       view.blocks.push({
@@ -292,9 +236,6 @@ function foldEvent(view: TurnView, event: LoggedEvent): void {
     case 'paused':
       view.status = 'input-required';
       view.pending.push(part.payload.interrupt);
-      break;
-    case 'conversation-outcome':
-      pushNotice(view, id, 'info', String(part.payload.outcome));
       break;
     case 'interactive':
       view.status = 'input-required';

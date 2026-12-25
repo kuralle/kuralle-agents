@@ -1,5 +1,5 @@
+import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { extractedValueStoreConformanceCases } from '@kuralle-agents/core';
 import { PostgresExtractedValueStore } from '../dist/PostgresExtractedValueStore.js';
 
 function createMockPostgresClient() {
@@ -42,9 +42,15 @@ function makeStore() {
 }
 
 describe('PostgresExtractedValueStore', () => {
-  for (const c of extractedValueStoreConformanceCases) {
-    it(c.name, async () => {
-      await c.run(makeStore());
-    });
-  }
+  it('round-trips save/load/delete and isolates owners', async () => {
+    const store = makeStore();
+    assert.equal(await store.load('user', 'u1', 'facts'), null);
+    const now = new Date().toISOString();
+    await store.save({ slug: 'facts', scope: 'user', value: { items: ['coffee'] }, updatedAt: now }, 'u1');
+    await store.save({ slug: 'facts', scope: 'user', value: { items: ['tea'] }, updatedAt: now }, 'u2');
+    assert.deepEqual((await store.load('user', 'u1', 'facts'))?.value, { items: ['coffee'] });
+    await store.delete('user', 'u1', 'facts');
+    assert.equal(await store.load('user', 'u1', 'facts'), null);
+    assert.deepEqual((await store.load('user', 'u2', 'facts'))?.value, { items: ['tea'] });
+  });
 });

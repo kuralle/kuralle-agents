@@ -5,7 +5,6 @@ import { SessionRunStore } from '../../src/runtime/durable/SessionRunStore.js';
 import { mintRunId, openRun } from '../../src/runtime/openRun.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { RunNotFoundError } from '../../src/runtime/durable/RunStore.js';
-import { runKind } from '../../src/runtime/durable/types.js';
 import { makeRunState, makeTestSession, stubModel } from './helpers.js';
 
 const defaultAgentId = 'agent-1';
@@ -29,26 +28,22 @@ function openOpts(
 }
 
 describe('run identity', () => {
-  it('conversation run is keyed by sessionId and stamped conversation', async () => {
+  it('conversation run is keyed by sessionId', async () => {
     const store = new MemoryStore();
     const opened = await openRun(agentsMap(), openOpts(store, 'conv-sess', { input: 'hi' }));
     expect(opened.runState.runId).toBe('conv-sess');
-    expect(opened.runState.kind).toBe('conversation');
-    expect(runKind(opened.runState)).toBe('conversation');
   });
 
-  it('legacy session-keyed run without kind still resumes', async () => {
+  it('persisted session-keyed run resumes cleanly', async () => {
     const store = new MemoryStore();
     const sessionId = 'legacy-sess';
     await store.save(makeTestSession(sessionId));
     const runStore = new SessionRunStore(store, sessionId);
-    const legacy = makeRunState(sessionId, sessionId);
-    delete (legacy as { kind?: string }).kind;
-    await runStore.initRun(legacy);
+    const persisted = makeRunState(sessionId, sessionId);
+    await runStore.initRun(persisted);
 
     const resumed = await openRun(agentsMap(), openOpts(store, sessionId, { input: 'hello again' }));
     expect(resumed.runState.runId).toBe(sessionId);
-    expect(resumed.runState.kind).toBe('conversation');
     expect(resumed.runState.messages.at(-1)).toEqual({ role: 'user', content: 'hello again' });
   });
 
@@ -88,7 +83,6 @@ describe('Runtime.getRun', () => {
     });
     const run = await runtime.getRun('get-conv', 'get-conv');
     expect(run?.runId).toBe('get-conv');
-    expect(run?.kind).toBe('conversation');
   });
 
   it('returns null for an unknown runId', async () => {
