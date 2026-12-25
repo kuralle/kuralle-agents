@@ -142,9 +142,28 @@ The latch checks turns and state. It does not check what the agent said or wheth
 
 ### Check what the agent claims
 
-A guard stops an action from running early. It does not stop the model from *saying* that the action ran. A smaller model can tell a customer "your table is booked" without calling the action, most often after a change of subject.
+A guard stops an action from running early. It does not by itself stop a model from *saying* that an action ran when it skipped the tool call. Kuralle marks waiting actions as `READY — NOT EXECUTED YET` in the volatile prompt, and provides two validators when you need runtime enforcement on the reply text:
 
-- State in `instructions` what proves success, such as "It is reserved only when the action returns a reservationId."
+- **`createProcedureClaimValidator({ model, procedures })`** — opt-in, zero-cost when idle. It skips the judge on turns with no pending procedure or when an action tool succeeded cleanly. When a procedure is still waiting and the model replies without calling its action, a small judge quotes any completion claim and deterministic code checks that quote against the unexecuted procedure before rewriting or blocking (fails closed by default; pass `onFalseClaim` for fixed regulatory copy).
+- **`createGroundingValidator({ model, failClosed })`** — inspects tool calls (flagging blocked calls as `NOT EXECUTED`) and active procedure status alongside knowledge citations.
+
+```typescript
+import { createProcedureClaimValidator, defineAgent } from '@kuralle-agents/core';
+
+const agent = defineAgent({
+  id: 'booking-agent',
+  instructions: 'Help guests book tables.',
+  model: mainModel,
+  procedures: [tableBooking],
+  validate: [
+    createProcedureClaimValidator({
+      model: smallJudgeModel,
+      procedures: [tableBooking],
+    }),
+  ],
+});
+```
+
 - Show confirmations in your UI from the `tool-result` event, not from the reply text.
 - Test the conversation with a digression before the confirmation, using the model you will deploy.
 

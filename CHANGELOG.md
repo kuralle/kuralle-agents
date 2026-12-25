@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.29.1 — Guard procedure completion claims
+
+Prevents models from claiming a waiting Guarded Procedure was recorded, booked, or submitted after skipping the action tool call on the confirmation turn.
+
+### Added
+
+- **`createProcedureClaimValidator({ model, procedures, onFalseClaim?, failClosed? })`** in `@kuralle-agents/core`: opt-in validator that skips the judge completely (0 extra LLM calls) when no procedure is waiting or an action succeeded on the current turn. When a procedure is still pending and the model replies without executing its action, a small judge quotes any completion claim and deterministic code verifies both the verbatim quote and authoritative procedure state before rewriting or blocking (fails closed by default).
+- **`failClosed?: boolean`** option on `createGroundingValidator` to block replies instead of failing open when the judge is unavailable.
+- **`executedActions?: string[]`** on `ProcedureRuntimeState` (cleared whenever procedure state changes, recorded on successful action execution).
+
+### Changed
+
+- **Clearer volatile procedure prompts and blocked tool results:** `projectProceduresPrompt()` now labels unexecuted ready actions as `READY — NOT EXECUTED YET`, blocked actions as `BLOCKED — NOT EXECUTED`, and prints `Executed Actions`. Blocked procedure tool calls return `executed: false` and explicitly instruct the model to call the tool again after the user's reply.
+- **Procedure-aware `createGroundingValidator`:** exposes `__procedures` execution status (`IN PROGRESS — NOT COMPLETED / ACTION NOT EXECUTED` vs `COMPLETED`) and marks blocked/failed-JSON tool results as `BLOCKED / NOT EXECUTED` in judge evidence.
+
 ## 0.29.0 — Guard actions, not conversations
 
 Flows are gone. The model now runs each conversation in one loop, and Kuralle checks only the actions that have consequences. Eleven library packages and the project generator are retired. Follow [Upgrade to 0.29](https://agents.kuralle.com/upgrade-0-29/) step by step.

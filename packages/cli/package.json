@@ -6,7 +6,7 @@
     "url": "git+https://github.com/kuralle/kuralle-agents.git",
     "directory": "packages/cli"
   },
-  "version": "0.29.0",
+  "version": "0.29.1",
   "description": "Kuralle CLI — agent send, simulation, trace inspection, and deployment",
   "type": "module",
   "bin": {

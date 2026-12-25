@@ -84,6 +84,11 @@ export {
 export type { ModerationGuardOptions } from './processors/builtin/moderationGuard.js';
 export { createGroundingValidator } from './capabilities/validators/groundingValidator.js';
 export type { GroundingValidatorOptions } from './capabilities/validators/groundingValidator.js';
+export { createProcedureClaimValidator } from './capabilities/validators/procedureClaimValidator.js';
+export type {
+  ProcedureClaimValidatorOptions,
+  ProcedureFalseClaim,
+} from './capabilities/validators/procedureClaimValidator.js';
 
 export { ToolEnforcer, createToolEnforcer } from './guards/ToolEnforcer.js';
 

@@ -53,6 +53,7 @@ export interface ProcedureRuntimeState {
   stateHash: string;
   lastModifiedTurn: number;
   summaryShownForHash?: string;
+  executedActions?: string[];
   completed?: boolean;
 }
 
@@ -159,10 +160,13 @@ export function projectProceduresPrompt(
           reasons.push('present summary and wait for customer confirmation on next turn');
         }
       }
+      const alreadyExecuted = (rt.executedActions ?? []).includes(actionName);
       actionLines.push(
         reasons.length > 0
-          ? `  - ${proc.id}__${actionName}: BLOCKED (${reasons.join('; ')})`
-          : `  - ${proc.id}__${actionName}: READY`,
+          ? `  - ${proc.id}__${actionName}: BLOCKED — NOT EXECUTED (${reasons.join('; ')})`
+          : alreadyExecuted
+            ? `  - ${proc.id}__${actionName}: READY (already executed for current state)`
+            : `  - ${proc.id}__${actionName}: READY — NOT EXECUTED YET (call this tool to execute; never claim done until the tool succeeds)`,
       );
     }
 
@@ -172,6 +176,7 @@ export function projectProceduresPrompt(
         `SOP: ${proc.instructions}`,
         `Validated State: ${JSON.stringify(rt.values)}`,
         `Missing Required Fields: ${JSON.stringify(missing)}`,
+        `Executed Actions: ${JSON.stringify(rt.executedActions ?? [])}`,
         ...(actionLines.length ? [`Actions:\n${actionLines.join('\n')}`] : []),
       ].join('\n'),
     );
@@ -251,7 +256,8 @@ export function buildProcedureTools(
             return {
               ok: false,
               blocked: true,
-              reason: 'Required procedure state is incomplete or invalid.',
+              executed: false,
+              reason: 'Action NOT executed. Required procedure state is incomplete or invalid.',
               missing,
               ...(Object.keys(fieldErrors).length > 0 ? { rejectedFields: fieldErrors } : {}),
               ...(parsed.success
@@ -263,7 +269,7 @@ export function buildProcedureTools(
           if (action.canRun) {
             const verdict = action.canRun(parsed.data);
             if (verdict !== true) {
-              return { ok: false, blocked: true, reason: verdict };
+              return { ok: false, blocked: true, executed: false, reason: verdict };
             }
           }
 
@@ -275,8 +281,9 @@ export function buildProcedureTools(
               return {
                 ok: false,
                 blocked: true,
+                executed: false,
                 reason:
-                  'Confirmation required: present the current summary to the user first and wait for their reply before executing.',
+                  'Action NOT executed. Confirmation required: present the current summary to the user first, wait for their reply, and then call this tool again to execute it.',
                 state: parsed.data,
               };
             }
@@ -287,6 +294,9 @@ export function buildProcedureTools(
             input: actionInput,
             toolCtx,
           });
+          const executed = new Set(rt.executedActions ?? []);
+          executed.add(actionName);
+          rt.executedActions = [...executed];
           if (action.completesProcedure) {
             rt.completed = true;
           }
@@ -341,6 +351,7 @@ function mergeProcedurePatch(
     values: candidate,
     stateHash: nextHash,
     completed: false,
+    executedActions: changed ? [] : (existing.executedActions ?? []),
     lastModifiedTurn: changed ? currentTurn : existing.lastModifiedTurn,
     summaryShownForHash: changed ? undefined : existing.summaryShownForHash,
   };
