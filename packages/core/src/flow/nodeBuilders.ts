@@ -7,8 +7,7 @@ import { buildToolSet, rawToolsFromSet } from '../tools/effect/defineTool.js';
 
 export async function renderInstructions(value: Instructions, state: FlowState): Promise<string> {
   if (typeof value === 'string') return value;
-  if (typeof value === 'function') return renderInstructions(await value({ state }), state);
-  return value.render();
+  return await value({ state });
 }
 
 export function resolveInstructions(instructions: Instructions, state: FlowState): string {

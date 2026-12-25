@@ -1,6 +1,5 @@
 import { expect, it } from 'bun:test';
 import { defineAgent } from '../../src/authoring/defineAgent.js';
-import { AgentPrompt } from '../../src/prompts/AgentPrompt.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { mockV3StreamTextModel } from '../helpers/mockLanguageModelV3Results.js';
 
@@ -10,7 +9,7 @@ it('renders a nested async persona once on a silent handoff and retains the cont
   const target = defineAgent({
     id: 'target', model, instructions: async () => {
       renders++;
-      return new AgentPrompt().role('Invoice specialist');
+      return 'Invoice specialist';
     },
   });
   const runtime = createRuntime({

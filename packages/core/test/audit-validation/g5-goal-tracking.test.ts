@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
 import { defineAgent } from '../../src/authoring/defineAgent.js';
-import { PromptBuilder } from '../../src/prompts/PromptBuilder.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import {
   GOALS_KEY,
@@ -34,18 +33,6 @@ describe('G5: structured goal/thread tracking', () => {
   it('projectGoalsPrompt is empty when no open goals', () => {
     expect(projectGoalsPrompt([])).toBe('');
     expect(projectGoalsPrompt([{ topic: 'done', status: 'resolved', lastTurn: 1 }])).toBe('');
-  });
-
-  it('projects open goals into PromptBuilder next to working memory', () => {
-    const prompt = new PromptBuilder()
-      .withSessionMemory({
-        workingMemory: [{ label: 'USER', content: 'Prefers email.' }],
-        openGoalsPrompt: 'Open threads: premium (open)',
-      })
-      .build();
-
-    expect(prompt).toContain('Prefers email.');
-    expect(prompt).toContain('Open threads: premium (open)');
   });
 
   it('does not populate __goals when trackGoals is off (default)', async () => {

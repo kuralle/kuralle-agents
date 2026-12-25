@@ -1,19 +1,25 @@
-import { z } from 'zod';
-import type {
-  Capability,
-  CapabilityAction,
-  CapabilityPromptSection,
-  ToolDeclaration,
-} from '../capabilities/index.js';
+import { z, type ZodTypeAny } from 'zod';
 import { assertSafeSkillResourcePath } from './assertSafeSkillResourcePath.js';
 import { buildSkillBriefing } from './buildSkillBriefing.js';
 import { LiveSkillCatalog } from './liveSkillCatalog.js';
 import { renderSkillCatalogPrompt } from './skillCatalog.js';
 
-export class SkillsCapability implements Capability {
+export interface SkillToolDeclaration<TInput = unknown, TOutput = unknown> {
+  name: string;
+  description: string;
+  parameters: ZodTypeAny;
+  execute: (args: TInput, options?: unknown) => Promise<TOutput>;
+}
+
+export interface SkillPromptSection {
+  role: string;
+  content: string;
+}
+
+export class SkillsCapability {
   constructor(private readonly catalog: LiveSkillCatalog) {}
 
-  getTools(): ToolDeclaration[] {
+  getTools(): SkillToolDeclaration[] {
     return [
       {
         name: 'load_skill',
@@ -37,7 +43,7 @@ export class SkillsCapability implements Capability {
           const resources = await this.catalog.listResources(args.name);
           return buildSkillBriefing({ name: args.name, body, resources });
         },
-      } as ToolDeclaration,
+      } as SkillToolDeclaration,
       {
         name: 'read_skill_resource',
         description:
@@ -65,11 +71,11 @@ export class SkillsCapability implements Capability {
             return this.formatUnavailableResource(args.name, normalized, resources);
           }
         },
-      } as ToolDeclaration,
+      } as SkillToolDeclaration,
     ];
   }
 
-  getPromptSections(): CapabilityPromptSection[] {
+  getPromptSections(): SkillPromptSection[] {
     // The prompt lists the FROZEN baseline only — what was wired at startup. Skills added
     // or withdrawn mid-session never appear here (that would rewrite the cached prompt);
     // they are announced in the transcript. See `skillCatalog.ts`.
@@ -82,10 +88,6 @@ export class SkillsCapability implements Capability {
 
   getCatalog(): LiveSkillCatalog {
     return this.catalog;
-  }
-
-  processToolResult(_toolName: string, _args: unknown, _result: unknown): CapabilityAction | null {
-    return null;
   }
 
   private formatUnavailableSkill(name: string): string {

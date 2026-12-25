@@ -2,7 +2,6 @@ import type { ModelMessage } from 'ai';
 import type { RetrievalCacheAdapter } from './knowledge.js';
 import type { EscalationReason, EscalationOutcome } from '../escalation/types.js';
 import type { ConversationOutcomeRecord, CsatRecord } from '../outcomes/types.js';
-import type { PersonaExperimentMetadata } from '../persona/types.js';
 import type { ConversationAuditEntry } from '../audit/types.js';
 
 export type ChannelId = 'web' | 'email' | 'sms' | 'voice' | 'api' | 'slack' | 'discord' | (string & {});
@@ -92,7 +91,6 @@ export interface SessionMetadata {
     decision: 'rewrite' | 'block';
     rationale?: string;
   };
-  personaExperiment?: PersonaExperimentMetadata;
   channelHistory?: Array<{ channelId: ChannelId; at: string }>;
   audit?: ConversationAuditEntry[];
 }

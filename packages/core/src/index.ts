@@ -79,31 +79,6 @@ export type {
   AuthConfig,
 } from './tools/http.types.js';
 
-export {
-  PromptTemplateBuilder,
-  PromptBuilder,
-  createPromptTemplate,
-  SUPPORT_AGENT_TEMPLATE,
-  SALES_AGENT_TEMPLATE,
-  TRIAGE_AGENT_TEMPLATE,
-  createSupportAgentTemplate,
-  DEFAULT_HANDOFF_INSTRUCTION,
-} from './prompts/index.js';
-export type { PromptSection, PromptTemplate, ToolGuideline } from './prompts/index.js';
-
-export { BuiltinPersonas, composePersonaPrompt } from './persona/index.js';
-export { resolvePersonaExperiment } from './persona/index.js';
-export type {
-  PersonaConfig,
-  PersonaExperimentCohort,
-  PersonaExperimentConfig,
-  PersonaExperimentMetadata,
-  PersonaExperimentResolution,
-  PersonaLanguagePolicy,
-  PersonaRegister,
-  PersonaVoice,
-} from './persona/index.js';
-
 export type { SessionTrace } from './types/telemetry.js';
 
 export { createPromptInjectionGuard } from './processors/builtin/promptInjectionGuard.js';
@@ -139,9 +114,6 @@ export {
   commonDateExpressions,
 } from './utils/index.js';
 export type { DateParserOptions, ParsedDateResult } from './utils/index.js';
-
-export { getTemplate, registerTemplate, listTemplates, getAllTemplates } from './prompts/index.js';
-export type { GlossaryTerm, VoiceRulesConfig } from './prompts/index.js';
 
 export type {
 } from './memory/index.js';
@@ -292,32 +264,9 @@ export type {
   HandoffInputResult,
 } from './runtime/handoffFilters.js';
 
-export { DefaultAgentStateController } from './foundation/index.js';
-export type { AgentStateController } from './foundation/index.js';
-
 export type * from './types/index.js';
 
-export {
-  CapabilityHost,
-  ExtractionCapability,
-  GuardrailCapability,
-  AutoRetrieveCapability,
-  PassThroughRefinement,
-  PassThroughValidation,
-  toGeminiDeclarations,
-  toAISDKTools,
-} from './capabilities/index.js';
 export type {
-  Capability,
-  CapabilityAction,
-  ExtractionToolResponseEnvelope,
-  FlowReconfigureTransition,
-  ToolDeclaration,
-  CapabilityPromptSection,
-  GeminiFunctionDeclaration,
-  ExtractionCapabilityConfig,
-  RetrieveProvider,
-  AutoRetrieveCapabilityConfig,
   RefinementCapability,
   RefineInput,
   RefineDecision,

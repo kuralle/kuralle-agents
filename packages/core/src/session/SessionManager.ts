@@ -1,18 +1,11 @@
 import type { Session } from '../types/index.js';
 import type { SessionStore } from './SessionStore.js';
-import type { AgentStateController } from '../foundation/AgentStateController.js';
-import { DefaultAgentStateController } from '../foundation/DefaultAgentStateController.js';
 
 export class SessionManager {
-  private readonly agentState: AgentStateController;
-
   constructor(
     private store: SessionStore,
     private defaultAgentId: string,
-    agentState?: AgentStateController,
-  ) {
-    this.agentState = agentState ?? new DefaultAgentStateController();
-  }
+  ) {}
 
   async create(userId?: string, sessionId?: string): Promise<Session> {
     const now = new Date();
@@ -161,7 +154,11 @@ export class SessionManager {
       throw new Error(`Session ${sessionId} not found`);
     }
 
-    this.agentState.setAgentState(session, agentId, state);
+    session.agentStates[agentId] = {
+      agentId,
+      state,
+      lastActive: new Date(),
+    };
 
     await this.save(session);
   }

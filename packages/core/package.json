@@ -69,14 +69,6 @@
       "types": "./dist/tools/index.d.ts",
       "default": "./dist/tools/index.js"
     },
-    "./prompts": {
-      "types": "./dist/prompts/index.d.ts",
-      "default": "./dist/prompts/index.js"
-    },
-    "./persona": {
-      "types": "./dist/persona/index.d.ts",
-      "default": "./dist/persona/index.js"
-    },
     "./types": {
       "types": "./dist/types/index.d.ts",
       "default": "./dist/types/index.js"
@@ -88,10 +80,6 @@
     "./memory/testing": {
       "types": "./dist/memory/blocks/testing.d.ts",
       "default": "./dist/memory/blocks/testing.js"
-    },
-    "./foundation": {
-      "types": "./dist/foundation/index.d.ts",
-      "default": "./dist/foundation/index.js"
     },
     "./capabilities": {
       "types": "./dist/capabilities/index.d.ts",

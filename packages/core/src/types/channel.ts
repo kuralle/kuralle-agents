@@ -64,7 +64,6 @@ export interface TurnResult {
   runId?: string;
   control?: TurnControl;
   interrupted?: boolean;
-  truncateAt?: number;
   confidence?: number;
   /** Native realtime post-hoc gate: provider audio already played; gate is advisory only. */
   gateScope?: 'advisory';

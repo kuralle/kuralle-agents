@@ -156,7 +156,6 @@ export interface HarnessConfig {
   maxHandoffs?: number;
   terminalHandoffTargets?: string[];
   hooks?: Hooks;
-  voiceMode?: boolean;
   hostClassify?: typeof classifyHostTarget;
   /** @deprecated Use hostClassify — test injection adapter for HostSelection stubs. */
   hostSelect?: typeof selectHostTarget;

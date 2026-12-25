@@ -1,14 +1,13 @@
 import { z } from 'zod';
 import type { FileSystem } from '../types/filesystem.js';
 import { defineTool, type AnyTool } from '../types/effectTool.js';
-import type { CapabilityPromptSection } from '../capabilities/index.js';
 import {
   collectRegisteredNames,
   prepareSkillStore,
   validateSkillAllowedTools,
   type SkillWireAgent,
 } from './collectSkills.js';
-import { SkillsCapability } from './SkillsCapability.js';
+import { SkillsCapability, type SkillPromptSection } from './SkillsCapability.js';
 import { createAgentGetSkill, type SkillHandle } from './skillHandle.js';
 import { LiveSkillCatalog } from './liveSkillCatalog.js';
 import type { Session } from '../types/session.js';
@@ -17,7 +16,7 @@ import type { SkillLike, SkillMeta } from '../types/skills.js';
 export interface WiredAgentSkills {
   capability: SkillsCapability;
   tools: Record<string, AnyTool>;
-  promptSections: CapabilityPromptSection[];
+  promptSections: SkillPromptSection[];
   contentHash: string;
   metas: SkillMeta[];
   /** Live catalog `load_skill` resolves against; mutated by the runtime add/remove API. */

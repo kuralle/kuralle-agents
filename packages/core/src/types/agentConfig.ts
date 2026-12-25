@@ -1,5 +1,4 @@
 import type { LanguageModel } from 'ai';
-import type { AgentPrompt } from '../prompts/AgentPrompt.js';
 import type { Flow } from './flow.js';
 import type { Route, RoutingPolicy } from './route.js';
 import type { Guardrails, Limits } from './guardrails.js';
@@ -40,8 +39,7 @@ export type AgentWorkspaceConfig = AgentWorkspaceDefinition | AgentWorkspaceReso
 
 export type Instructions =
   | string
-  | AgentPrompt
-  | ((ctx: { state: Record<string, unknown> }) => Instructions | Promise<Instructions>);
+  | ((ctx: { state: Record<string, unknown> }) => string | Promise<string>);
 
 export interface AgentConfig {
   id: string;
