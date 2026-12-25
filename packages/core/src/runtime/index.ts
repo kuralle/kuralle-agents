@@ -21,7 +21,6 @@ export {
   ConversationLoop,
   type ModelStep,
   type StepResult,
-  buildDecideSystem,
   type TextDriverConfig,
   type ModelTurnLoop,
   type ModelTurnLoopInput,
@@ -31,10 +30,6 @@ export {
   type ModelToolCall,
   type ModelToolCallOutcome,
 } from './channels/index.js';
-export {
-  prepareStructuredDecide,
-  type PreparedStructuredDecision,
-} from '../flow/choiceMatch.js';
 // Pending-input buffer helpers — required by custom ChannelDriver authors to
 // implement awaitUser the same FIFO-aware way the built-in drivers do (the
 // buffer is an ordered queue since 0.3.13/H3, not a single slot).

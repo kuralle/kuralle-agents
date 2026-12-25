@@ -2,7 +2,7 @@ import { expect, it } from 'bun:test';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { TurnCoordinator } from '../../src/runtime/TurnCoordinator.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { defineTool } from '../../src/tools/effect/defineTool.js';
 import type { ChannelDriver } from '../../src/types/channel.js';
 import { stubModel } from './helpers.js';

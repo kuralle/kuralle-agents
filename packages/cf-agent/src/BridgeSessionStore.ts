@@ -40,6 +40,11 @@ export class BridgeSessionStore implements SessionStore {
     this.defaultAgentId = options.defaultAgentId;
   }
 
+  /** Refresh the live AIChatAgent message reference on a warm DO instance without reconstructing stores. */
+  updateCfMessages(messages: UIMessage[]): void {
+    this.cfMessages = messages;
+  }
+
   /**
    * Reconstruct a Session from CF messages + orchestration state.
    * Keyed by `id`: multiple sessions (calls) per DO get isolated rows.

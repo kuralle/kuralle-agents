@@ -6,7 +6,7 @@
  * FIXED behaviour is present. Run: bun test/audit-validation/live/verify-fixes.ts
  */
 import { z } from 'zod';
-import { defineAgent } from '../../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../../src/types/agentConfig.js';
 import { reply, collect, action, defineFlow } from '../../../src/authoring/nodes.js';
 import { defineTool, buildToolSet } from '../../../src/tools/effect/defineTool.js';
 import { confirmGate } from '../../../src/authoring/nodes.js';

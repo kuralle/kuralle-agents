@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { reply } from '../../src/types/flow.js';
 import { TextDriver } from '../../src/runtime/channels/TextDriver.js';
 import { createRunContext } from '../../src/runtime/ctx.js';
-import { resolveReplyNode } from '../../src/flow/nodeBuilders.js';
 import { CoreToolExecutor } from '../../src/tools/effect/index.js';
 import { setupDurableHarness } from '../core-durable/helpers.js';
 import { mockV3CapturingStreamModel } from '../helpers/mockLanguageModelV3Results.js';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { InMemoryPersistentMemoryStore } from '../../src/memory/blocks/InMemoryPersistentMemoryStore.js';
 import {
   wireWorkingMemory,
@@ -140,8 +138,10 @@ describe('working memory wiring', () => {
     });
     ctx.workingMemoryPrompt = wired?.promptSection;
 
-    const node = reply({ id: 'answer', instructions: 'Answer using working memory.' });
-    await new TextDriver().runAgentTurn(resolveReplyNode(node, runState.state), ctx);
+    await new TextDriver().runAgentTurn(
+      { node: { id: 'answer', instructions: 'Answer using working memory.' }, prompt: 'Answer using working memory.', tools: {} },
+      ctx,
+    );
     const capturedSystem = systemFromCapture(captured);
     expect(capturedSystem).toContain('prefers email contact');
     expect(capturedSystem).toContain('## Working memory');

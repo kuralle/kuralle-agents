@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { z } from 'zod';
-import { defineAgent } from '../../src/authoring/defineAgent.ts';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { defineExtractor } from '../../src/memory/extract/defineExtractor.ts';
 import { InMemoryExtractedValueStore } from '../../src/memory/extract/InMemoryExtractedValueStore.ts';
 import { wireSearchMemory } from '../../src/runtime/grounding/searchMemory.ts';

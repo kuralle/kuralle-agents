@@ -1,8 +1,8 @@
-import type { ChoiceOption, CollectNode, DecideNode } from '@kuralle-agents/core';
+import type { ChoiceOption } from '@kuralle-agents/core';
 
-export function withChoices<N extends CollectNode | DecideNode>(
-  node: N,
+export function withChoices<N extends Record<string, unknown>>(
+  target: N,
   options: ChoiceOption[],
-): N {
-  return { ...node, choices: options };
+): N & { choices: ChoiceOption[] } {
+  return { ...target, choices: options };
 }

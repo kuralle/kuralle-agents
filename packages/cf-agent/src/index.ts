@@ -40,7 +40,7 @@ export { SqlPersistentMemoryStore } from './SqlPersistentMemoryStore.js';
 export { SqlExtractedValueStore } from './SqlExtractedValueStore.js';
 export { SqlTraceStore } from './SqlTraceStore.js';
 export { SqlRunStore } from './SqlRunStore.js';
-export { SqlFlowDefinitionsStore } from './SqlFlowDefinitionsStore.js';
+export { DoEffectLedger } from './DoEffectLedger.js';
 export { createSqlExecutor } from './sqlExecutor.js';
 export { SqlSessionEventLog } from './SqlSessionEventLog.js';
 export { dispatchSessionRequest } from './sessionHttp.js';

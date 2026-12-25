@@ -6,7 +6,7 @@
 
 import { openai } from '@ai-sdk/openai';
 import { z } from 'zod';
-import { defineAgent } from '../../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../../src/types/agentConfig.js';
 import { buildToolSet, defineTool } from '../../../src/tools/effect/defineTool.js';
 import { createRuntime } from '../../../src/runtime/Runtime.js';
 import { factsExtractor, FACTS_EXTRACTOR_SLUG } from '../../../src/memory/extract/builtin/factsExtractor.js';

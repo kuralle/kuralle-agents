@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { SessionRunStore } from '../../src/runtime/durable/SessionRunStore.js';
 import { openRun } from '../../src/runtime/openRun.js';
@@ -64,33 +64,17 @@ describe('RunOptions.selection propagation', () => {
     const memoryStore = new MemoryStore();
     const agents = agentsMap();
 
-    const noFlowSessionId = 'sel-id-sess';
-    const noFlowOpened = await openRun(
+    const sessionId = 'sel-id-sess';
+    const opened = await openRun(
       agents,
-      openRunOpts(memoryStore, noFlowSessionId, {
+      openRunOpts(memoryStore, sessionId, {
         selection: { id: 'RESUME' },
       }),
     );
-    expect(noFlowOpened.runState.messages.at(-1)).toEqual({
+    expect(opened.runState.messages.at(-1)).toEqual({
       role: 'user',
       content: 'RESUME',
     });
-
-    const flowSessionId = 'sel-id-flow-sess';
-    const runId = flowSessionId;
-    const runState = makeRunState(flowSessionId, runId);
-    runState.activeFlow = 'checkout';
-    await seedRun(memoryStore, flowSessionId, runState);
-
-    const flowOpened = await openRun(
-      agents,
-      openRunOpts(memoryStore, flowSessionId, {
-        selection: { id: 'RESUME' },
-      }),
-    );
-    expect(flowOpened.runState.messages).toHaveLength(0);
-    const sessionAfter = (await memoryStore.get(flowSessionId))!;
-    expect(peekPendingUserInput(sessionAfter)).toBe('RESUME');
   });
 
   it('selection_replay_safe', async () => {

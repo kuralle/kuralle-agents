@@ -8,7 +8,7 @@
 
 import { openai } from '@ai-sdk/openai';
 import readline from 'readline';
-import { defineAgent } from '../../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../../src/types/agentConfig.js';
 import { createRuntime } from '../../../src/runtime/Runtime.js';
 import { MemoryStore } from '../../../src/session/stores/MemoryStore.js';
 import { loadExampleEnv } from '../../_shared/v2Runner.js';

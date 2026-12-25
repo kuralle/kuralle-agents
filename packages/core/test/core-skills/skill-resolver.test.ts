@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { z } from 'zod';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { buildAgentToolSurface } from '../../src/runtime/buildAgentToolSurface.js';
 import { wireAgentSkills } from '../../src/skills/wireAgentSkills.js';

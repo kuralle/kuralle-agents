@@ -1,25 +1,19 @@
 import { describe, expect, it } from 'bun:test';
-import { decide, reply } from '../../src/types/flow.js';
 import { TextDriver } from '../../src/runtime/channels/TextDriver.js';
 import { defineTool, CoreToolExecutor } from '../../src/tools/effect/index.js';
 import { createRunContext } from '../../src/runtime/ctx.js';
-import { resolveReplyNode } from '../../src/flow/nodeBuilders.js';
 import { createEventBus, createTurnHandle } from '../../src/events/TurnHandle.js';
 import { setupDurableHarness } from '../core-durable/helpers.js';
 import type { RunState } from '../../src/runtime/durable/types.js';
 import type { StreamPart } from '../../src/types/stream.js';
 import type { ValidationCapability } from '../../src/capabilities/ValidationCapability.js';
 import { z } from 'zod';
-import { buildChoiceEnumSchema, isConstrainedChoiceEnumSchema } from '../../src/flow/choiceMatch.js';
 import {
-  mockV3GenerateObjectModel,
   mockV3MultiStepStreamModel,
   mockV3StreamResult,
   mockV3StreamTextModel,
   mockV3ToolCallStreamResult,
 } from '../helpers/mockLanguageModelV3Results.js';
-
-const TEXT_LIFECYCLE = new Set(['text-start', 'text-delta', 'text-end', 'text-cancel']);
 
 function withUserMessage(runState: RunState) {
   runState.messages = [{ role: 'user', content: 'hello' }];
@@ -44,9 +38,8 @@ describe('TextDriver unit', () => {
       emit: (p) => parts.push(p),
     });
 
-    const node = reply({ id: 'greet', instructions: 'Say hello' });
     const driver = new TextDriver();
-    const result = await driver.runAgentTurn(resolveReplyNode(node, {}), ctx);
+    const result = await driver.runAgentTurn({ node: { id: 'greet', instructions: 'Say hello' }, prompt: 'Say hello', tools: {} }, ctx);
 
     expect(result.text).toBe('Hello world');
     expect(parts.filter((p) => p.type === 'text-delta').map((p) => p.payload.delta).join('')).toBe('Hello world');
@@ -69,11 +62,7 @@ describe('TextDriver unit', () => {
     const model = mockV3MultiStepStreamModel([
       () => {
         streamCall += 1;
-        return mockV3ToolCallStreamResult(
-          'echo',
-          'call-1',
-          JSON.stringify({ value: 'test' }),
-        );
+        return mockV3ToolCallStreamResult('echo', 'call-1', JSON.stringify({ value: 'test' }));
       },
       () => {
         streamCall += 1;
@@ -95,9 +84,8 @@ describe('TextDriver unit', () => {
       emit: () => {},
     });
 
-    const node = reply({ id: 'work', instructions: 'Use echo tool' });
     const driver = new TextDriver({ toolDefs: { echo: echoTool } });
-    const result = await driver.runAgentTurn(resolveReplyNode(node, {}), ctx);
+    const result = await driver.runAgentTurn({ node: { id: 'work', instructions: 'Use echo tool' }, prompt: 'Use echo tool', tools: {} }, ctx);
 
     expect(result.toolResults).toHaveLength(1);
     expect(result.toolResults[0]?.result).toEqual({ value: 'test' });
@@ -129,10 +117,7 @@ describe('TextDriver unit', () => {
           emit: (p) => bus.emit(p),
         });
         const driver = new TextDriver();
-        return driver.runAgentTurn(
-          resolveReplyNode(reply({ id: 'r', instructions: 'Hi' }), {}),
-          ctx,
-        );
+        return driver.runAgentTurn({ node: { id: 'r', instructions: 'Hi' }, prompt: 'Hi', tools: {} }, ctx);
       },
     });
 
@@ -166,8 +151,10 @@ describe('TextDriver unit', () => {
         emit: (p) => parts.push(p),
       });
 
-      const node = reply({ id: 'stream', instructions: 'Say hello' });
-      const result = await new TextDriver().runAgentTurn(resolveReplyNode(node, {}), ctx);
+      const result = await new TextDriver().runAgentTurn(
+        { node: { id: 'stream', instructions: 'Say hello' }, prompt: 'Say hello', tools: {} },
+        ctx,
+      );
 
       expect(result.text).toBe(chunks.join(''));
       const deltas = parts.filter((p) => p.type === 'text-delta');
@@ -203,8 +190,10 @@ describe('TextDriver unit', () => {
         emit: (p) => parts.push(p),
       });
 
-      const node = reply({ id: 'grounded', instructions: 'Answer' });
-      const result = await new TextDriver().runAgentTurn(resolveReplyNode(node, {}), ctx);
+      const result = await new TextDriver().runAgentTurn(
+        { node: { id: 'grounded', instructions: 'Answer' }, prompt: 'Answer', tools: {} },
+        ctx,
+      );
 
       expect(result.text).toBe(chunks.join(''));
       expect(parts.filter((p) => p.type === 'text-delta')).toHaveLength(1);
@@ -242,8 +231,10 @@ describe('TextDriver unit', () => {
         emit: (p) => parts.push(p),
       });
 
-      const node = reply({ id: 'blocked', instructions: 'Answer' });
-      const result = await new TextDriver().runAgentTurn(resolveReplyNode(node, {}), ctx);
+      const result = await new TextDriver().runAgentTurn(
+        { node: { id: 'blocked', instructions: 'Answer' }, prompt: 'Answer', tools: {} },
+        ctx,
+      );
 
       expect(result.text).toBe('safe only');
       const streamText = parts
@@ -253,59 +244,5 @@ describe('TextDriver unit', () => {
       expect(streamText).not.toContain('LEAKED');
       expect(streamText).toBe('safe only');
     });
-
-    it('REQ-12: runExtraction emits zero text lifecycle events', async () => {
-      const model = mockV3StreamTextModel('would speak');
-
-      const parts: StreamPart[] = [];
-      const { session, runStore, runState } = await setupDurableHarness();
-      withUserMessage(runState);
-      const ctx = await createRunContext({
-        session,
-        runState,
-        runStore,
-        steps: [],
-        toolExecutor: new CoreToolExecutor({ tools: {} }),
-        model,
-        emit: (p) => parts.push(p),
-      });
-
-      const node = reply({ id: 'extract', instructions: 'Extract only' });
-      await new TextDriver().runExtraction(resolveReplyNode(node, {}), ctx);
-
-      expect(parts.filter((p) => TEXT_LIFECYCLE.has(p.type))).toHaveLength(0);
-    });
-  });
-
-  it('runStructured uses a closed enum schema for choice-decides', async () => {
-    const node = decide({
-      id: 'cart',
-      instructions: 'Review the cart',
-      schema: z.object({ choice: z.string() }),
-      decide: () => 'stay',
-    });
-    node.choices = [
-      { id: 'checkout', label: 'Checkout' },
-      { id: 'more', label: 'Add another gift' },
-    ];
-    const choiceSchema = buildChoiceEnumSchema(node.choices);
-    expect(isConstrainedChoiceEnumSchema(choiceSchema)).toBe(true);
-    expect(choiceSchema.safeParse({ choice: 'bogus' }).success).toBe(false);
-
-    const model = mockV3GenerateObjectModel(async () => ({ object: { choice: 'checkout' } }));
-
-    const { session, runStore, runState } = await setupDurableHarness();
-    runState.messages = [{ role: 'user', content: 'something unrelated entirely' }];
-    const ctx = await createRunContext({
-      session,
-      runState,
-      runStore,
-      steps: [],
-      toolExecutor: new CoreToolExecutor({ tools: {} }),
-      model,
-      emit: () => {},
-    });
-
-    await new TextDriver().runStructured(node, ctx);
   });
 });

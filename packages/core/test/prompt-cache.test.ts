@@ -8,7 +8,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { ModelMessage, SystemModelMessage, ToolSet } from 'ai';
 import {
-  applyAnthropicCacheControl,
   applyConversationCacheControl,
   applyLastToolCacheBreakpoint,
   applyPromptCache,
@@ -129,25 +128,6 @@ describe('applyConversationCacheControl', () => {
     const snap = JSON.stringify(msgs);
     applyConversationCacheControl(msgs, marker);
     expect(JSON.stringify(msgs)).toBe(snap);
-  });
-});
-
-describe('applyAnthropicCacheControl (compat alias)', () => {
-  it('places last-message + assistant-anchor breakpoints (not system_and_3)', () => {
-    const msgs: ModelMessage[] = [
-      { role: 'user', content: 'u1' },
-      { role: 'assistant', content: 'a1' },
-      { role: 'user', content: 'u2' },
-    ];
-    const out = applyAnthropicCacheControl(msgs);
-    expect(anthropicCache(out[0]!)).toBeUndefined();
-    expect(anthropicCache(out[1]!)).toEqual({ type: 'ephemeral' });
-    expect(anthropicCache(out[2]!)).toEqual({ type: 'ephemeral' });
-  });
-
-  it('supports ttl=1h on the anthropic namespace', () => {
-    const out = applyAnthropicCacheControl([{ role: 'user', content: 'u' }], '1h');
-    expect(anthropicCache(out[0]!)).toEqual({ type: 'ephemeral', ttl: '1h' });
   });
 });
 

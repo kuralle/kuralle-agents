@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { mockV3StreamTextModel } from '../helpers/mockLanguageModelV3Results.js';
 

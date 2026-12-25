@@ -1,5 +1,3 @@
-import type { FlowGateVerdict } from '../flows/definition/types.js';
-
 export type ConversationOutcome =
   | 'resolved'
   | 'unresolved'
@@ -14,7 +12,6 @@ export interface ConversationOutcomeRecord {
   reason?: string;
   markedAt: string;
   markedBy: ConversationOutcomeMarkedBy;
-  gates?: FlowGateVerdict[];
 }
 
 export interface CsatRecord {

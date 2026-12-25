@@ -1,5 +1,5 @@
 import { createRuntime } from '../../src/runtime/Runtime.js';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { ConversationLoop } from '../../src/runtime/channels/ConversationLoop.js';
 import { TextDriver } from '../../src/runtime/channels/TextDriver.js';
 import { CoreToolExecutor } from '../../src/tools/effect/index.js';

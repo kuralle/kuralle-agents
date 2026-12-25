@@ -97,7 +97,7 @@ models.register(MODEL_ID, createOpenAI({ apiKey })(rest.join('/')));
 const bindings: RuntimeBindings = {
   models,
   tools: new VersionedRegistry(),
-  flows: new VersionedRegistry(),
+  procedures: new VersionedRegistry(),
 };
 
 /** One turn at a time per (tenant, thread). Production uses a distributed lease. */

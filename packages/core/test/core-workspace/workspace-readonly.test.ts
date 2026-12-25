@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { defineAgent } from '../../src/authoring/index.js';
+import { defineAgent } from '../../src/index.js';
 import { createFsTool } from '../../src/tools/fs/createFsTool.js';
 import {
   resolveAgentWorkspace,

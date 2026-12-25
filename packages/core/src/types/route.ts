@@ -3,15 +3,14 @@ import type { HandoffInputFilter } from '../runtime/handoffFilters.js';
 
 export interface Route {
   agent?: string;
-  flow?: string;
   when: string;
   filter?: HandoffInputFilter;
 }
 
 export interface RoutingPolicy {
-  /** Model for control-path reasoning (guard, pure-dispatcher classifier). */
+  /** Model for pure-dispatcher routing when an agent has no local answering surface. */
   model?: LanguageModel;
-  /** Buffer text until guard/control resolves (compliance text). Default: relaxed cancel-on-late-control. */
+  /** Buffer text until control resolves (compliance text). Default: relaxed cancel-on-late-control. */
   dispatch?: 'strict';
 }
 

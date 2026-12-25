@@ -26,7 +26,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRuntime } from '../../../src/runtime/Runtime.js';
-import { defineAgent } from '../../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../../src/types/agentConfig.js';
 import { MemoryStore } from '../../../src/session/stores/MemoryStore.js';
 import { newSessionId } from '../../../src/runtime/openRun.js';
 import { FilePersistentMemoryStore } from '../../../src/memory/blocks/FilePersistentMemoryStore.js';

@@ -80,7 +80,7 @@ async function setup() {
   const bindings: RuntimeBindings = {
     models,
     tools: new VersionedRegistry(),
-    flows: new VersionedRegistry(),
+    procedures: new VersionedRegistry(),
   };
   let active = false;
   let releases = 0;

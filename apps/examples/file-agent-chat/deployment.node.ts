@@ -81,7 +81,7 @@ export default async function createHost(
   const bindings: RuntimeBindings = {
     models,
     tools: new VersionedRegistry(),
-    flows: new VersionedRegistry(),
+    procedures: new VersionedRegistry(),
     content: embeddedArtifactContentResolver(generated.artifactBlobs),
     artifacts: {
       async get(artifactId, digest) {

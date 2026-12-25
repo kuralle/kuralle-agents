@@ -26,6 +26,8 @@ import type { SqlExecutor, OrchestrationState } from './types.js';
 export class OrchestrationStore {
   private sql: SqlExecutor;
   private initialized = false;
+  /** Warm DO isolate cache: hydrated once per session, 0 SQL reads on warm turns. */
+  private warmCache = new Map<string, OrchestrationState | null>();
 
   constructor(sql: SqlExecutor) {
     this.sql = sql;
@@ -48,14 +50,24 @@ export class OrchestrationStore {
   }
 
   private read(id: string): OrchestrationState | null {
+    if (this.warmCache.has(id)) {
+      const cached = this.warmCache.get(id) ?? null;
+      return cached ? structuredClone(cached) : null;
+    }
     this.ensureTable();
     const rows = this.sql<{ state: string }>`
       SELECT state FROM kuralle_orchestration WHERE id = ${id}
     `;
-    if (!rows || rows.length === 0) return null;
+    if (!rows || rows.length === 0) {
+      this.warmCache.set(id, null);
+      return null;
+    }
     try {
-      return JSON.parse(rows[0].state) as OrchestrationState;
+      const parsed = JSON.parse(rows[0].state) as OrchestrationState;
+      this.warmCache.set(id, structuredClone(parsed));
+      return parsed;
     } catch {
+      this.warmCache.set(id, null);
       return null;
     }
   }
@@ -82,12 +94,14 @@ export class OrchestrationStore {
         state = excluded.state,
         updated_at = excluded.updated_at
     `;
+    this.warmCache.set(id, structuredClone(toSave));
     return toSave;
   }
 
   async clear(id: string): Promise<void> {
     this.ensureTable();
     this.sql`DELETE FROM kuralle_orchestration WHERE id = ${id}`;
+    this.warmCache.delete(id);
   }
 
   /**

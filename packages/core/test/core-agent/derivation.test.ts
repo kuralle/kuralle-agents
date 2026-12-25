@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
-import { reply, defineFlow } from '../../src/types/flow.js';
+import { z } from 'zod';
+import { defineAgent } from '../../src/types/agentConfig.js';
+import { defineProcedure } from '../../src/harness/procedure.js';
 import { hostLoop } from '../../src/runtime/hostLoop.js';
 import {
-  deriveAgentCapabilities,
   deriveAgentShape,
   hasLocalAnsweringSurface,
 } from '../../src/runtime/deriveAgent.js';
@@ -44,10 +44,15 @@ describe('deriveAgentShape', () => {
     expect(shape.isPureDispatcher).toBe(false);
   });
 
-  it('flows without instructions is an answering agent', () => {
-    const end = reply({ id: 'end', instructions: 'done', next: () => ({ end: 'ok' }) });
-    const flow = defineFlow({ name: 'faq', description: 'FAQ', start: end, nodes: [end] });
-    const agent = defineAgent({ id: 'flowy', flows: [flow], model: stubModel });
+  it('procedures without instructions is an answering agent', () => {
+    const proc = defineProcedure({
+      id: 'faq',
+      description: 'FAQ',
+      stateSchema: z.object({ topic: z.string().optional() }),
+      instructions: 'Answer FAQs.',
+      actions: {},
+    });
+    const agent = defineAgent({ id: 'proc-agent', procedures: [proc], model: stubModel });
     expect(deriveAgentShape(agent).isAnsweringAgent).toBe(true);
   });
 
@@ -79,7 +84,6 @@ describe('defineAgent derivation by field presence', () => {
       model: stubModel,
     });
 
-    expect(deriveAgentCapabilities(agent).precedence).toBe('free');
     expect(deriveAgentShape(agent).isAnsweringAgent).toBe(true);
 
     let agentTurns = 0;
@@ -109,59 +113,24 @@ describe('defineAgent derivation by field presence', () => {
     expect(agentTurns).toBe(1);
   });
 
-  it('agent with flows can enter a flow via enter_flow control', async () => {
-    const end = reply({ id: 'end', instructions: 'done', next: () => ({ end: 'ok' }) });
-    const flow = defineFlow({
-      name: 'faq',
+  it('agent with procedures reports procedures precedence', () => {
+    const proc = defineProcedure({
+      id: 'faq',
       description: 'Answer FAQs',
-      start: end,
-      nodes: [end],
+      stateSchema: z.object({ topic: z.string().optional() }),
+      instructions: 'Answer FAQs.',
+      actions: {},
     });
 
     const agent = defineAgent({
-      id: 'flowy',
+      id: 'proc-agent',
       instructions: 'Help',
-      flows: [flow],
+      procedures: [proc],
       model: stubModel,
     });
 
-    expect(deriveAgentCapabilities(agent).precedence).toBe('flows');
-
-    let flowRuns = 0;
-    const driver = {
-      outputCapability: 'kuralle-controlled-text' as const,
-      async runAgentTurn() {
-        flowRuns += 1;
-        return {
-          text: '',
-          toolResults: [],
-          control: { type: 'enterFlow' as const, flowName: 'faq' },
-        };
-      },
-      async awaitUser() {
-        return { type: 'message' as const, input: 'more' };
-      },
-    };
-
-    const { session, runStore, runState } = await setupDurableHarness('deriv-flow', 'deriv-flow');
-    const parts: string[] = [];
-    const ctx = await createRunContext({
-      session,
-      runState,
-      runStore,
-      steps: [],
-      toolExecutor: new CoreToolExecutor({ tools: {} }),
-      model: stubModel,
-      emit: (part) => {
-        if (part.type === 'flow-enter') {
-          parts.push(part.payload.flow);
-        }
-      },
-    });
-
-    await hostLoop({ agent, run: runState, driver, ctx });
-    expect(flowRuns).toBeGreaterThan(0);
-    expect(parts).toContain('faq');
+    expect(deriveAgentShape(agent).hasLocalProcedure).toBe(true);
+    expect(deriveAgentShape(agent).isAnsweringAgent).toBe(true);
   });
 
   it('pure dispatcher never calls runAgentTurn', async () => {
@@ -171,7 +140,7 @@ describe('defineAgent derivation by field presence', () => {
       model: stubModel,
     });
 
-    expect(deriveAgentCapabilities(agent).precedence).toBe('routes');
+    expect(deriveAgentShape(agent).isPureDispatcher).toBe(true);
 
     let agentTurns = 0;
     const driver = {

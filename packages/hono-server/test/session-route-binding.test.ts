@@ -80,7 +80,7 @@ async function buildRouter(eventLog: MemorySessionEventLog) {
     bindings: {
       models: new NamedRegistry(),
       tools: new VersionedRegistry(),
-      flows: new VersionedRegistry(),
+      procedures: new VersionedRegistry(),
     } satisfies RuntimeBindings,
     coordinator,
     eventLog,

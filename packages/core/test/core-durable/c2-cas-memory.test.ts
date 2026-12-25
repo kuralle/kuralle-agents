@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { openRun } from '../../src/runtime/openRun.js';
 import type { SessionStore } from '../../src/session/SessionStore.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';

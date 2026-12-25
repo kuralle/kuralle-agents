@@ -11,7 +11,7 @@
 import { config } from 'dotenv';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineAgent } from '../src/authoring/defineAgent.js';
+import { defineAgent } from '../src/types/agentConfig.js';
 import { createRuntime } from '../src/runtime/Runtime.js';
 import { MemoryStore } from '../src/session/stores/MemoryStore.js';
 import { createPromptInjectionGuard } from '../src/processors/builtin/promptInjectionGuard.js';

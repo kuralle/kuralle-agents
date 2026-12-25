@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { z } from 'zod';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
-import { reply, defineFlow } from '../../src/types/flow.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { defineTool } from '../../src/tools/effect/defineTool.js';
@@ -23,24 +22,20 @@ describe('agent globalTools are executable', () => {
       },
     });
 
-    const node = reply({ id: 'r', instructions: 'answer', next: () => ({ end: 'done' }) });
-    const flow = defineFlow({ name: 'f', description: 'x', start: node, nodes: [node] });
     const agent = defineAgent({
       id: 'a',
       instructions: 'base persona',
       model: stub,
       globalTools: { faq_lookup: faq },
-      flows: [flow],
     });
 
-    // Driver simulates the model invoking the global tool during a speaking turn.
     const driver: ChannelDriver = {
       async runAgentTurn(_node, ctx: RunContext) {
         const result = await ctx.tool('faq_lookup', { question: 'returns?' });
         return { text: JSON.stringify(result), toolResults: [] };
       },
       async awaitUser() {
-        return { type: 'message' as const, input: 'x' };
+        return { type: 'message', input: 'x' };
       },
     };
 
@@ -49,7 +44,6 @@ describe('agent globalTools are executable', () => {
       defaultAgentId: 'a',
       sessionStore: new MemoryStore(),
       defaultModel: stub,
-      hostSelect: async () => ({ kind: 'enterFlow' as const, flow }),
     });
 
     const handle = runtime.run({ sessionId: 'g1', input: 'what is your returns policy?', driver });
@@ -58,7 +52,6 @@ describe('agent globalTools are executable', () => {
     }
     await handle;
 
-    // Before the fix the executor only knew tools, so this call could not run.
     expect(spy.count).toBeGreaterThan(0);
   });
 });

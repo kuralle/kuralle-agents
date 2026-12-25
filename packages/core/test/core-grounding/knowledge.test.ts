@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { reply } from '../../src/types/flow.js';
 import { TextDriver } from '../../src/runtime/channels/TextDriver.js';
 import { createRunContext } from '../../src/runtime/ctx.js';
-import { resolveReplyNode } from '../../src/flow/nodeBuilders.js';
 import { CoreToolExecutor } from '../../src/tools/effect/index.js';
 import { setupDurableHarness } from '../core-durable/helpers.js';
 import { mockV3CapturingStreamModel, mockV3ReplyModel } from '../helpers/mockLanguageModelV3Results.js';
@@ -12,7 +10,7 @@ import {
   runGatherPhase,
 } from '../../src/runtime/grounding/index.js';
 import { createInMemoryKnowledgeConfig } from '../../src/runtime/grounding/inMemoryKnowledge.js';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 
 function systemFromCapture(captured: Record<string, unknown>[]): string {
   const system = captured[0]?.system;
@@ -61,12 +59,11 @@ describe('knowledge gather', () => {
     const gather = await runGatherPhase(ctx);
     expect(gather.retrievalBlock).toContain('45 days');
 
-    const node = reply({
-      id: 'answer',
-      instructions: 'Answer using retrieved knowledge only.',
-    });
     const driver = new TextDriver();
-    await driver.runAgentTurn(resolveReplyNode(node, runState.state), ctx);
+    await driver.runAgentTurn(
+      { node: { id: 'answer', instructions: 'Answer using retrieved knowledge only.' }, prompt: 'Answer using retrieved knowledge only.', tools: {} },
+      ctx,
+    );
 
     const capturedSystem = systemFromCapture(captured);
     expect(capturedSystem).toContain('45 days');

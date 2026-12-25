@@ -1,23 +1,25 @@
-import type { Runtime } from '@kuralle-agents/core';
+import { readProceduresState, type Runtime } from '@kuralle-agents/core';
 
 export interface AgentRunState {
-  activeFlow?: string;
+  activeProcedures?: string[];
   runEpoch?: number;
-  completedFlows?: unknown;
   roles: string[];
 }
 
-/** Read flow position + message roles from the public runtime stores (CLI-internal). */
+/** Read procedure state + message roles from the public runtime stores (CLI-internal). */
 export async function readAgentRunState(
   runtime: Runtime,
   sessionId: string,
 ): Promise<AgentRunState> {
   const s = await runtime.getSession(sessionId);
   const runState = s ? await runtime.getRunStore(sessionId).getRunState(sessionId) : null;
+  const procedures = runState ? readProceduresState(runState.state) : {};
+  const activeProcedures = Object.values(procedures)
+    .filter((p) => !p.completed)
+    .map((p) => p.id);
   return {
-    activeFlow: runState?.activeFlow,
+    ...(activeProcedures.length ? { activeProcedures } : {}),
     runEpoch: runState?.runEpoch,
-    completedFlows: runState?.state.__completedFlows,
     roles: (s?.messages ?? []).map((m) => m.role),
   };
 }

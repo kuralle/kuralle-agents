@@ -7,7 +7,7 @@ import type { SourceRef } from '../../types/knowledge.js';
 import type { RunContext } from '../../types/run-context.js';
 import type { ValidateDecision } from '../../capabilities/ValidationCapability.js';
 import { appendConversationAudit } from '../../audit/record.js';
-import { SAFE_DEGRADED_MESSAGE } from '../../flow/degrade.js';
+import { SAFE_DEGRADED_MESSAGE } from '../degrade.js';
 import { runInputProcessors, runOutputProcessors } from '../../processors/ProcessorRunner.js';
 
 export interface InputBlock {

@@ -1,7 +1,6 @@
 import { satisfies, valid, validRange } from 'semver';
 import { DeploymentError } from './errors.js';
 import {
-  isInlineFlowEntry,
   type AgentArtifact,
   type CapabilityRequirement,
   type RuntimeCapability,
@@ -32,7 +31,7 @@ function capabilityRequirements(artifact: AgentArtifact): CapabilityRequirement[
   }
   const references = [
     ...artifact.tools.filter(tool => tool.kind === 'trusted'),
-    ...artifact.flows.filter(flow => !isInlineFlowEntry(flow)),
+    ...artifact.flows,
     ...Object.values(artifact.policies).filter(reference => reference !== undefined),
   ];
   for (const reference of references) {

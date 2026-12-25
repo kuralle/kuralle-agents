@@ -19,13 +19,10 @@ import { serve } from '@hono/node-server';
 import { z } from 'zod';
 import { openai } from '@ai-sdk/openai';
 import {
-  collect,
   createRuntime,
-  decide,
   defineAgent,
-  defineFlow,
+  defineProcedure,
   MemoryStore,
-  reply,
 } from '@kuralle-agents/core';
 import { createKuralleChatRouter } from '@kuralle-agents/hono-server';
 import { createMessagingRouter, InMemoryWindowStore } from '@kuralle-agents/messaging';
@@ -52,47 +49,22 @@ function env(name: string): string {
   return value;
 }
 
-const TriageSchema = z.object({ choice: z.string() });
-
-const endNode = reply({
-  id: 'done',
-  instructions: 'Thanks — we received your selection.',
-  next: () => ({ end: 'done' }),
-});
-
-const billingNode = collect({
-  id: 'billing',
-  schema: z.object({ issue: z.string() }),
-  onComplete: () => endNode,
-});
-
-const triageNode = withChoices(
-  decide({
-    id: 'triage',
-    instructions: 'How can we help?',
-    schema: TriageSchema,
-    decide: ({ choice }) => {
-      if (choice === 'billing') {
-        return billingNode;
-      }
-      if (choice === 'agent') {
-        return { escalate: 'support' };
-      }
-      return endNode;
-    },
+const supportProcedure = defineProcedure<{ topic?: 'billing' | 'support' | 'agent'; issue?: string }>({
+  id: 'support',
+  description: 'Shared omnichannel support triage and billing intake.',
+  stateSchema: z.object({
+    topic: z.enum(['billing', 'support', 'agent']).optional(),
+    issue: z.string().optional(),
   }),
-  [
-    { id: 'billing', label: 'Billing' },
-    { id: 'support', label: 'Support' },
-    { id: 'agent', label: 'Talk to a human' },
-  ],
-);
-
-const supportFlow = defineFlow({
-  name: 'support',
-  description: 'Shared omnichannel support flow',
-  start: triageNode,
-  nodes: [triageNode, billingNode, endNode],
+  instructions: 'Identify the support topic and issue, then log the ticket or escalate to a human.',
+  actions: {
+    submit_ticket: {
+      description: 'Log the support or billing ticket once topic and issue details are collected.',
+      canRun: (s) => (s.topic && s.issue ? true : 'Need topic and issue'),
+      effect: 'idempotent_write',
+      execute: async ({ state }) => ({ logged: true, topic: state.topic, issue: state.issue }),
+    },
+  },
 });
 
 const supportAgent = defineAgent({
@@ -102,7 +74,8 @@ const supportAgent = defineAgent({
   instructions: `You are a helpful customer support agent for Acme Corp.
 Be concise — messaging platforms have character limits.
 Keep responses under 500 characters when possible.`,
-  flows: [supportFlow],
+  procedures: [supportProcedure],
+  handoffs: ['human'],
 });
 
 const runtime = createRuntime({

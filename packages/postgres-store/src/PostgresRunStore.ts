@@ -226,7 +226,7 @@ export class PostgresRunStore implements RunStore {
         persisted.sessionId,
         persisted.kind ?? null,
         persisted.status,
-        persisted.activeFlow ?? null,
+        null,
         JSON.stringify(persisted),
         persisted.updatedAt,
         expected,
@@ -264,7 +264,7 @@ export class PostgresRunStore implements RunStore {
           persisted.sessionId,
           persisted.kind ?? null,
           persisted.status,
-          persisted.activeFlow ?? null,
+          null,
           JSON.stringify(persisted),
           persisted.updatedAt,
         ],
@@ -354,12 +354,6 @@ export class PostgresRunStore implements RunStore {
     }
     if (filter.kind === 'conversation') {
       clauses.push(`(kind IS NULL OR kind = 'conversation')`);
-    } else if (filter.kind === 'flow') {
-      clauses.push(`kind = 'flow'`);
-    }
-    if (filter.flowName !== undefined) {
-      params.push(filter.flowName);
-      clauses.push(`flow_name = $${params.length}`);
     }
     if (filter.waitingSignalId !== undefined) {
       params.push(filter.waitingSignalId);

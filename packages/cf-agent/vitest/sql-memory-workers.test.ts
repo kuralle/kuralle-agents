@@ -27,19 +27,14 @@ describe('test:sql-memory-workers', () => {
     expect(trace.spans).toHaveLength(1);
   });
 
-  it('SqlFlowDefinitionsStore passes shared conformance in workerd DO sqlite', async () => {
+  it('DoEffectLedger reconciles interrupted non_idempotent_write in workerd DO transactionSync', async () => {
     const bindings = env as unknown as TestMemoryEnv;
-    const stub = bindings.TEST_MEMORY_DO.get(bindings.TEST_MEMORY_DO.idFromName('flow-def-contract'));
-    const response = await stub.fetch('http://do/flow-def-contract');
+    const stub = bindings.TEST_MEMORY_DO.get(bindings.TEST_MEMORY_DO.idFromName('effect-ledger-tx'));
+    const response = await stub.fetch('http://do/do-effect-ledger');
     expect(response.ok).toBe(true);
-    const body = (await response.json()) as {
-      total: number;
-      passed: number;
-      failures: { name: string; error: string }[];
-    };
-    expect(body.failures).toEqual([]);
-    expect(body.passed).toBe(body.total);
-    expect(body.total).toBeGreaterThan(0);
+    const body = (await response.json()) as { uncertainCount: number; status: string | null };
+    expect(body.uncertainCount).toBe(1);
+    expect(body.status).toBe('unknown');
   });
 
   it('exports OTLP HTTP/JSON with fetch in workerd', async () => {

@@ -128,7 +128,7 @@ async function deployment(options?: {
   const models = new NamedRegistry<NonNullable<AgentConfig['model']>>();
   models.register('test/model', model);
   const bindings: RuntimeBindings = {
-    models, tools: new VersionedRegistry(), flows: new VersionedRegistry(),
+    models, tools: new VersionedRegistry(), procedures: new VersionedRegistry(),
   };
   const billing = billingTool(options?.needsApproval ?? false);
   if (options?.callsTool) bindings.tools.register({ id: 'billing', version: '1.0.0', value: billing });

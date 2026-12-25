@@ -137,7 +137,7 @@ describe('speakGated modes', () => {
       deltas: ['Hi there. How are you?'],
       runGate: async (text) => ({ blocked: false, text }),
     });
-    expect(textDeltas(parts)).toEqual(['Hi there.', ' How are you?']);
+    expect(textDeltas(parts)).toEqual(['Hi there. ', 'How are you?']);
     expect(lifecycleCounts(parts, 'turn-1')).toEqual({ starts: 1, ends: 1 });
     expect(result.text).toBe('Hi there. How are you?');
     expect(textDeltas(parts).join('')).toBe('Hi there. How are you?');
@@ -158,7 +158,7 @@ describe('speakGated modes', () => {
     });
 
     const deltas = textDeltas(parts);
-    expect(deltas).toContain('Hello world.');
+    expect(deltas.some((d) => d.trim() === 'Hello world.')).toBe(true);
     expect(deltas).not.toContain(blockedSentence);
     expect(deltas.some((d) => d.includes(blockedSentence))).toBe(false);
     expect(result.text).toBe(safe);

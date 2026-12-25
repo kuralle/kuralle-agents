@@ -38,7 +38,7 @@ export class ConversationLoop implements ModelTurnLoop {
     const { abortSignal } = ctx;
     const messages = [...input.messages];
     const budget = ctx.limits?.maxToolCalls ?? Infinity;
-    const localTools = { ...ctx.globalTools, ...ctx.workingMemoryTools, ...input.node.localTools };
+    const localTools = { ...ctx.globalTools, ...ctx.workingMemoryTools, ...ctx.procedureTools, ...input.node.localTools };
 
     // Only a speaking turn that used up its planning steps gets a final tool-free answer.
     for (let step = 0; step <= maxSteps; step++) {
@@ -46,7 +46,7 @@ export class ConversationLoop implements ModelTurnLoop {
       if (finalAnswer && purpose === 'extraction') return;
       abortSignal?.throwIfAborted();
       const tools = finalAnswer ? undefined : input.tools;
-      const callId = crypto.randomUUID();
+      const callId = globalThis.crypto.randomUUID();
       ctx.emit({ channel: 'internal', type: 'model-call-start', payload: { callId, modelId: languageModelId(model), step } });
       let hadText = false;
       let result: StepResult | undefined;

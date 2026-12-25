@@ -15,7 +15,7 @@ export class TurnCoordinator {
 
   register(session: string, opts: RunOptions, controller: AbortController): () => void {
     const turns = this.active.get(session) ?? new Set<Turn>();
-    const conversational = opts.input !== undefined && !opts.signalDelivery && !opts.runId && opts.kind !== 'flow';
+    const conversational = opts.input !== undefined && !opts.signalDelivery && !opts.runId;
     const inputId = conversational ? opts.idempotencyKey : undefined;
     const turn = { controller, userId: opts.userId, inputId };
     if (opts.supersedes && inputId && opts.supersedes !== inputId && !controller.signal.aborted) {

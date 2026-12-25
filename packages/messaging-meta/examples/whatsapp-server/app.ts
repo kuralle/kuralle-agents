@@ -2,13 +2,10 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { LanguageModel } from 'ai';
 import {
-  collect,
   createRuntime,
-  decide,
   defineAgent,
-  defineFlow,
+  defineProcedure,
   MemoryStore,
-  reply,
 } from '@kuralle-agents/core';
 import { createMessagingRouter, type WindowStore } from '@kuralle-agents/messaging';
 import type { WhatsAppClient } from '@kuralle-agents/messaging-meta/whatsapp';
@@ -23,47 +20,22 @@ import {
   type TemplateSelector,
 } from '@kuralle-agents/engagement';
 
-const TriageSchema = z.object({ choice: z.string() });
-
-const endNode = reply({
-  id: 'done',
-  instructions: 'Thanks — we received your selection.',
-  next: () => ({ end: 'done' }),
-});
-
-const billingNode = collect({
-  id: 'billing',
-  schema: z.object({ issue: z.string() }),
-  onComplete: () => endNode,
-});
-
-const triageNode = withChoices(
-  decide({
-    id: 'triage',
-    instructions: 'How can we help?',
-    schema: TriageSchema,
-    decide: ({ choice }) => {
-      if (choice === 'billing') {
-        return billingNode;
-      }
-      if (choice === 'agent') {
-        return { escalate: 'support' };
-      }
-      return endNode;
-    },
+const supportProcedure = defineProcedure<{ topic?: 'billing' | 'support' | 'agent'; issue?: string }>({
+  id: 'support',
+  description: 'WhatsApp support triage and billing intake.',
+  stateSchema: z.object({
+    topic: z.enum(['billing', 'support', 'agent']).optional(),
+    issue: z.string().optional(),
   }),
-  [
-    { id: 'billing', label: 'Billing' },
-    { id: 'support', label: 'Support' },
-    { id: 'agent', label: 'Talk to a human' },
-  ],
-);
-
-const supportFlow = defineFlow({
-  name: 'support',
-  description: 'WhatsApp support flow',
-  start: triageNode,
-  nodes: [triageNode, billingNode, endNode],
+  instructions: 'Identify the support topic and issue, then log the ticket or escalate to a human.',
+  actions: {
+    submit_ticket: {
+      description: 'Log the support or billing ticket once topic and issue details are collected.',
+      canRun: (s) => (s.topic && s.issue ? true : 'Need topic and issue'),
+      effect: 'idempotent_write',
+      execute: async ({ state }) => ({ logged: true, topic: state.topic, issue: state.issue }),
+    },
+  },
 });
 
 export type WhatsAppServerAppOptions = {
@@ -84,7 +56,8 @@ export function createWhatsAppServerApp(options: WhatsAppServerAppOptions): Hono
     model,
     instructions: `You are a helpful customer support agent for Acme Corp.
 Be concise — WhatsApp messages should stay under 500 characters when possible.`,
-    flows: [supportFlow],
+    procedures: [supportProcedure],
+    handoffs: ['human'],
   });
 
   const runtime = createRuntime({

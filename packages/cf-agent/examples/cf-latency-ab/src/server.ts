@@ -17,11 +17,11 @@
 import { DurableObject } from 'cloudflare:workers';
 import { createOpenAI } from '@ai-sdk/openai';
 import type { LanguageModel } from 'ai';
+import { z } from 'zod';
 import {
   createRuntime,
   defineAgent,
-  defineFlow,
-  reply,
+  defineProcedure,
   MemoryStore,
   type HarnessConfig,
   type Runtime,
@@ -102,30 +102,46 @@ function buildEmbeddingRetriever(apiKey: string): KnowledgeConfig['retriever'] {
   };
 }
 
-// --- The agent: FAQ answers + two flows (so some host turns route) -----------
+// --- The agent: FAQ answers + two guarded procedures -------------------------
 function buildAgent(model: LanguageModel, autoRetrieve: boolean) {
-  const bookStart = reply({
-    id: 'book_start',
-    instructions: 'Ask the patient for their preferred appointment date and time.',
-    next: () => ({ end: 'booked' }),
-  });
-  const bookFlow = defineFlow({
-    name: 'book_appointment',
-    description: 'Book a clinic appointment: ask for date and time.',
-    start: bookStart,
-    nodes: [bookStart],
+  const bookProcedure = defineProcedure({
+    id: 'book_appointment',
+    description: 'Book a clinic appointment: collect preferred date and time.',
+    stateSchema: z.object({
+      date: z.string().optional(),
+      time: z.string().optional(),
+    }),
+    instructions: 'Ask the patient for their preferred appointment date and time, then submit.',
+    actions: {
+      submit: {
+        description: 'Confirm and book the appointment once date and time are provided.',
+        canRun: (s) => (s.date && s.time ? true : 'Need date and time'),
+        effect: 'idempotent_write',
+        execute: async ({ state }) => ({ booked: true, date: state.date, time: state.time }),
+      },
+    },
   });
 
-  const complaintStart = reply({
-    id: 'complaint_start',
-    instructions: 'Ask the patient to describe their complaint and a callback number.',
-    next: () => ({ end: 'filed' }),
-  });
-  const complaintFlow = defineFlow({
-    name: 'file_complaint',
-    description: 'File a formal complaint: ask for details and a callback number.',
-    start: complaintStart,
-    nodes: [complaintStart],
+  const complaintProcedure = defineProcedure({
+    id: 'file_complaint',
+    description: 'File a formal complaint: collect complaint details and callback number.',
+    stateSchema: z.object({
+      details: z.string().optional(),
+      callbackNumber: z.string().optional(),
+    }),
+    instructions: 'Ask the patient for complaint details and callback number, then submit.',
+    actions: {
+      submit: {
+        description: 'File the complaint once details and callback number are provided.',
+        canRun: (s) => (s.details && s.callbackNumber ? true : 'Need details and callbackNumber'),
+        effect: 'idempotent_write',
+        execute: async ({ state }) => ({
+          filed: true,
+          details: state.details,
+          callbackNumber: state.callbackNumber,
+        }),
+      },
+    },
   });
 
   return defineAgent({
@@ -133,10 +149,10 @@ function buildAgent(model: LanguageModel, autoRetrieve: boolean) {
     instructions:
       'You are the front desk for a medical clinic. Answer questions about hours, parking, ' +
       'insurance, refunds, and visits concisely from the knowledge base. If the user wants to ' +
-      'book an appointment or file a complaint, call the matching control tool.',
+      'book an appointment or file a complaint, use the matching procedure tools.',
     model,
     knowledge: { autoRetrieve },
-    flows: [bookFlow, complaintFlow],
+    procedures: [bookProcedure, complaintProcedure],
   });
 }
 

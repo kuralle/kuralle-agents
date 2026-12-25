@@ -1,6 +1,5 @@
 import { UncertainEffectError } from '../tools/effect/errors.js';
 import { admitInput, type InputBlock } from './policies/agentTurn.js';
-import { randomUUID } from 'node:crypto';
 import type { ModelMessage, TelemetryOptions, TranscriptionModel } from 'ai';
 import { transcribeAudioParts, type UserInputContent } from './userInput.js';
 import type { Session } from '../types/session.js';
@@ -14,7 +13,6 @@ import {
   type RunState,
 } from './durable/types.js';
 import { setPendingUserInput } from './channels/inputBuffer.js';
-import type { InputEnvelope } from '../types/input.js';
 import { SessionRunStore } from './durable/SessionRunStore.js';
 import {
   assertResumableEffectKeys,
@@ -61,20 +59,8 @@ export interface OpenRunOptions {
    * when `kind` is `'flow'`.
    */
   runId?: string;
-  /** When minting a new run (no `runId`), its kind. Default `'conversation'`. */
   kind?: RunKind;
-  /**
-   * Creation-only: enter this flow on a newly minted `kind: 'flow'` run.
-   * Ignored on resume so a caller cannot retarget another flow.
-   */
-  flowName?: string;
-  /**
-   * Server-side id source for a newly minted flow run. Pass a journaled
-   * `ctx.uuid` binding so replay yields the same run id. Caller-supplied
-   * resume ids go on `runId`, not here.
-   */
   mint?: () => string;
-  /** Override the default SessionRunStore for this open. */
   runStore?: RunStore;
   /** Execution-lease holder. Runtime passes a stable per-instance id. */
   leaseHolder?: string;
@@ -95,19 +81,14 @@ export interface OpenRunResult {
   runState: RunState;
   runStore: RunStore;
   agent: AgentConfig;
-  /**
-   * How this turn's input relates to the run's flow (blueprint §4.1). Stated here
-   * because this is the only code that knows: it is the same decision as pending-vs-
-   * `messages` placement below. Undefined when the call carried no input.
-   */
-  turnInput?: InputEnvelope;
+  hasInput: boolean;
   newRun?: boolean;
   duplicate?: boolean;
   blocked?: InputBlock;
   acceptedInput?: UserInputContent;
 }
 
-export function mintRunId(uuid: () => string = randomUUID): string {
+export function mintRunId(uuid: () => string = () => globalThis.crypto.randomUUID()): string {
   return uuid();
 }
 
@@ -123,62 +104,25 @@ export async function resolveTargetRunId(
 ): Promise<ResolvedRunTarget> {
   const addressed = opts.runId ?? opts.signalDelivery?.runId;
   if (addressed) {
-    if (addressed === sessionId) {
-      return { runId: addressed, lockKind: 'conversation' };
-    }
-    const session = await sessionStore.get(sessionId);
-    if (!session) {
-      return { runId: addressed, lockKind: 'flow' };
-    }
-    const existing = readSessionDurableRuns(session)[addressed];
-    if (!existing) {
-      return { runId: addressed, lockKind: 'flow' };
-    }
-    return { runId: addressed, lockKind: runKind(existing.runState) };
+    return { runId: addressed, lockKind: 'conversation' };
   }
   if (opts.signalDelivery) {
     const session = await sessionStore.get(sessionId);
-    if (!session) {
-      return { lockKind: 'conversation' };
+    if (session) {
+      const scanned = findLegacySignalRun(session, opts.signalDelivery);
+      if (scanned) return { runId: scanned, lockKind: 'conversation' };
     }
-    const scanned = findLegacySignalRun(session, opts.signalDelivery);
-    if (scanned) {
-      const existing = readSessionDurableRuns(session)[scanned];
-      return {
-        runId: scanned,
-        lockKind: existing ? runKind(existing.runState) : 'flow',
-      };
-    }
-    return { lockKind: 'conversation' };
-  }
-  if (opts.kind === 'flow') {
-    return { lockKind: 'flow' };
+    return { runId: undefined, lockKind: 'conversation' };
   }
   return { runId: sessionId, lockKind: 'conversation' };
 }
 
 type AgentLookup = Pick<ReadonlyMap<string, AgentConfig>, 'get'>;
 
-function assertKnownFlow(agentsById: AgentLookup, options: OpenRunOptions): void {
-  if (!options.flowName) return;
-  const agent = agentsById.get(options.agentId ?? options.defaultAgentId);
-  if (!agent?.flows?.some((candidate) => candidate.name === options.flowName)) {
-    throw new Error(`Unknown flow "${options.flowName}"`);
-  }
-}
-
 export async function openRun(
   agentsById: AgentLookup,
   options: OpenRunOptions,
 ): Promise<OpenRunResult> {
-  if (
-    options.kind === 'flow' &&
-    options.runId === undefined &&
-    !options.signalDelivery
-  ) {
-    assertKnownFlow(agentsById, options);
-  }
-
   if (options.seedMessages?.length) {
     rejectSystemRoleInCallerMessages(options.seedMessages, 'seedMessages');
   }
@@ -199,9 +143,6 @@ export async function openRun(
       throw new RunNotFoundError(addressedRunId);
     }
     runId = addressedRunId;
-  } else if (options.kind === 'flow') {
-    runId = mintRunId(options.mint);
-    runState = null;
   } else {
     runId = session.id;
     runState = await loadSanitizedRunState(runStore, runId);
@@ -211,11 +152,10 @@ export async function openRun(
   if (!runState) {
     const now = Date.now();
     const initialMessages = options.seedMessages ?? [];
-    const kind: RunKind = options.kind === 'flow' ? 'flow' : 'conversation';
     runState = {
       runId,
       sessionId: session.id,
-      kind,
+      kind: 'conversation',
       status: 'running',
       activeAgentId: options.agentId ?? options.defaultAgentId,
       state: {},
@@ -224,27 +164,17 @@ export async function openRun(
       updatedAt: now,
       effectKeyVersion: EFFECT_KEY_VERSION,
     };
-    if (kind === 'flow' && options.flowName) {
-      runState.activeFlow = options.flowName;
-    }
   }
   runState.kind ??= 'conversation';
   const agent = agentsById.get(runState.activeAgentId);
   if (!agent) throw new Error(`Unknown activeAgentId "${runState.activeAgentId}"`);
 
   if (options.idempotencyKey && runState.processedInboundKeys?.includes(options.idempotencyKey)) {
-    return { session, runState, runStore, agent, duplicate: true };
+    return { session, runState, runStore, agent, hasInput: false, duplicate: true };
   }
 
   const isConversation = runKind(runState) === 'conversation';
 
-  // A run journaled before effects were scoped by flow cannot resume inside one: its
-  // recorded steps are keyed without the flow, so none would match and every effect it
-  // already performed would run again. Refuse rather than re-charge a card.
-  //
-  // Do not flip a v1 in-flow journal to v2 here: `effectRunId()` would start emitting
-  // `flow@digest` keys and every already-journaled step would re-execute. Adopt v2 on
-  // flow exit, or when the journal is empty.
   if (runState.effectKeyVersion !== EFFECT_KEY_VERSION) {
     const journaled = await runStore.getSteps(runId);
     assertResumableEffectKeys(runState, journaled);
@@ -287,10 +217,7 @@ export async function openRun(
   if (!blocked && options.selection?.formData) {
     runState.state = { ...runState.state, ...stripInternalKeys(options.selection.formData) };
   }
-  const advanceEpoch = !blocked && isConversation && (hasInput || !!options.wake) &&
-    !options.signalDelivery && !runState.activeFlow;
-  // A dead writer can leave a live intent, even when it never caught the failure.
-  // Reconcile it before a new user turn can prune its journal.
+  const advanceEpoch = !blocked && isConversation && (hasInput || !!options.wake) && !options.signalDelivery;
   if (advanceEpoch && (runState.leaseHolder || runState.status === 'error')) {
     const pending = (await runStore.getSteps(runId)).find(step =>
       step.kind === 'tool' && step.status === 'running' && step.name !== '__reserve');
@@ -300,56 +227,20 @@ export async function openRun(
   if (advanceEpoch) {
     runState.runEpoch = (runState.runEpoch ?? 0) + 1;
     resetTurnCount(runState);
-    delete runState.state.__completedFlows;
   }
 
-  // Provenance is decided here, next to the placement it mirrors. A freshly minted
-  // `kind: 'flow'` run carries its own opener; a conversation run has no active flow
-  // yet when the router's turn arrives, so its opener is `none` and the flow it goes
-  // on to enter cannot treat it as an aside either. Only a turn arriving at an
-  // already-active flow is eligible to be reclassified as a digression.
-  //
-  // Not yet distinguished: `flow_resume` / `answers` for a turn landing on a suspended
-  // input node. Those are reported as `in_flow_turn`, which is exactly today's
-  // behaviour — an input that answers the node advances extraction, and the digression
-  // gate already refuses on progress. Narrowing them is blueprint Slice 1.
-  const turnInput: InputEnvelope | undefined = !hasInput
-    ? undefined
-    : options.signalDelivery
-      ? { origin: 'signal', flowRelation: { kind: 'none' } }
-      : options.wake
-        ? { origin: 'scheduled_wake', flowRelation: { kind: 'none' } }
-        : runState.activeFlow === undefined
-          ? { origin: 'conversation_turn', flowRelation: { kind: 'none' } }
-          : mintedThisCall
-            ? { origin: 'flow_start', flowRelation: { kind: 'starts', flowId: runState.activeFlow } }
-            : {
-                origin: 'conversation_turn',
-                flowRelation: { kind: 'in_flow_turn', flowId: runState.activeFlow },
-              };
-
-  let pending: UserInputContent | undefined;
   if (hasInput && effectiveInput !== undefined) {
     if (options.idempotencyKey) {
       const processed = runState.processedInboundKeys ?? [];
       runState.processedInboundKeys = [...processed, options.idempotencyKey];
     }
-    if (!runState.activeFlow) {
-      runState.messages = [...runState.messages, { role: 'user', content: effectiveInput }];
-    } else if (isConversation) {
-      pending = effectiveInput;
-    } else {
-      setPendingUserInput(session, effectiveInput, runState);
-    }
+    runState.messages = [...runState.messages, { role: 'user', content: effectiveInput }];
   }
 
   if (options.wake && !hasInput) {
     const payloadNote = options.wake.payload
       ? ` Context: ${JSON.stringify(options.wake.payload)}.`
       : '';
-    // A wake is an instruction to the model, not a turn anybody took. It goes in the system
-    // prompt for exactly this turn; the assistant's proactive message is what belongs in the
-    // transcript, and that still lands there normally.
     addSystemNote(
       runState,
       `[Scheduled wake: ${options.wake.reason}]${payloadNote} ` +
@@ -361,17 +252,14 @@ export async function openRun(
 
   const now = Date.now();
   if (runState.status === 'idle' || runState.status === 'finished') runState.status = 'running';
-  takeRunLease(runState, options.leaseHolder ?? randomUUID(), options.leaseTtlMs ?? DEFAULT_RUN_LEASE_TTL_MS, now);
+  takeRunLease(runState, options.leaseHolder ?? globalThis.crypto.randomUUID(), options.leaseTtlMs ?? DEFAULT_RUN_LEASE_TTL_MS, now);
   runState.updatedAt = now;
   const mirror = (latest: Session) => {
     if (!isConversation) return;
     latest.currentAgent = latest.activeAgentId = agent.id;
     latest.messages = [...runState.messages];
-    if (pending !== undefined) setPendingUserInput(latest, pending);
   };
 
-  // Publish the epoch before pruning. A crash may leave old steps, but never
-  // an old epoch that has lost the evidence of its side effects.
   let openedSession = session;
   if (runStore instanceof SessionRunStore && !options.runStore) {
     openedSession = await runStore.openTurn(runState, mirror, advanceEpoch);
@@ -385,7 +273,7 @@ export async function openRun(
       openedSession = await mutateSessionWithRetry(options.sessionStore, session.id, mirror);
     }
   }
-  return { session: openedSession, runState, runStore, agent, turnInput, newRun: mintedThisCall, blocked, acceptedInput: effectiveInput };
+  return { session: openedSession, runState, runStore, agent, hasInput, newRun: mintedThisCall, blocked, acceptedInput: effectiveInput };
 }
 
 function resolveAddressedRunId(options: OpenRunOptions, session: Session): string | undefined {
@@ -451,5 +339,5 @@ async function loadOrCreateSession(options: OpenRunOptions): Promise<Session> {
 }
 
 export function newSessionId(): string {
-  return randomUUID();
+  return globalThis.crypto.randomUUID();
 }

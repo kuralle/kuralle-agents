@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { z } from 'zod';
-import { buildAgentReplyNode } from '../../src/runtime/agentReply.js';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { prepareAgentTurnNode } from '../../src/runtime/agentReply.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { defineTool } from '../../src/tools/effect/defineTool.js';
 import { CoreToolExecutor } from '../../src/tools/effect/ToolExecutor.js';
 import { buildCtx, reloadRunState, setupDurableHarness } from '../core-durable/helpers.js';
@@ -23,16 +23,14 @@ describe('test:agentreply-journaled', () => {
 
     const agent = defineAgent({
       id: 'host',
+      instructions: 'Help.',
       model: stub,
       tools: { ping },
     });
 
-    const replyNode = buildAgentReplyNode(agent);
-    expect(replyNode.tools).toBeDefined();
-    const toolSet =
-      typeof replyNode.tools === 'function' ? replyNode.tools({}) : replyNode.tools;
-    expect(toolSet).toBeDefined();
-    for (const entry of Object.values(toolSet ?? {})) {
+    const resolved = await prepareAgentTurnNode(agent, {});
+    expect(resolved.tools).toBeDefined();
+    for (const entry of Object.values(resolved.tools)) {
       expect((entry as { execute?: unknown }).execute).toBeUndefined();
     }
 

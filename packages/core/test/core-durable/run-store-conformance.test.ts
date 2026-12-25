@@ -22,7 +22,7 @@ describe('SessionRunStore listRuns scans every session', () => {
     const storeA = new SessionRunStore(memory, 'sess-a');
     const storeB = new SessionRunStore(memory, 'sess-b');
     await storeA.putRunState(makeRunState('sess-a', 'run-a'));
-    await storeB.putRunState({ ...makeRunState('sess-b', 'run-b'), kind: 'flow', activeFlow: 'checkout' });
+    await storeB.putRunState({ ...makeRunState('sess-b', 'run-b'), status: 'paused' });
 
     const ids: string[] = [];
     for await (const ref of storeA.listRuns({})) {
@@ -30,12 +30,11 @@ describe('SessionRunStore listRuns scans every session', () => {
     }
     expect(ids.sort()).toEqual(['run-a', 'run-b']);
 
-    const flows: string[] = [];
-    for await (const ref of storeB.listRuns({ kind: 'flow' })) {
-      flows.push(ref.runId);
+    const paused: string[] = [];
+    for await (const ref of storeB.listRuns({ status: 'paused' })) {
+      paused.push(ref.runId);
       expect(ref.sessionId).toBe('sess-b');
-      expect(ref.flowName).toBe('checkout');
     }
-    expect(flows).toEqual(['run-b']);
+    expect(paused).toEqual(['run-b']);
   });
 });

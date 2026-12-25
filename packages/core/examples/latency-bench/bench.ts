@@ -37,7 +37,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { defineTool } from '../../src/tools/effect/defineTool.js';
 import type { AnyTool } from '../../src/types/effectTool.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';

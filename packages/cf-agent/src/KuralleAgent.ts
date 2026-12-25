@@ -19,7 +19,7 @@
  * is stored in a separate lightweight SQLite table via OrchestrationStore.
  */
 
-import { AIChatAgent } from '@cloudflare/ai-chat';
+import { AIChatAgent, type ChatRecoveryContext, type ChatRecoveryOptions } from '@cloudflare/ai-chat';
 import {
   isWakeJob,
   isSweepJob,
@@ -29,9 +29,8 @@ import {
   DEFAULT_SWEEP_INTERVAL_MS,
   wakeJob,
   type DeploymentTraceContext,
-  type FlowDefinitionsStore,
+  type FiberCheckpoint,
   type HarnessConfig,
-  type Policy,
   type Runtime,
 } from '@kuralle-agents/core';
 import type {
@@ -56,10 +55,10 @@ import { createUIMessageStreamResponse } from 'ai';
 import type { DurableSqlStorage, SqlExecutor } from './types.js';
 import { durableAgentSurface } from './durable-agent-surface.js';
 import { lastUserInputFromMessages } from './cfMessageInput.js';
-import { SqlFlowDefinitionsStore } from './SqlFlowDefinitionsStore.js';
-import { dispatchStoredFlowsRequest } from './storedFlowsHttp.js';
 import { SqlSessionEventLog } from './SqlSessionEventLog.js';
 import { dispatchSessionRequest, type SessionPrincipal } from './sessionHttp.js';
+import { DoEffectLedger } from './DoEffectLedger.js';
+import { BridgeSessionStore } from './BridgeSessionStore.js';
 
 export interface ResolvedRuntimeDefinition {
   agents: HarnessConfig['agents'];
@@ -95,6 +94,11 @@ export abstract class KuralleAgent<
   State = unknown,
 > extends AIChatAgent<Env, State> {
   private runtime: Runtime | null = null;
+  private warmSessionStore: BridgeSessionStore | null = null;
+  private warmRunStore: SqlRunStore | null = null;
+  private warmEffectLedger: DoEffectLedger | null = null;
+  private warmDefinitionKey: string | null = null;
+  private warmDeployment?: DeploymentTraceContext;
   /** Last approval surfaced by the completion-oriented HTTP chat facade. */
   private lastHttpInterrupt: HitlInterrupt | undefined;
   private sessionEventLog: SqlSessionEventLog | null = null;
@@ -209,33 +213,48 @@ export abstract class KuralleAgent<
   }
 
   /**
-   * Policy for `GET/POST/DELETE /api/stored/flows`. Decisions are requested as
-   * `stored-flows:read` and `stored-flows:write`.
-   *
-   * Omitted: default-allow, matching the authless hono-server dev router.
-   * Production DOs must override this. `authorId` on the request is metadata,
-   * never a grant. `ask` is treated as deny — this surface has no HITL path.
-   */
-  protected getStoredFlowsPolicy(): Policy | undefined {
-    return undefined;
-  }
-
-  /**
-   * Called after a successful stored-flows POST or DELETE. Thread agents bump
-   * the pin-key cache generation so the next turn re-binds.
-   */
-  protected onStoredFlowsMutated(): void {}
-
-  protected getFlowDefinitionsStore(): FlowDefinitionsStore {
-    return new SqlFlowDefinitionsStore(this.getSql());
-  }
-
-  /**
    * Optional: durable working-memory blocks backed by DO SQLite.
    * When returned, wired into `HarnessConfig.defaultWorkingMemoryStore`.
    */
   protected getWorkingMemoryStore(): PersistentMemoryStore | undefined {
     return new SqlPersistentMemoryStore(this.getSql());
+  }
+
+  protected getEffectLedger(): DoEffectLedger {
+    if (!this.warmEffectLedger) {
+      const storage = durableAgentSurface<Env, State>(this).ctx.storage;
+      const txSync = storage.transactionSync
+        ? <T>(fn: () => T) => storage.transactionSync!(fn)
+        : undefined;
+      this.warmEffectLedger = new DoEffectLedger(this.getSql(), txSync);
+    }
+    return this.warmEffectLedger;
+  }
+
+  /** Stash a compact Kuralle recovery checkpoint onto the active AIChatAgent fiber. */
+  private stashCheckpoint(checkpoint: FiberCheckpoint): void {
+    try {
+      durableAgentSurface<Env, State>(this).stash?.(checkpoint);
+    } catch {
+      // Safe no-op when invoked outside a live Agents SDK fiber (e.g. direct unit tests).
+    }
+  }
+
+  /**
+   * Native AIChatAgent fiber recovery hook: invoked automatically when a Durable Object
+   * restarts after an isolate eviction mid-turn. Reconciles any unfinalized
+   * `non_idempotent_write` effects as `unknown` so Kuralle never blind-retries them.
+   */
+  protected override async onChatRecovery(
+    ctx: ChatRecoveryContext,
+  ): Promise<ChatRecoveryOptions | void> {
+    const sessionId = this.getSessionId();
+    const { uncertain } = this.getEffectLedger().reconcile(sessionId);
+    if (uncertain.length > 0) {
+      // Do not auto-continue over an uncertain external write; surface partial progress only.
+      return { persist: true, continue: false };
+    }
+    return super.onChatRecovery(ctx);
   }
 
   protected getSessionEventLog(): SqlSessionEventLog {
@@ -269,12 +288,14 @@ export abstract class KuralleAgent<
   }
 
   private async durableRunStore(): Promise<SqlRunStore> {
+    if (this.warmRunStore) return this.warmRunStore;
     const sql = this.getSql();
     const store = new SqlRunStore(sql);
     const orch = await new OrchestrationStore(sql).get(this.getSessionId());
     if (orch?.durableRuns) {
       await store.importLegacyRuns(orch.durableRuns);
     }
+    this.warmRunStore = store;
     return store;
   }
 
@@ -360,8 +381,22 @@ export abstract class KuralleAgent<
     });
 
     const owner = this;
+    const turnId = options?.requestId ?? globalThis.crypto.randomUUID();
     async function* parts(): AsyncGenerator<StreamPart> {
       for await (const part of settledTurnEvents(handle)) {
+        if (part.type === 'tool-call' || part.type === 'paused') {
+          owner.stashCheckpoint({
+            version: 1,
+            turnId,
+            sessionId,
+            activeAgentId: built.runtime.getDefaultAgentId(),
+            activeProcedures: [],
+            ...(part.type === 'tool-call' && part.payload.toolCallId
+              ? { lastEffectId: part.payload.toolCallId }
+              : {}),
+            stashedAt: Date.now(),
+          });
+        }
         if (part.type === 'paused' && part.payload.interrupt.kind === 'approval') {
           owner.recordHttpInterrupt(part.payload.interrupt);
         }
@@ -379,26 +414,54 @@ export abstract class KuralleAgent<
   }
 
   /**
-   * Build a Kuralle runtime for this DO. Revision-pinned subclasses resolve the
-   * same immutable definition on every request; source-defined subclasses may
-   * return their current deployed definition. Bridges CF messages + durable state.
-   * Shared by the chat path and the durable resume path.
+   * Build (or reuse warm) Kuralle runtime for this DO. Cached across messages in the
+   * same Durable Object wake; refreshes `BridgeSessionStore`'s live `cfMessages` view
+   * without reconstructing Runtime, SqlRunStore, or SQLite tables on every turn.
    */
   private async buildRuntime(): Promise<{ runtime: Runtime; deployment?: DeploymentTraceContext }> {
     const sessionId = this.getSessionId();
     const definition = await this.resolveRuntimeDefinition();
+    const defKey = [
+      definition.defaultAgentId,
+      definition.deployment?.agentVersionId ?? '',
+      definition.deployment?.artifactDigest ?? '',
+      definition.deployment?.runtimeRevisionId ?? '',
+      definition.agents.map((a) => a.id).join(','),
+    ].join(':');
+
+    if (this.runtime && this.warmSessionStore && this.warmDefinitionKey === defKey) {
+      this.warmSessionStore.updateCfMessages(this.messages);
+      return { runtime: this.runtime, deployment: this.warmDeployment };
+    }
+
     const defaultAgentId = definition.defaultAgentId;
     const config = { ...this.getRuntimeConfig(), ...definition.config };
-    const runtime = await createDurableRuntime(this.getSql(), sessionId, {
-      ...config,
-      coordinator: this.turns,
-      agents: definition.agents,
+    const runStore = config.runStore ?? (await this.durableRunStore());
+    const sessionStore = new BridgeSessionStore({
+      sqlExecutor: this.getSql(),
+      sessionId,
       defaultAgentId,
-      runStore: config.runStore ?? await this.durableRunStore(),
-      flowDefinitionsStore: config.flowDefinitionsStore ?? this.getFlowDefinitionsStore(),
-      eventLog: config.eventLog ?? this.getSessionEventLog(),
-      defaultWorkingMemoryStore: config.defaultWorkingMemoryStore ?? this.getWorkingMemoryStore(),
-    }, this.messages);
+      cfMessages: this.messages,
+    });
+    const runtime = await createDurableRuntime(
+      this.getSql(),
+      sessionId,
+      {
+        ...config,
+        coordinator: this.turns,
+        agents: definition.agents,
+        defaultAgentId,
+        runStore,
+        sessionStore: config.sessionStore ?? sessionStore,
+        eventLog: config.eventLog ?? this.getSessionEventLog(),
+        defaultWorkingMemoryStore: config.defaultWorkingMemoryStore ?? this.getWorkingMemoryStore(),
+      },
+      this.messages,
+    );
+    this.runtime = runtime;
+    this.warmSessionStore = sessionStore;
+    this.warmDefinitionKey = defKey;
+    this.warmDeployment = definition.deployment;
     return {
       runtime,
       deployment: definition.deployment,
@@ -579,18 +642,6 @@ export abstract class KuralleAgent<
    */
   async onRequest(request: Request): Promise<Response> {
     const url = new URL(request.url);
-
-    const storedFlows = await dispatchStoredFlowsRequest({
-      request,
-      store: this.getFlowDefinitionsStore(),
-      runtimeForWrite: async () => {
-        const built = await this.buildRuntime();
-        return { runtime: built.runtime, agentId: built.runtime.getDefaultAgentId() };
-      },
-      storedFlowsPolicy: this.getStoredFlowsPolicy(),
-      onMutated: () => this.onStoredFlowsMutated(),
-    });
-    if (storedFlows) return storedFlows;
 
     const sessionRoute = await dispatchSessionRequest({
       request,

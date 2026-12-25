@@ -1,14 +1,13 @@
 import {
   defineExtractor,
   parseSkillFrontmatter,
-  rehydrateFlow,
   type AgentConfig,
   type AgentWorkspaceDefinition,
   type AgentWorkspaceResolverContext,
   type AnyTool,
   type DeploymentTraceContext,
-  type Flow,
   type Policy,
+  type ProcedureDefinition,
   type RefinementCapability,
   type ValidationCapability,
 } from '@kuralle-agents/core';
@@ -26,7 +25,6 @@ import { DeploymentError } from './errors.js';
 import { assertArtifactCompatible } from './preflight.js';
 import { NamedRegistry, VersionedRegistry } from './registry.js';
 import {
-  isInlineFlowEntry,
   type AgentArtifact,
   type AgentMemoryArtifact,
   type AgentVersion,
@@ -67,7 +65,7 @@ export type ToolReferenceResolvers = {
 export interface RuntimeBindings {
   models: NamedRegistry<Model>;
   tools: VersionedRegistry<AnyTool>;
-  flows: VersionedRegistry<Flow>;
+  procedures?: VersionedRegistry<ProcedureDefinition>;
   toolReferences?: ToolReferenceResolvers;
   inputPolicies?: VersionedRegistry<InputProcessor>;
   outputPolicies?: VersionedRegistry<OutputProcessor>;
@@ -347,31 +345,15 @@ async function bindArtifact(
     tools[reference.id] = tool;
   }
 
-  const flows = validated.flows.map(entry => {
-    if (isInlineFlowEntry(entry)) {
-      let flow: Flow;
-      try {
-        flow = rehydrateFlow(entry.definition, {
-          tools: (id) => tools[id],
-          mode: 'strict',
-        });
-      } catch (error) {
-        return bindingError(
-          error instanceof Error
-            ? error.message
-            : `inline flow ${entry.id} could not be rehydrated`,
-        );
-      }
-      if (flow.name !== entry.id) {
-        bindingError(`bound flow ${flow.name} does not match artifact id ${entry.id}`);
-      }
-      return flow;
+  const procedures = validated.flows.map(entry => {
+    if (!bindings.procedures) {
+      bindingError(`no procedure registry configured for ${entry.id}`);
     }
-    const flow = bindings.flows.resolve(entry.capability, entry.versionRange);
-    if (flow.name !== entry.id) {
-      bindingError(`bound flow ${flow.name} does not match artifact id ${entry.id}`);
+    const procedure = bindings.procedures.resolve(entry.capability, entry.versionRange);
+    if (procedure.id !== entry.id) {
+      bindingError(`bound procedure ${procedure.id} does not match artifact id ${entry.id}`);
     }
-    return flow;
+    return procedure;
   });
 
   const childAgents: AgentConfig[] = [];
@@ -415,7 +397,7 @@ async function bindArtifact(
       ? bindings.models.resolve(validated.agent.controlModel)
       : undefined,
     tools: Object.keys(tools).length > 0 ? tools : undefined,
-    flows: flows.length > 0 ? flows : undefined,
+    procedures: procedures.length > 0 ? procedures : undefined,
     agents: childAgents.length > 0 ? childAgents : undefined,
     handoffs: validated.agent.handoffs,
     limits: validated.agent.limits,

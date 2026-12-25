@@ -130,7 +130,6 @@ function writeHarnessPart(
           event: 'end',
           flow: part.payload.flow,
           reason: part.payload.reason,
-          ...(part.payload.gates ? { gates: part.payload.gates } : {}),
           ...(part.payload.outcome ? { outcome: part.payload.outcome } : {}),
         },
         transient: true,

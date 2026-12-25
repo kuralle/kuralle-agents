@@ -204,7 +204,7 @@ export class SqlRunStore implements RunStore {
       INSERT INTO kuralle_run_state (run_id, session_id, kind, status, flow_name, state, version, updated_at)
       VALUES (
         ${persisted.runId}, ${persisted.sessionId}, ${persisted.kind ?? null},
-        ${persisted.status}, ${persisted.activeFlow ?? null}, ${JSON.stringify(persisted)},
+        ${persisted.status}, ${null}, ${JSON.stringify(persisted)},
         ${1}, ${persisted.updatedAt}
       )
       ON CONFLICT (run_id) DO UPDATE SET
@@ -236,7 +236,7 @@ export class SqlRunStore implements RunStore {
         INSERT INTO kuralle_run_state (run_id, session_id, kind, status, flow_name, state, version, updated_at)
         VALUES (
           ${persisted.runId}, ${persisted.sessionId}, ${persisted.kind ?? null},
-          ${persisted.status}, ${persisted.activeFlow ?? null}, ${JSON.stringify(persisted)},
+          ${persisted.status}, ${null}, ${JSON.stringify(persisted)},
           ${1}, ${persisted.updatedAt}
         )
         ON CONFLICT (run_id) DO UPDATE SET
@@ -330,9 +330,6 @@ export class SqlRunStore implements RunStore {
       clauses.push({ sql: `(kind IS NULL OR kind = 'conversation')` });
     } else if (filter.kind === 'flow') {
       clauses.push({ sql: `kind = 'flow'` });
-    }
-    if (filter.flowName !== undefined) {
-      clauses.push({ sql: 'flow_name = ', value: filter.flowName });
     }
     if (filter.waitingSignalId !== undefined) {
       clauses.push({

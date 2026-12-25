@@ -1,16 +1,11 @@
 import type { ModelMessage } from 'ai';
 import type { EscalationReason } from '../escalation/types.js';
 import type { AgentConfig } from '../types/agentConfig.js';
-import type { Flow } from '../types/flow.js';
 import type { ChannelDriver, TurnControl } from '../types/channel.js';
 import type { RunContext } from '../types/run-context.js';
 import type { RunState } from './durable/types.js';
-import { clearActiveFlow } from './durable/flowPin.js';
-import { runFlow } from '../flow/runFlow.js';
-import { prepareReplyNode } from '../flow/nodeBuilders.js';
-import { findFlowByName } from '../flows/liveFlowCatalog.js';
 import { SuspendError } from './durable/RunStore.js';
-import { buildAgentReplyNode } from './agentReply.js';
+import { prepareAgentTurnNode } from './agentReply.js';
 import { deriveAgentShape } from './deriveAgent.js';
 import {
   assertWithinTurnLimit,
@@ -22,16 +17,10 @@ import {
   type ClassifyHostOptions,
   type HostGuardVerdict,
 } from './select.js';
-import { availableHostFlows, hasHostControlTargets } from './hostControlTools.js';
-import {
-  isValidControl,
-  resolveHostControl,
-  startHostControlGuard,
-} from './hostControlGuard.js';
+import { collectTransferTargets, hasHostControlTargets } from './hostControlTools.js';
 import { resolveDispatchMode, isAdvisoryDispatch } from './dispatchMode.js';
-import { adaptHostSelect } from './hostClassifyAdapter.js';
-import type { selectHostTarget } from './select.js';
-import { persistTurnUsageFromTurn } from './turnTokenUsage.js';
+import { recordTurnUsageInMemory } from './turnTokenUsage.js';
+import { incrementHarnessTurn, stampProcedureSummariesShown } from '../harness/procedure.js';
 
 export type HostLoopResult =
   | { kind: 'handoff'; to: string; reason?: string; category?: EscalationReason }
@@ -45,30 +34,22 @@ export interface HostLoopOptions {
   driver: ChannelDriver;
   ctx: RunContext;
   classify?: (opts: ClassifyHostOptions) => Promise<HostGuardVerdict>;
-  /** @deprecated Test injection — use classify. */
-  select?: typeof selectHostTarget;
 }
 
+/**
+ * Single-loop Conversational Harness host runner.
+ * Zero DAG flows, zero pre-classifiers on answering agents, zero regex/wordlist NLP.
+ */
 export async function hostLoop(options: HostLoopOptions): Promise<HostLoopResult> {
   const { agent, run, driver, ctx } = options;
-  const classify =
-    options.classify ??
-    (options.select ? adaptHostSelect(options.select) : ctx.hostClassify ?? classifyHostTarget);
+  const classify = options.classify ?? ctx.hostClassify ?? classifyHostTarget;
   ctx.hostClassify = classify;
 
   try {
-    if (run.activeFlow) {
-      const flow = findFlowByName(agent, run.activeFlow);
-      if (!flow) {
-        throw new Error(`Active flow "${run.activeFlow}" not found on agent "${agent.id}"`);
-      }
-      return await runActiveFlow(flow, run, driver, ctx, agent);
-    }
-
     const shape = deriveAgentShape(agent);
 
     if (shape.isPureDispatcher) {
-      return await runPureDispatcher(agent, run, driver, ctx, classify);
+      return await runPureDispatcher(agent, run, ctx, classify);
     }
 
     if (!shape.isAnsweringAgent) return { kind: 'turnComplete' };
@@ -88,7 +69,6 @@ export async function hostLoop(options: HostLoopOptions): Promise<HostLoopResult
 async function runPureDispatcher(
   agent: AgentConfig,
   run: RunState,
-  driver: ChannelDriver,
   ctx: RunContext,
   classify: (opts: ClassifyHostOptions) => Promise<HostGuardVerdict>,
 ): Promise<HostLoopResult> {
@@ -107,65 +87,11 @@ async function runPureDispatcher(
     telemetry: ctx.telemetry,
   });
 
-  return await executeHostControl(agent, run, driver, ctx, resolveHostControl(undefined, verdict, agent, run, false));
-}
-
-async function runActiveFlow(
-  flow: Flow,
-  run: RunState,
-  driver: ChannelDriver,
-  ctx: RunContext,
-  agent: AgentConfig,
-): Promise<HostLoopResult> {
-  incrementTurnCount(run);
-  assertWithinTurnLimit(run, ctx.limits);
-
-  // Anchor durable effect callsites to the flow. On a fresh entry the answering
-  // turn may have consumed callsites (enter_flow / tool calls); on resume that
-  // turn does not re-run. Rebasing here makes the flow's callsites (and any
-  // suspend/resume key) identical across both paths, so a resumed run does not
-  // re-suspend on a callsite mismatch.
-  ctx.resetCallsites();
-
-  const result = await runFlow(flow, run, driver, ctx, agent);
-
-  if (result.kind === 'handoff') {
-    // A handoff fired from inside a flow: the source flow is abandoned for this turn.
-    // Clear the active-flow pointers so the target agent does not try (and fail) to
-    // resume a flow that belongs to the source agent (G17).
-    clearActiveFlow(run);
-    await ctx.runStore.putRunState(run);
-    return { kind: 'handoff', to: result.to, reason: result.reason };
-  }
-
-  if (result.kind === 'awaitingUser') {
-    await ctx.runStore.putRunState(run);
-    return { kind: 'turnComplete' };
-  }
-
-  // A flow that ended because a node threw is NOT completed. Marking it so made the
-  // failure permanent for the turn: `select` and the host-control tools both exclude a
-  // completed flow from re-entry, so a failed intake could not be retried even though the
-  // error was recoverable (a mistyped unit id, a transient tool fault). Observed live —
-  // a session held __completedFlows: ["raise_work_order"] with an errored journal step
-  // and no work order to show for it.
-  const degraded = result.kind === 'ended' && result.reason === 'error_degraded';
-  if (!degraded) {
-    const completed = run.state.__completedFlows;
-    const completedFlows = Array.isArray(completed) ? (completed as string[]) : [];
-    if (!completedFlows.includes(flow.name)) {
-      run.state.__completedFlows = [...completedFlows, flow.name];
-    }
-  }
-
-  clearActiveFlow(run);
-  await ctx.runStore.putRunState(run);
-
-  if (run.verification?.outcome === 'failed-verification') {
-    return { kind: 'ended', reason: 'failed-verification' };
-  }
-
-  return { kind: 'turnComplete' };
+  const control: TurnControl | undefined =
+    verdict.action === 'transfer' && verdict.targetAgentId
+      ? { type: 'handoff', target: verdict.targetAgentId, reason: verdict.reason }
+      : undefined;
+  return executeHostControl(ctx, control);
 }
 
 async function runAnsweringAgent(
@@ -177,113 +103,81 @@ async function runAnsweringAgent(
 ): Promise<HostLoopResult> {
   incrementTurnCount(run);
   assertWithinTurnLimit(run, ctx.limits);
+  incrementHarnessTurn(run.state);
 
   const capability = driver.outputCapability ?? 'kuralle-controlled-text';
   const dispatchMode = resolveDispatchMode(agent, capability);
   const advisoryDispatch = isAdvisoryDispatch(capability);
-  const needsGuard = hasHostControlTargets(agent, run);
-  const controlModel = agent.routing?.model ?? ctx.controlModel;
+  const needsGuard = hasHostControlTargets(agent);
 
-  const classifyTurn = () => startHostControlGuard({
-    agent, run, model: controlModel, classify, emit: ctx.emit.bind(ctx),
-    abortSignal: ctx.abortSignal, runStore: ctx.runStore, telemetry: ctx.telemetry,
-  });
-
-  // Binding routes must be decided before speaking. A validated transfer
-  // already selects a destination, so no second model needs to pick it again.
-  const binding = availableHostFlows(agent, run).filter(flow => flow.binding);
-  const preflight = binding.length ? await classifyTurn() : undefined;
-  if (preflight) {
-    const control = resolveHostControl(undefined, preflight, agent, run, false);
-    if (control?.type === 'handoff' ||
-        (control?.type === 'enterFlow' && binding.some(flow => flow.name === control.flowName))) {
-      emitHostGuardTelemetry(ctx, {
-        invoked: true,
-        reason: control.type === 'handoff' ? 'binding-transfer' : 'binding-flow',
-        verdict: preflight.action,
-      });
-      return executeHostControl(agent, run, driver, ctx, control);
-    }
-  }
-
-  const replyNode = buildAgentReplyNode(agent, run);
-  const resolved = await prepareReplyNode(replyNode, run.state, { freeConversation: true });
+  const resolved = await prepareAgentTurnNode(agent, run.state, ctx.procedureTools);
   if (needsGuard) {
     resolved.hostControl = { dispatchMode, advisoryDispatch };
   }
 
   const turn = await driver.runAgentTurn(resolved, ctx);
-  await persistTurnUsageFromTurn(ctx, turn);
+  recordTurnUsageInMemory(ctx.runState, turn);
 
-  if (turn.control && isValidControl(turn.control, agent, run)) {
-    emitHostGuardTelemetry(ctx, { invoked: !!preflight, reason: 'main-control' });
-    return await executeHostControl(agent, run, driver, ctx, turn.control);
+  if (turn.control && isValidControl(turn.control, agent)) {
+    return executeHostControl(ctx, turn.control);
   }
 
   if (turn.text.trim()) {
-    emitHostGuardTelemetry(ctx, { invoked: !!preflight, reason: 'answered' });
     if (turn.toolMessages?.length) {
       run.messages = [...run.messages, ...turn.toolMessages];
     }
     const message: ModelMessage = { role: 'assistant', content: turn.text };
     run.messages = [...run.messages, message];
-    await ctx.runStore.putRunState(run);
+    // Turn-boundary confirmation latch: user has now seen active procedure state summaries.
+    stampProcedureSummariesShown(run.state);
     return { kind: 'turnComplete' };
   }
 
+  // Fallback only if model produced neither text nor control tool when transfer targets exist.
   if (needsGuard) {
-    const guardVerdict = preflight ?? await classifyTurn();
-    const control = resolveHostControl(undefined, guardVerdict, agent, run, false);
-    if (control) {
-      emitHostGuardTelemetry(ctx, {
-        invoked: true,
-        reason: 'empty-routed',
-        verdict: guardVerdict.action,
-      });
-      return await executeHostControl(agent, run, driver, ctx, control);
-    }
-    emitHostGuardTelemetry(ctx, {
-      invoked: true,
-      reason: 'empty-kept',
-      verdict: guardVerdict.action,
+    const verdict = await classify({
+      agent,
+      run,
+      model: agent.routing?.model ?? ctx.controlModel,
+      allowKeep: true,
+      emit: ctx.emit,
+      abortSignal: ctx.abortSignal,
+      runStore: ctx.runStore,
+      telemetry: ctx.telemetry,
     });
+    if (verdict.action === 'transfer' && verdict.targetAgentId && isValidTransfer(agent, verdict.targetAgentId)) {
+      return executeHostControl(ctx, {
+        type: 'handoff',
+        target: verdict.targetAgentId,
+        reason: verdict.reason,
+      });
+    }
   }
 
   return { kind: 'turnComplete' };
 }
 
-type HostGuardTelemetryReason =
-  | 'answered'
-  | 'main-control'
-  | 'empty-routed'
-  | 'empty-kept'
-  /** Routing entered a `binding` flow before the model was given a turn. */
-  | 'binding-flow'
-  | 'binding-transfer';
-type HostGuardTelemetryVerdict = 'keep' | 'enterFlow' | 'transfer';
-
-function emitHostGuardTelemetry(
-  ctx: RunContext,
-  data: {
-    invoked: boolean;
-    reason: HostGuardTelemetryReason;
-    verdict?: HostGuardTelemetryVerdict;
-  },
-): void {
-  ctx.emit({
-    channel: 'internal',
-    type: 'custom',
-    payload: { name: 'host-guard', data },
-  });
+function isValidTransfer(agent: AgentConfig, targetId: string): boolean {
+  return collectTransferTargets(agent).some((t) => t.id === targetId);
 }
 
-async function executeHostControl(
-  agent: AgentConfig,
-  run: RunState,
-  driver: ChannelDriver,
+function isValidControl(control: TurnControl, agent: AgentConfig): boolean {
+  switch (control.type) {
+    case 'handoff':
+      return isValidTransfer(agent, control.target);
+    case 'end':
+    case 'escalate':
+    case 'recover':
+      return true;
+    default:
+      return false;
+  }
+}
+
+function executeHostControl(
   ctx: RunContext,
   control: TurnControl | undefined,
-): Promise<HostLoopResult> {
+): HostLoopResult {
   if (!control) {
     ctx.emit({
       channel: 'client',
@@ -291,19 +185,6 @@ async function executeHostControl(
       payload: { error: 'No valid host control target resolved' },
     });
     return { kind: 'ended', reason: 'dispatch_failed' };
-  }
-
-  if (control.type === 'enterFlow') {
-    const flow = findFlowByName(agent, control.flowName);
-    if (flow) {
-      return await runActiveFlow(flow, run, driver, ctx, agent);
-    }
-    ctx.emit({
-      channel: 'client',
-      type: 'error',
-      payload: { error: `Flow not found: ${control.flowName}` },
-    });
-    return { kind: 'ended', reason: 'flow_not_found' };
   }
 
   if (control.type === 'handoff') {
@@ -320,11 +201,6 @@ async function executeHostControl(
   }
 
   if (control.type === 'escalate') {
-    // No handoff part is emitted here. Runtime owns it: it emits one for any
-    // target in `terminalHandoffTargets` (default ['human']) on this exact
-    // return value. Emitting here too produced two handoff spans per escalation
-    // and a meaningless `human -> human` self-edge, which then mis-attributed
-    // every later span in the turn to `human`.
     return { kind: 'handoff', to: 'human', reason: control.reason, category: control.category };
   }
 

@@ -1,197 +1,53 @@
-const ABBREVIATIONS = [
-  'mr.',
-  'mrs.',
-  'ms.',
-  'dr.',
-  'prof.',
-  'st.',
-  'e.g.',
-  'i.e.',
-  'etc.',
-  'vs.',
-  'no.',
-] as const;
+/**
+ * Unicode-native streaming sentence boundary aggregator backed by `Intl.Segmenter`.
+ * Zero English abbreviation lists and zero ASCII `[A-Z]` lookahead assumptions — works
+ * uniformly across Latin, Sinhala, Tamil, Arabic, CJK, Devanagari, and mixed-script text.
+ */
 
-const TERMINAL_PUNCT_RE = /(?:\.{3}|[!?]+|\.)/g;
+const sentenceSegmenter =
+  typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(undefined, { granularity: 'sentence' })
+    : null;
 
-const MIN_WORDS_TO_CONFIRM_PERIOD_AT_TOKEN_END = 3;
-
-function hasWordCharBefore(text: string, index: number): boolean {
-  return index > 0 && /\w/.test(text[index - 1]!);
-}
-
-function isDecimalPeriod(text: string, periodIndex: number): boolean {
-  if (text[periodIndex] !== '.') return false;
-  const before = periodIndex > 0 ? text[periodIndex - 1] : '';
-  const after = periodIndex < text.length - 1 ? text[periodIndex + 1] : '';
-  return /\d/.test(before) && /\d/.test(after);
-}
-
-function isAbbreviationPeriod(text: string, periodIndex: number): boolean {
-  if (text[periodIndex] !== '.') return false;
-  const prefix = text.slice(0, periodIndex + 1).toLowerCase();
-  for (const abbr of ABBREVIATIONS) {
-    if (prefix.endsWith(abbr)) {
-      const start = prefix.length - abbr.length;
-      if (!hasWordCharBefore(prefix, start)) return true;
+function splitSentences(text: string): string[] {
+  if (!text) return [];
+  if (sentenceSegmenter) {
+    const out: string[] = [];
+    for (const seg of sentenceSegmenter.segment(text)) {
+      if (seg.segment) out.push(seg.segment);
     }
-    for (let len = 1; len < abbr.length; len++) {
-      const partial = abbr.slice(0, len);
-      if (!partial.endsWith('.')) continue;
-      if (!prefix.endsWith(partial)) continue;
-      const start = prefix.length - partial.length;
-      if (!hasWordCharBefore(prefix, start)) return true;
-    }
+    return out;
   }
-  return false;
-}
-
-function endsWithSentencePunctuation(text: string): boolean {
-  if (/[!?]+$/.test(text)) return true;
-  if (/\.{3,}$/.test(text)) return true;
-  if (/\.$/.test(text) && !/\.{2,}$/.test(text)) return true;
-  return false;
-}
-
-function endsWithIncompleteEllipsis(text: string): boolean {
-  return /\.{2}$/.test(text) && !/\.{3,}$/.test(text);
-}
-
-function remainderStartsNewSentence(text: string, endIndex: number): boolean {
-  const rest = text.slice(endIndex);
-  return /^\s*$/.test(rest) || /^\s+[A-Z]/.test(rest);
-}
-
-function wordCount(text: string): number {
-  const trimmed = text.trim();
-  if (!trimmed) return 0;
-  return trimmed.split(/\s+/).length;
-}
-
-function isValidSentenceEnd(text: string, endIndex: number): boolean {
-  const punct = text.slice(0, endIndex).match(/(?:\.{3}|[!?]+|\.)$/)?.[0];
-  if (!punct) return false;
-  const periodIndex = endIndex - punct.length;
-  if (punct === '.' || (punct.startsWith('.') && punct.length === 1)) {
-    if (endIndex < text.length && text[endIndex] === '.') return false;
-    if (isDecimalPeriod(text, periodIndex)) return false;
-    if (isAbbreviationPeriod(text, periodIndex)) return false;
-  }
-  if (endIndex === text.length && endsWithIncompleteEllipsis(text.slice(0, endIndex))) {
-    return false;
-  }
-  return true;
+  // Minimal fallback for runtimes lacking Intl.Segmenter: split on Unicode sentence terminators + space.
+  const parts = text.split(/(?<=[.!?。！？।؟])\s+/u).filter(Boolean);
+  return parts.length > 0 ? parts : [text];
 }
 
 export function matchEndOfSentence(text: string): number {
-  if (!text) return 0;
-
-  TERMINAL_PUNCT_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = TERMINAL_PUNCT_RE.exec(text)) !== null) {
-    const end = match.index + match[0].length;
-    if (!isValidSentenceEnd(text, end)) continue;
-    if (remainderStartsNewSentence(text, end)) return end;
-  }
-
-  if (endsWithIncompleteEllipsis(text)) return 0;
-  const trailing = text.match(/(?:\.{3}|[!?]+|\.)$/);
-  if (trailing && isValidSentenceEnd(text, text.length)) return text.length;
-  return 0;
+  const segments = splitSentences(text);
+  if (segments.length <= 1) return 0;
+  return segments[0]!.length;
 }
 
 export class SentenceAggregator {
   private buffer = '';
-  private needsLookahead = false;
-  private pendingPeriodConfirm = false;
 
   push(tokenText: string): string[] {
-    if (tokenText === '') return [];
-    if (/^\s+$/.test(tokenText)) {
-      this.buffer += tokenText;
-      return [];
-    }
+    if (!tokenText) return [];
+    this.buffer += tokenText;
+    const segments = splitSentences(this.buffer);
+    if (segments.length <= 1) return [];
 
-    const sentences: string[] = [];
-    if (this.pendingPeriodConfirm) {
-      const confirmed = this.confirmPendingPeriod(tokenText[0]!);
-      if (confirmed !== null) sentences.push(confirmed);
-    }
-
-    for (const char of tokenText) {
-      this.buffer += char;
-      const completed = this.checkSentenceWithLookahead(char);
-      if (completed !== null) sentences.push(completed);
-    }
-
-    const drained = this.drainConfirmedAtBufferEnd();
-    if (drained !== null) sentences.push(drained);
-    return sentences;
+    // Emit every completed sentence except the trailing segment, which may still be streaming.
+    const completed = segments.slice(0, -1);
+    this.buffer = segments[segments.length - 1] ?? '';
+    return completed;
   }
 
   flush(): string | null {
-    if (this.buffer.length === 0) return null;
+    if (!this.buffer.length) return null;
     const tail = this.buffer;
     this.buffer = '';
-    this.needsLookahead = false;
-    this.pendingPeriodConfirm = false;
     return tail;
-  }
-
-  private confirmPendingPeriod(nextChar: string): string | null {
-    this.pendingPeriodConfirm = false;
-    if (nextChar.trim() === '') {
-      this.needsLookahead = false;
-      return this.emitFirstSentenceIfFound();
-    }
-    this.needsLookahead = false;
-    return null;
-  }
-
-  private checkSentenceWithLookahead(char: string): string | null {
-    if (this.needsLookahead) {
-      if (char.trim() !== '') {
-        this.needsLookahead = false;
-        this.pendingPeriodConfirm = false;
-        return this.emitFirstSentenceIfFound();
-      }
-      return null;
-    }
-
-    if (this.buffer.length > 0 && endsWithSentencePunctuation(this.buffer)) {
-      this.needsLookahead = true;
-    }
-    return null;
-  }
-
-  private drainConfirmedAtBufferEnd(): string | null {
-    if (!this.needsLookahead) return null;
-
-    if (this.buffer.endsWith('.') && !/\.{2,}$/.test(this.buffer)) {
-      if (wordCount(this.buffer) < MIN_WORDS_TO_CONFIRM_PERIOD_AT_TOKEN_END) {
-        this.pendingPeriodConfirm = true;
-        return null;
-      }
-    }
-
-    const end = matchEndOfSentence(this.buffer);
-    if (end > 0 && end === this.buffer.length) {
-      this.needsLookahead = false;
-      this.pendingPeriodConfirm = false;
-      const sentence = this.buffer;
-      this.buffer = '';
-      return sentence.length > 0 ? sentence : null;
-    }
-    return null;
-  }
-
-  private emitFirstSentenceIfFound(): string | null {
-    const end = matchEndOfSentence(this.buffer);
-    if (end > 0) {
-      const sentence = this.buffer.slice(0, end);
-      this.buffer = this.buffer.slice(end);
-      return sentence.length > 0 ? sentence : null;
-    }
-    return null;
   }
 }

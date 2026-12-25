@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
 import { z } from 'zod';
 import { InMemoryFs } from '@kuralle-agents/fs';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { createRunContext } from '../../src/runtime/ctx.js';
 import { CoreToolExecutor } from '../../src/tools/effect/index.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';

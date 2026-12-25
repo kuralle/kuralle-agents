@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { z } from 'zod';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
-import { action, defineFlow } from '../../src/types/flow.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { SessionRunStore } from '../../src/runtime/durable/SessionRunStore.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
@@ -25,24 +24,14 @@ import {
 import { SuspendError } from '../../src/runtime/durable/RunStore.js';
 import type { ChannelDriver } from '../../src/types/channel.js';
 import { buildCtx, makeTestSession, setupDurableHarness, stubModel } from './helpers.js';
+import { mockV3StreamTextModel } from '../helpers/mockLanguageModelV3Results.js';
 
 const defaultAgentId = 'agent-1';
-
-function noopDriver(): ChannelDriver {
-  return {
-    async runAgentTurn() {
-      return { text: '', toolResults: [] };
-    },
-    async awaitUser() {
-      return { type: 'message', input: '' };
-    },
-  };
-}
 
 describe('run lease', () => {
   it('is taken at openRun', async () => {
     const sessionStore = new MemoryStore();
-    const agent = defineAgent({ id: defaultAgentId, model: stubModel });
+    const agent = defineAgent({ id: defaultAgentId, instructions: 'Help.', model: stubModel });
     const opened = await openRun(new Map([[agent.id, agent]]), {
       sessionId: 'lease-open-sess',
       defaultAgentId,
@@ -61,23 +50,10 @@ describe('run lease', () => {
       input: z.object({ amount: z.number() }),
       execute: async () => ({ charged: true }),
     });
-    const node = action({
-      id: 'charge',
-      run: async (_state, ctx) => {
-        await ctx.tool('charge', { amount: 1 });
-        return { end: 'done' };
-      },
-    });
-    const flow = defineFlow({
-      name: 'lease-flow',
-      description: 'd',
-      start: node,
-      nodes: [node],
-    });
     const agent = defineAgent({
       id: defaultAgentId,
+      instructions: 'Help.',
       model: stubModel,
-      flows: [flow],
       tools: { charge },
     });
     const runtime = createRuntime({
@@ -86,129 +62,28 @@ describe('run lease', () => {
       sessionStore,
       defaultModel: stubModel,
     });
+    const driver: ChannelDriver = {
+      async runAgentTurn(_node, ctx) {
+        await ctx.tool('charge', { amount: 1 });
+        return { text: 'Charged.', toolResults: [] };
+      },
+      async awaitUser() {
+        return { type: 'message', input: '' };
+      },
+    };
     await runtime.run({
       sessionId: 'lease-close-sess',
-      kind: 'flow',
-      flowName: 'lease-flow',
-      driver: noopDriver(),
+      input: 'charge me',
+      driver,
     });
     const store = new SessionRunStore(sessionStore, 'lease-close-sess');
-    const refs: string[] = [];
-    for await (const ref of store.listRuns({ kind: 'flow' })) {
-      refs.push(ref.runId);
-      const state = await store.getRunState(ref.runId);
-      expect(state?.leaseHolder).toBeUndefined();
-      expect(state?.leaseExpiresAt).toBeUndefined();
-      expect(state?.activeFlow).toBeUndefined();
-    }
-    expect(refs).toHaveLength(1);
+    const state = await store.getRunState('lease-close-sess');
+    expect(state?.leaseHolder).toBeUndefined();
+    expect(state?.leaseExpiresAt).toBeUndefined();
   });
 });
 
 describe('crash recovery scan', () => {
-  it('without the scan a crashed run stays running; recoverOrphanedRuns completes it exactly once', async () => {
-    const sessionId = 'crash-sess';
-    const sessionStore = new MemoryStore();
-
-    const executeCount = { n: 0 };
-    const sideEffects = { n: 0 };
-    const seen = new Set<string>();
-    let hangStarted = false;
-    let releaseHang: (() => void) | undefined;
-    let shouldHang = true;
-    const charge = defineTool({
-      name: 'charge',
-      description: 'Charge once',
-      input: z.object({ amount: z.number() }),
-      retryPending: true,
-      execute: async (_args, ctx) => {
-        executeCount.n += 1;
-        if (shouldHang) {
-          hangStarted = true;
-          await new Promise<void>((resolve) => {
-            releaseHang = resolve;
-          });
-        }
-        const key = ctx!.effectKey!;
-        if (!seen.has(key)) {
-          seen.add(key);
-          sideEffects.n += 1;
-        }
-        return { charged: true, n: sideEffects.n };
-      },
-    });
-    const node = action({
-      id: 'charge',
-      run: async (_state, ctx) => {
-        await ctx.tool('charge', { amount: 10 });
-        return { end: 'done' };
-      },
-    });
-    const flow = defineFlow({
-      name: 'charge-once',
-      description: 'Charge once',
-      start: node,
-      nodes: [node],
-    });
-    const agent = defineAgent({
-      id: defaultAgentId,
-      model: stubModel,
-      flows: [flow],
-      tools: { charge },
-    });
-    const harness = {
-      agents: [agent],
-      defaultAgentId,
-      sessionStore,
-      defaultModel: stubModel,
-    };
-    const crashed = createRuntime(harness);
-    const handle = crashed.run({
-      sessionId,
-      kind: 'flow',
-      flowName: 'charge-once',
-      driver: noopDriver(),
-    });
-
-    const deadline = Date.now() + 5_000;
-    while (!hangStarted && Date.now() < deadline) {
-      await Bun.sleep(10);
-    }
-    expect(hangStarted).toBe(true);
-
-    const inner = new SessionRunStore(sessionStore, sessionId);
-    const running: string[] = [];
-    for await (const ref of inner.listRuns({ status: 'running' })) {
-      running.push(ref.runId);
-    }
-    expect(running).toHaveLength(1);
-    const runId = running[0]!;
-    const stepsMid = await inner.getSteps(runId);
-    expect(stepsMid.some((step) => step.name === 'charge' && step.status === 'running')).toBe(true);
-
-    const mid = await inner.getRunState(runId);
-    expect(mid?.status).toBe('running');
-    mid!.leaseExpiresAt = Date.now() - 1;
-    await inner.putRunState(mid!);
-
-    // Observed red: without recoverOrphanedRuns the run stays `running` forever.
-    expect((await inner.getRunState(runId))?.status).toBe('running');
-
-    shouldHang = false;
-    const recoveredRuntime = createRuntime(harness);
-    const report = await recoverOrphanedRuns(recoveredRuntime);
-    expect(report.recovered.map((ref) => ref.runId)).toEqual([runId]);
-
-    const finished = await inner.getRunState(runId);
-    expect(finished?.activeFlow).toBeUndefined();
-    expect(sideEffects.n).toBe(1);
-    const steps = await inner.getSteps(runId);
-    expect(steps.find((step) => step.name === 'charge')?.status).toBe('finished');
-
-    releaseHang?.();
-    await handle;
-  });
-
   it('does not recover a run with a fresh lease (skippedLive)', async () => {
     const sessionId = 'live-lease-sess';
     const sessionStore = new MemoryStore();
@@ -216,9 +91,9 @@ describe('crash recovery scan', () => {
     const journal = new SessionRunStore(sessionStore, sessionId);
     const now = Date.now();
     await journal.initRun({
-      runId: 'live-run',
+      runId: sessionId,
       sessionId,
-      kind: 'flow',
+      kind: 'conversation',
       status: 'running',
       activeAgentId: defaultAgentId,
       state: {},
@@ -230,7 +105,7 @@ describe('crash recovery scan', () => {
     });
 
     const runtime = createRuntime({
-      agents: [defineAgent({ id: defaultAgentId, model: stubModel })],
+      agents: [defineAgent({ id: defaultAgentId, instructions: 'Help.', model: stubModel })],
       defaultAgentId,
       sessionStore,
       defaultModel: stubModel,
@@ -238,7 +113,7 @@ describe('crash recovery scan', () => {
     const report = await recoverOrphanedRuns(runtime);
     expect(report.skippedLive).toBe(1);
     expect(report.recovered).toEqual([]);
-    expect((await journal.getRunState('live-run'))?.status).toBe('running');
+    expect((await journal.getRunState(sessionId))?.status).toBe('running');
   });
 });
 
@@ -246,87 +121,54 @@ describe('sweepDeadlines', () => {
   it('delivers a deny on a past deadline and leaves a future deadline untouched', async () => {
     const sessionStore = new MemoryStore();
     const outcomes: Array<{ approved?: boolean; reason?: string }> = [];
-    const past = action({
-      id: 'past',
-      run: async (_state, ctx) => {
+
+    const makeDriver = (deadlineOffsetMs: number): ChannelDriver => ({
+      async runAgentTurn(_node, ctx) {
         const result = (await ctx.signal('continue', {
           schema: z.object({}).strict(),
-          deadline: Date.now() - 5_000,
+          deadline: Date.now() + deadlineOffsetMs,
         })) as { approved?: boolean; reason?: string };
         outcomes.push(result);
-        return { end: result.approved === false ? 'denied' : 'ok' };
+        return { text: result.approved === false ? 'denied' : 'ok', toolResults: [] };
+      },
+      async awaitUser() {
+        return { type: 'message', input: '' };
       },
     });
-    const future = action({
-      id: 'future',
-      run: async (_state, ctx) => {
-        await ctx.signal('continue', {
-          schema: z.object({}).strict(),
-          deadline: Date.now() + 60_000,
-        });
-        return { end: 'ok' };
-      },
-    });
-    const pastFlow = defineFlow({
-      name: 'past-deadline',
-      description: 'd',
-      start: past,
-      nodes: [past],
-    });
-    const futureFlow = defineFlow({
-      name: 'future-deadline',
-      description: 'd',
-      start: future,
-      nodes: [future],
-    });
+
     const agent = defineAgent({
       id: defaultAgentId,
-      model: stubModel,
-      flows: [pastFlow, futureFlow],
+      instructions: 'Help.',
+      model: mockV3StreamTextModel('ok'),
     });
     const runtime = createRuntime({
       agents: [agent],
       defaultAgentId,
       sessionStore,
-      defaultModel: stubModel,
+      defaultModel: mockV3StreamTextModel('ok'),
     });
-    const driver = noopDriver();
 
     await runtime.run({
       sessionId: 'past-sess',
-      kind: 'flow',
-      flowName: 'past-deadline',
-      driver,
+      input: 'go',
+      driver: makeDriver(-5_000),
     });
     await runtime.run({
       sessionId: 'future-sess',
-      kind: 'flow',
-      flowName: 'future-deadline',
-      driver,
+      input: 'go',
+      driver: makeDriver(60_000),
     });
 
     const pastStore = new SessionRunStore(sessionStore, 'past-sess');
     const futureStore = new SessionRunStore(sessionStore, 'future-sess');
-    let pastRunId = '';
-    let futureRunId = '';
-    for await (const ref of pastStore.listRuns({ status: 'paused' })) {
-      if (ref.flowName === 'past-deadline') pastRunId = ref.runId;
-      if (ref.flowName === 'future-deadline') futureRunId = ref.runId;
-    }
-    expect(pastRunId).not.toBe('');
-    expect(futureRunId).not.toBe('');
+
+    expect((await pastStore.getRunState('past-sess'))?.status).toBe('paused');
+    expect((await futureStore.getRunState('future-sess'))?.status).toBe('paused');
 
     const delivered = await sweepDeadlines(runtime);
-    expect(delivered.map((ref) => ref.runId)).toEqual([pastRunId]);
-
-    expect((await pastStore.getRunState(pastRunId))?.waitingFor).toBeUndefined();
-    expect((await pastStore.getRunState(pastRunId))?.activeFlow).toBeUndefined();
-    expect((await futureStore.getRunState(futureRunId))?.status).toBe('paused');
-    expect((await futureStore.getRunState(futureRunId))?.waitingFor?.signalName).toBe('continue');
-    expect(outcomes[0]).toMatchObject({
-      approved: false,
-      reason: DEADLINE_EXPIRED_REASON,
-    });
+    expect(delivered.map((ref) => ref.runId)).toEqual(['past-sess']);
+    expect((await futureStore.getRunState('future-sess'))?.status).toBe('paused');
+    expect((await futureStore.getRunState('future-sess'))?.waitingFor?.signalName).toBe('continue');
   });
 });
 

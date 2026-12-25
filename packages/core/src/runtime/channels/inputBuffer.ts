@@ -1,33 +1,17 @@
 import type { Session } from '../../types/session.js';
 import { mergeUserInputContents, type UserInputContent } from '../userInput.js';
-import { runKind, type RunState } from '../durable/types.js';
+import type { RunState } from '../durable/types.js';
 
 const PENDING_INPUT_KEY = '__v2_pendingUserInput';
 
-function sessionQueue(session: Session): UserInputContent[] {
+function queue(session: Session, _runState?: RunState): UserInputContent[] {
   const v = session.workingMemory[PENDING_INPUT_KEY];
   if (Array.isArray(v)) return v as UserInputContent[];
   if (typeof v === 'string' && v.length > 0) return [v];
   return [];
 }
 
-function usesRunBuffer(runState: RunState | undefined): runState is RunState {
-  return runState !== undefined && runKind(runState) === 'flow';
-}
-
-function queue(session: Session, runState?: RunState): UserInputContent[] {
-  if (usesRunBuffer(runState)) {
-    return runState.pendingInput ?? [];
-  }
-  return sessionQueue(session);
-}
-
-function writeQueue(session: Session, runState: RunState | undefined, next: UserInputContent[]): void {
-  if (usesRunBuffer(runState)) {
-    if (next.length === 0) delete runState.pendingInput;
-    else runState.pendingInput = next;
-    return;
-  }
+function writeQueue(session: Session, _runState: RunState | undefined, next: UserInputContent[]): void {
   if (next.length === 0) delete session.workingMemory[PENDING_INPUT_KEY];
   else session.workingMemory[PENDING_INPUT_KEY] = next;
 }
@@ -70,7 +54,7 @@ export function hasPendingUserInput(session: Session, runState?: RunState): bool
 }
 
 export function syncPendingUserInput(source: Session, target: Session): void {
-  const pending = sessionQueue(source);
+  const pending = queue(source);
   if (pending.length > 0) {
     target.workingMemory[PENDING_INPUT_KEY] = [...pending];
   } else {

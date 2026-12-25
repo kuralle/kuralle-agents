@@ -4,7 +4,6 @@ import {
   defineAgent,
   defineTool,
   DURABLE_RUNS_KEY,
-  type FlowState,
   type StreamPart,
   type AgentConfig,
   type Session,
@@ -24,6 +23,8 @@ export interface CartLine {
   quantity: number;
   unitPrice: number;
 }
+
+type FlowState = Record<string, unknown>;
 
 function ensureCart(state: FlowState): CartLine[] {
   if (!Array.isArray(state.cart)) state.cart = [];

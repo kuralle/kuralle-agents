@@ -1,4 +1,4 @@
-import { renderInstructions } from '../flow/nodeBuilders.js';
+import { renderInstructions } from './systemPrompt.js';
 /**
  * Silent handoff: a transfer between agents should read as one continuous
  * assistant to the user. The transfer itself is already a silent control tool

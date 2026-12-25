@@ -20,8 +20,8 @@ import type { LanguageModel } from 'ai';
 import { createRuntime } from '../../../src/runtime/Runtime.js';
 import { MemoryStore } from '../../../src/session/stores/MemoryStore.js';
 import { newSessionId } from '../../../src/runtime/openRun.js';
-import type { AgentConfig } from '../../../src/authoring/defineAgent.js';
-import { defineAgent } from '../../../src/authoring/defineAgent.js';
+import type { AgentConfig } from '../../../src/types/agentConfig.js';
+import { defineAgent } from '../../../src/types/agentConfig.js';
 import { reply, defineFlow } from '../../../src/authoring/nodes.js';
 import type { StreamPart, TurnHandle } from '../../../src/types/stream.js';
 

@@ -57,7 +57,7 @@ function bindings(kuralleDeployment: typeof import('../src/index.js')): RuntimeB
   return {
     models,
     tools: new VersionedRegistry<ReturnType<typeof defineTool>>(),
-    flows: new VersionedRegistry(),
+    procedures: new VersionedRegistry(),
   };
 }
 

@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import { createOpenAI } from '@ai-sdk/openai';
-import { defineAgent } from '../../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../../src/types/agentConfig.js';
 import { createRuntime } from '../../../src/runtime/Runtime.js';
 import { MemoryStore } from '../../../src/session/stores/MemoryStore.js';
 import { defineTool, buildToolSet } from '../../../src/tools/effect/defineTool.js';

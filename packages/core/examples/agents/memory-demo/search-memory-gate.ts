@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { createRuntime } from '../../../src/runtime/Runtime.js';
-import { defineAgent } from '../../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../../src/types/agentConfig.js';
 import { defineExtractor } from '../../../src/memory/extract/defineExtractor.js';
 import { MemoryStore } from '../../../src/session/stores/MemoryStore.js';
 import { newSessionId } from '../../../src/runtime/openRun.js';

@@ -1,19 +1,14 @@
 /**
- * Demo agent for the CLI — a cafe concierge that exercises fixed behaviours:
- * order flow (collect item+day → place), global tool (todays_special), repeatable
- * flows, and billing handoff. Provider: OpenAI gpt-4.1-mini (forced).
+ * Demo agent for the CLI — a cafe concierge built on Conversational Harness vNext:
+ * Guarded Procedure (`order`), domain tool (`todays_special`), and billing handoff.
  */
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { createOpenAI } from '@ai-sdk/openai';
 import type { LanguageModel } from 'ai';
 import {
   createRuntime,
   defineAgent,
-  defineFlow,
-  reply,
-  collect,
+  defineProcedure,
   defineTool,
   MemoryStore,
   MemoryTraceStore,
@@ -25,8 +20,6 @@ import type { AgentRuntime, BuildRuntime } from './agentRuntime.js';
 import { AuthRequiredError } from './errors.js';
 import { readAgentRunState } from './runState.js';
 import { newSessionId } from './sessionId.js';
-
-const here = dirname(fileURLToPath(import.meta.url));
 
 export function demoModel(): LanguageModel {
   const key = process.env.OPENAI_API_KEY;
@@ -54,33 +47,29 @@ export function buildDemoRuntime(
     execute: async () => ({ invoiceUsd: 18.5, date: '2026-07-01' }),
   });
   const billing = defineAgent({
-    // Bill from billing — no forced self-introduction, so the handoff reads as one
-    // continuous assistant (silent handoff is on by default). Instructing a handoff
-    // target to greet/introduce itself is the anti-pattern that leaks the transfer.
     id: 'billing',
-    instructions: 'You are Bill, the billing specialist. Answer billing/invoice questions using last_invoice. Keep replies to one or two sentences.',
+    instructions:
+      'You are Bill, the billing specialist. Answer billing/invoice questions using last_invoice. Keep replies to one or two sentences.',
     model,
     globalTools: { last_invoice: lastInvoice },
   });
 
-  const done = reply({
-    id: 'done',
-    instructions: 'Say the order is placed for {{item}} on {{day}} — one upbeat sentence. Do not ask anything else.',
-    next: () => ({ end: 'ordered' }),
-  });
-  const collectOrder = collect({
-    id: 'collect_order',
-    schema: z.object({ item: z.string().min(2).nullable(), day: z.string().min(2).nullable() }),
-    required: ['item', 'day'],
-    maxTurns: 6,
-    instructions: (missing) => `Take the cafe order. Missing: ${missing.join(', ') || 'none'}. Ask for the item and the day; if the caller corrects a value, use the new one.`,
-    onComplete: () => done,
-  });
-  const orderFlow = defineFlow({
-    name: 'order',
-    description: 'Take a cafe order (item + day) and place it.',
-    start: collectOrder,
-    nodes: [collectOrder, done],
+  const orderProcedure = defineProcedure({
+    id: 'order',
+    description: 'Take a cafe pickup order (item + pickup day) and submit it.',
+    stateSchema: z.object({
+      item: z.string().min(2),
+      day: z.string().min(2),
+    }),
+    instructions: 'Collect item and pickup day. If the caller corrects a field, update it. Submit when both are provided.',
+    actions: {
+      submit: {
+        description: 'Place the cafe pickup order once item and day are known.',
+        effect: 'idempotent_write',
+        completesProcedure: true,
+        execute: async ({ state }) => ({ placed: true, ...state }),
+      },
+    },
   });
 
   const special = defineTool({
@@ -93,14 +82,13 @@ export function buildDemoRuntime(
   const concierge = defineAgent({
     id: 'concierge',
     instructions:
-      'You are a warm cafe concierge. Coffee is $4. Use the order flow when the caller wants to order. ' +
+      'You are a warm cafe concierge. Coffee is $4. Use the order procedure when the caller wants to order. ' +
       'Use todays_special for the special. Transfer billing/invoice questions to the billing specialist. Keep replies short.',
     model,
-    flows: [orderFlow],
+    procedures: [orderProcedure],
     globalTools: { todays_special: special },
     handoffs: ['billing'],
     agents: [billing],
-    experimental: { outOfBandControl: true },
   });
 
   const runtime = createRuntime({
@@ -119,7 +107,7 @@ export function buildDemoRuntime(
     store,
     sessionId,
     agentId: 'concierge',
-    label: 'Cafe concierge (order flow · special tool · billing handoff)',
+    label: 'Cafe concierge (order procedure · special tool · billing handoff)',
     readState,
   };
 }

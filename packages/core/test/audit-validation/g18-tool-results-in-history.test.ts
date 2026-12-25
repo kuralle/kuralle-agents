@@ -1,15 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import type { ModelMessage } from 'ai';
 import { z } from 'zod';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { SessionRunStore } from '../../src/runtime/durable/SessionRunStore.js';
 import { TextDriver } from '../../src/runtime/channels/TextDriver.js';
 import { defineTool, CoreToolExecutor } from '../../src/tools/effect/index.js';
 import { createRunContext } from '../../src/runtime/ctx.js';
-import { resolveReplyNode } from '../../src/flow/nodeBuilders.js';
-import { reply } from '../../src/types/flow.js';
 import { setupDurableHarness, stubModel } from '../core-durable/helpers.js';
 import type { ChannelDriver } from '../../src/types/channel.js';
 import {
@@ -163,9 +161,11 @@ describe('G18: free-conversation tool results in history', () => {
       emit: () => {},
     });
 
-    const node = reply({ id: 'work', instructions: 'Use lookup_policy' });
     const driver = new TextDriver({ toolDefs: { lookup_policy: echoTool } });
-    const result = await driver.runAgentTurn(resolveReplyNode(node, {}, { freeConversation: true }), ctx);
+    const result = await driver.runAgentTurn(
+      { node: { id: 'work', instructions: 'Use lookup_policy' }, prompt: 'Use lookup_policy', tools: {} },
+      ctx,
+    );
 
     expect(result.toolMessages).toBeDefined();
     expect(result.toolMessages?.length).toBe(2);

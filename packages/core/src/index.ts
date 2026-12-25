@@ -1,10 +1,27 @@
 export {
-  createFlowTransition,
-  createFlowTransitionWithNode,
-  isFlowTransition,
-  createFlowUpdate,
-  isFlowUpdate,
-} from './flows/index.js';
+  defineProcedure,
+  readProceduresState,
+  readProcedureValues,
+  incrementHarnessTurn,
+  readHarnessTurn,
+  stampProcedureSummariesShown,
+  renderProcedureCatalog,
+  projectProceduresPrompt,
+  buildProcedureTools,
+  reconcileInterruptedEffects,
+  PROCEDURES_STATE_KEY,
+  TURN_COUNTER_STATE_KEY,
+} from './harness/index.js';
+export type {
+  EffectClass,
+  GuardedAction,
+  ProcedureDefinition,
+  ProcedureRuntimeState,
+  EffectStatus,
+  DurableEffectRecord,
+  FiberCheckpoint,
+  AtomicEffectLedger,
+} from './harness/index.js';
 
 export { SessionManager } from './session/SessionManager.js';
 export type { SessionStore } from './session/SessionStore.js';
@@ -230,7 +247,6 @@ export {
 export type { OverflowRecoveryResult } from './runtime/contextOverflow.js';
 export {
   applyPromptCache,
-  applyAnthropicCacheControl,
   applyConversationCacheControl,
   applyLastToolCacheBreakpoint,
   applySystemCacheBreakpoint,
@@ -244,7 +260,6 @@ export {
 } from './runtime/promptCache.js';
 export type {
   AnthropicCacheMarker,
-  AnthropicCacheTtl,
   ApplyPromptCacheInput,
   ApplyPromptCacheResult,
   OpenAIResponsesCompactOptions,
@@ -322,15 +337,7 @@ export type {
 
 export type { Hooks } from './types/hooks.js';
 
-export {
-  defineAgent,
-  defineFlow,
-  reply,
-  collect,
-  action,
-  decide,
-  confirmGate,
-} from './authoring/index.js';
+export { defineAgent } from './types/agentConfig.js';
 export { defineTool } from './types/effectTool.js';
 // Control results are the one place a tool returns text the model reads. `__denied` is
 // load-bearing inside core (flow/extraction.ts), so a package producing one must use this
@@ -401,114 +408,6 @@ export type {
   AgentWorkspaceResolverContext,
   Instructions,
 } from './types/agentConfig.js';
-export type {
-  Flow,
-  FlowNode,
-  Transition,
-  CollectNode,
-  DecideNode,
-  ConfirmGate,
-  NodeGrounding,
-  FlowStateBoundary,
-} from './types/flow.js';
-export type {
-  JsonSchema,
-  FlowDefinition,
-  FlowNodeDefinition,
-  FlowGateSpec,
-  FlowGateVerdict,
-  FlowVerificationRecord,
-  TransitionRef,
-  Predicate,
-  PathOrLiteral,
-  PredicateContext,
-  MappingConfig,
-  MappingSource,
-  FlowValidationIssue,
-  FlowValidationIssueCode,
-  FlowRegistryIndex,
-  FlowValidationRepairAction,
-  FlowRehydrationDeps,
-  FlowDefinitionVersionStatus,
-  FlowDefinitionVersion,
-  CreateVersionOptions,
-  FlowDefinitionListFilter,
-  FlowDefinitionsStore,
-  AuthoringFlowDefinition,
-  NlPredicate,
-  NlPredicateProvider,
-  NlPredicateProvenance,
-} from './flows/index.js';
-export {
-  evaluatePredicate,
-  derivePredicateLabel,
-  flowDefinitionSchema,
-  flowGateSpecSchema,
-  predicateSchema,
-  validateFlowDefinition,
-  assertValidFlowDefinition,
-  FlowDefinitionInvalidError,
-  rehydrateFlow,
-  toStorableFlow,
-  resolveMapping,
-  renderScopeTemplate,
-  canonicalJson,
-  flowDigest,
-  digestForLiveFlow,
-  FLOW_DEFINITION_VERSION_STATUSES,
-  FlowDefinitionConflictError,
-  FlowDefinitionNotFoundError,
-  FlowDefinitionNameMismatchError,
-  cloneFlowDefinitionVersion,
-  reviveFlowDefinitionVersion,
-  isArchivedFlowName,
-  matchesFlowDefinitionListFilter,
-  stampNewFlowDefinitionVersion,
-  MemoryFlowDefinitionsStore,
-  LiveFlowCatalog,
-  FlowNameConflictError,
-  FlowCycleError,
-  findFlowByName,
-  FLOW_CATALOG_NOTE_TAG,
-  compileNlPredicate,
-  compileAuthoringPredicates,
-  knownVariablesFromDefinition,
-  isNlPredicate,
-  nlPredicateSchema,
-  authoringPredicateSchema,
-  NL_PREDICATE_COMPILER_VERSION,
-  FLOW_BUILDER_AUTHORING_PLAYBOOK,
-  FLOW_BUILDER_TOOL_NAMES,
-  createFlowBuilderAgent,
-  composeFlowBuilderInstructions,
-  createFlowBuilderTools,
-} from './flows/index.js';
-export type {
-  FlowCatalogEntry,
-  FlowCatalogDelta,
-  PersistedLiveFlowCatalog,
-  CreateFlowBuilderAgentOptions,
-  SaveFlowResult,
-  FlowBuilderCatalogEntry,
-  FlowBuilderHost,
-  FlowBuilderRuntime,
-} from './flows/index.js';
-export { parseConfirmation } from './flow/confirmParse.js';
-export type { ConfirmVerdict } from './flow/confirmParse.js';
-export {
-  evaluateFlowGates,
-  gateFailureIsBlocking,
-  isFlowGateJudgeProvider,
-  asFlowGateJudgeProvider,
-  FLOW_GATE_JUDGE_SYSTEM,
-  flowGateJudgeResultSchema,
-} from './flow/evaluateGates.js';
-export type { FlowGateJudgeProvider } from './flow/evaluateGates.js';
-/** Read the state of the flow a run is currently in. Flow state lives in an isolated
- *  frame, so `runState.state` no longer holds it — this is how a caller inspects an
- *  in-flight flow. Values only reach the root state when the flow declares
- *  `state.output`. Falls back to root state when no flow is active. */
-export { currentFlowState } from './flow/flowState.js';
 /** Find persisted runs this version refuses to resume, so they can be drained before an
  *  upgrade instead of failing under a user mid-conversation. */
 export { findUnresumableRuns } from './runtime/durable/findUnresumableRuns.js';
@@ -635,15 +534,12 @@ export type {
   RunStatus,
   RunFilter,
   RunRef,
-  RunFlowRef,
   StepRecord,
   SignalDelivery,
   SignalActor,
   InterruptRequest,
   InterruptDecisionRecord,
   FrozenToolOperation,
-  PersistedFlowFrame,
-  PersistedFlowPark,
   SessionDurableRuns,
   PersistedRun,
 } from './runtime/durable/types.js';
@@ -656,14 +552,12 @@ export {
   StepNotFoundError,
   isTerminalRunStatus,
 } from './runtime/durable/RunStore.js';
-export { FlowDriftError } from './runtime/durable/flowPin.js';
 export {
   detectToolCatalogDrift,
   fingerprintToolCatalog,
 } from './mcp/toolDrift.js';
 export type { McpToolCatalogEntry } from './mcp/toolDrift.js';
 export { InvalidCallerMessagesError } from './runtime/stripSystemRoleMessages.js';
-export type { FlowDriftRecovery } from './runtime/durable/flowPin.js';
 export {
   TextDriver,
   AiSdkModelTurnLoop,
@@ -684,7 +578,6 @@ export type {
 } from './types/channel.js';
 export { UncertainEffectError } from './tools/effect/errors.js';
 export type { RunContext, ToolContext, ActionContext } from './types/run-context.js';
-export type { InputEnvelope, InputOrigin, FlowRelation } from './types/input.js';
 export type { AnyTool } from './types/effectTool.js';
 export {
   createRuntime,

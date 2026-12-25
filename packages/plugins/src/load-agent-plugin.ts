@@ -9,7 +9,6 @@ import {
   MCP_CONFIG_FILE,
 } from './mcp.js';
 import { rejection } from './diagnostics.js';
-import { loadFlowsComponent, pluginFlowRegistryIndex } from './flows.js';
 import type {
   Diagnostic,
   LoadAgentPluginOptions,
@@ -100,7 +99,7 @@ async function loadSkillsComponent(
 export async function loadAgentPlugin(
   fs: FileSystem,
   root: string,
-  options?: LoadAgentPluginOptions,
+  _options?: LoadAgentPluginOptions,
 ): Promise<LoadPluginResult> {
   const normalizedRoot = normalizePath(root);
   const manifestPath = resolvePath(normalizedRoot, MANIFEST_FILE);
@@ -186,23 +185,12 @@ export async function loadAgentPlugin(
     }
   }
 
-  const { flows, diagnostics: flowDiagnostics } = await loadFlowsComponent(
-    fs,
-    normalizedRoot,
-    pluginFlowRegistryIndex(
-      options?.hostTools,
-      mcpServers.map((server) => server.name),
-    ),
-  );
-  componentDiagnostics.push(...flowDiagnostics);
-
   return {
     ok: true,
     plugin: {
       manifest: validation.manifest,
       skills,
       mcpServers,
-      flows,
       diagnostics: [...validation.diagnostics, ...componentDiagnostics],
     },
   };

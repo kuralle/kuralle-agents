@@ -2,7 +2,7 @@
 
 import { generateText } from 'ai';
 import { z } from 'zod';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { buildToolSet, defineTool } from '../../src/tools/effect/defineTool.js';
 import { loadExampleEnv, runV2Conversation, requireLiveModel } from '../_shared/v2Runner.js';
 

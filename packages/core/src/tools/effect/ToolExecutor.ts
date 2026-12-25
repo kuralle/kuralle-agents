@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { debug } from '../../debug.js';
 import type { Session, ToolCallRecord } from '../../types/session.js';
 import type { EffectToolExecutor, ToolContext } from '../../types/run-context.js';
@@ -170,7 +169,7 @@ export class CoreToolExecutor implements EffectToolExecutor {
       throw new Error(`Unknown tool: ${name}`);
     }
 
-    const requestId: string = toolCallId ?? randomUUID();
+    const requestId: string = toolCallId ?? globalThis.crypto.randomUUID();
     this.pairing.openRequest(name, args.args, requestId);
 
     if (abortSignal?.aborted) {

@@ -254,10 +254,6 @@ export function scrubSecrets(part: StreamPart): StreamPart {
       const payload = scrubPayload(part.payload);
       return payload === part.payload ? part : { ...part, payload };
     }
-    case 'flow-end': {
-      const gates = scrubPayload(part.payload.gates);
-      return gates === part.payload.gates ? part : { ...part, payload: { ...part.payload, gates } };
-    }
     case 'knowledge-cache-hit': {
       const query = scrubPayload(part.payload.query);
       return query === part.payload.query

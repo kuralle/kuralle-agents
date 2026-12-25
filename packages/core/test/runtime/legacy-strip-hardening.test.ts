@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { ModelMessage } from 'ai';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { openRun } from '../../src/runtime/openRun.js';
 import type { RunState } from '../../src/runtime/durable/types.js';

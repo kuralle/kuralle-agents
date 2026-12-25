@@ -160,7 +160,7 @@ describe('node_guard_parity', () => {
     }
 
     let nodeDecision: SendDecision | undefined;
-    const node = smartSend(strategist, {
+    const runSend = smartSend(strategist, {
       id: 'parity',
       message: () => text,
       window: () => closedWindow,
@@ -169,7 +169,7 @@ describe('node_guard_parity', () => {
         return 'stay';
       },
     });
-    await node.run({});
+    await runSend({});
 
     expect(nodeDecision).toBeDefined();
     if (mwDeferred !== undefined) {
@@ -293,7 +293,7 @@ describe('strategistMiddleware', () => {
 });
 
 describe('smartSend', () => {
-  it('returns an action node that uses the shared strategist', async () => {
+  it('returns an async helper that uses the shared strategist', async () => {
     const strategist = createSmartSendStrategist({
       catalog: mockCatalog(approvedOnly),
       selector: mockSelector(async () => ({
@@ -303,15 +303,13 @@ describe('smartSend', () => {
       })),
       audit: mockAudit(),
     });
-    const node = smartSend(strategist, {
+    const runSend = smartSend(strategist, {
       id: 'send',
       message: () => 'remind me',
       window: () => closedWindow,
     });
 
-    expect(node.kind).toBe('action');
-    expect(node.id).toBe('send');
-    const transition = await node.run({});
-    expect(transition).toBe('stay');
+    const decision = await runSend({});
+    expect(decision.kind).toBe('template');
   });
 });

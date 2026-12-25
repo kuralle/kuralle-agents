@@ -6,7 +6,6 @@ import type {
   ConversationOutcomeRecord,
 } from '../outcomes/types.js';
 import type { StreamPart } from '../types/stream.js';
-import type { FlowGateVerdict } from '../flows/definition/types.js';
 import { appendConversationAudit } from '../audit/record.js';
 import { mutateSessionWithRetry } from '../session/utils.js';
 
@@ -23,7 +22,7 @@ export async function markSessionOutcome(
   sessionStore: SessionStore,
   session: Session,
   outcome: ConversationOutcome,
-  opts: { reason?: string; markedBy?: ConversationOutcomeMarkedBy; gates?: FlowGateVerdict[] } = {},
+  opts: { reason?: string; markedBy?: ConversationOutcomeMarkedBy } = {},
   emit?: (part: StreamPart) => void,
 ): Promise<ConversationOutcomeRecord> {
   const now = new Date();
@@ -32,7 +31,6 @@ export async function markSessionOutcome(
     ...(opts.reason ? { reason: opts.reason } : {}),
     markedAt: now.toISOString(),
     markedBy: opts.markedBy ?? 'hook',
-    ...(opts.gates && opts.gates.length > 0 ? { gates: opts.gates } : {}),
   };
 
   const saved = await mutateSessionWithRetry(sessionStore, session.id, (latest) => {

@@ -64,7 +64,7 @@ describe('Node artifact workspaces', () => {
     const bindings: RuntimeBindings = {
       models,
       tools: new VersionedRegistry(),
-      flows: new VersionedRegistry(),
+      procedures: new VersionedRegistry(),
       workspace: nodeArtifactWorkspaceProvider({ root, modelWritable: true }),
     };
     const runtime: RuntimeRevision = {

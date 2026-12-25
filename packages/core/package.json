@@ -25,9 +25,9 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./flows": {
-      "types": "./dist/flows/index.d.ts",
-      "default": "./dist/flows/index.js"
+    "./harness": {
+      "types": "./dist/harness/index.d.ts",
+      "default": "./dist/harness/index.js"
     },
     "./runtime": {
       "types": "./dist/runtime/index.d.ts",
@@ -48,10 +48,6 @@
     "./session/testing": {
       "types": "./dist/session/testing.d.ts",
       "default": "./dist/session/testing.js"
-    },
-    "./flows/definition/testing": {
-      "types": "./dist/flows/definition/testing.d.ts",
-      "default": "./dist/flows/definition/testing.js"
     },
     "./tracing": {
       "types": "./dist/tracing/index.d.ts",

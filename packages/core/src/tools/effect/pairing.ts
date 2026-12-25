@@ -1,5 +1,3 @@
-import { randomUUID } from 'node:crypto';
-
 export type ToolPairStatus = 'completed' | 'cancelled' | 'in_progress' | 'validation_failed';
 
 export interface ToolRequestRecord {
@@ -50,7 +48,7 @@ export function inProgressPlaceholder(
 export class PairingTracker {
   private pairs = new Map<string, ToolCallPair>();
 
-  openRequest(name: string, args: unknown, requestId: string = randomUUID() as string): string {
+  openRequest(name: string, args: unknown, requestId: string = globalThis.crypto.randomUUID()): string {
     const request: ToolRequestRecord = {
       requestId,
       name,

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { AnyTool } from '../../src/types/effectTool.js';
 import { recordSignalDelivery } from '../../src/runtime/durable/replay.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { buildCtx, reloadRunState, setupDurableHarness, stubModel } from './helpers.js';
 

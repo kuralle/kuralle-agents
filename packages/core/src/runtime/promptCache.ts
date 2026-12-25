@@ -34,9 +34,6 @@ export interface AnthropicCacheMarker {
   };
 }
 
-/** @deprecated Prefer ephemeral default; TTL only applies to anthropic.cacheControl. */
-export type AnthropicCacheTtl = '5m' | '1h';
-
 const ANTHROPIC_CACHE_MARKER: AnthropicCacheMarker = Object.freeze({
   anthropic: Object.freeze({
     cacheControl: Object.freeze({ type: 'ephemeral' as const }),
@@ -77,7 +74,7 @@ export function detectPromptCachePath(model: unknown): PromptCachePath {
   return { kind: 'none' };
 }
 
-export function getAnthropicCacheMarker(ttl: AnthropicCacheTtl = '5m'): AnthropicCacheMarker {
+export function getAnthropicCacheMarker(ttl: '5m' | '1h' = '5m'): AnthropicCacheMarker {
   return ttl === '1h' ? ANTHROPIC_CACHE_MARKER_1H : ANTHROPIC_CACHE_MARKER;
 }
 
@@ -205,17 +202,6 @@ export function applyConversationCacheControl(
   return out;
 }
 
-/**
- * @deprecated Use {@link applyConversationCacheControl}. Kept as a named export
- * for existing callers; places the last-message + assistant-anchor breakpoints.
- */
-export function applyAnthropicCacheControl(
-  messages: ModelMessage[],
-  ttl: AnthropicCacheTtl = '5m',
-): ModelMessage[] {
-  return applyConversationCacheControl(messages, getAnthropicCacheMarker(ttl));
-}
-
 export function isOpenAIResponsesModel(model: unknown): boolean {
   if (!model || typeof model !== 'object') return false;
   const m = model as { provider?: unknown; modelId?: unknown };
@@ -225,14 +211,7 @@ export function isOpenAIResponsesModel(model: unknown): boolean {
     return false;
   }
   const stripped = modelId.startsWith('openai/') ? modelId.slice('openai/'.length) : modelId;
-  return (
-    stripped.startsWith('gpt-4o') ||
-    stripped.startsWith('gpt-4.1') ||
-    stripped.startsWith('gpt-5') ||
-    stripped.startsWith('o3') ||
-    stripped.startsWith('o4') ||
-    stripped.startsWith('chatgpt-')
-  );
+  return /^(?:gpt-(?:4o|4\.1|[5-9]|\d{2,})|o[3-9]|chatgpt-)/.test(stripped);
 }
 
 export interface OpenAIResponsesCompactOptions {

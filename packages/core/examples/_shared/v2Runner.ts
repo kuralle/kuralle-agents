@@ -9,7 +9,7 @@ import { createXai } from '@ai-sdk/xai';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { newSessionId } from '../../src/runtime/openRun.js';
-import type { AgentConfig } from '../../src/authoring/defineAgent.js';
+import type { AgentConfig } from '../../src/types/agentConfig.js';
 import type { StreamPart } from '../../src/types/stream.js';
 
 /** Opt-in JSONL capture of every StreamPart. Set KURALLE_EXAMPLE_TRACE to a file path;

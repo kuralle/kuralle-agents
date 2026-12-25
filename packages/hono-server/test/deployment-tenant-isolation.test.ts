@@ -106,7 +106,7 @@ async function setup() {
   const bindings: RuntimeBindings = {
     models,
     tools: new VersionedRegistry(),
-    flows: new VersionedRegistry(),
+    procedures: new VersionedRegistry(),
   };
   const held = new Set<string>();
   const coordinator: ThreadExecutionCoordinator = {

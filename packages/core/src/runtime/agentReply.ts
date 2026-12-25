@@ -1,33 +1,39 @@
 import type { AgentConfig } from '../types/agentConfig.js';
-import type { ReplyNode } from '../types/flow.js';
+import type { AgentTurnNode, ResolvedNode } from '../types/channel.js';
 import type { AnyTool } from '../types/effectTool.js';
-import type { RunState } from './durable/types.js';
 import { buildToolSet } from '../tools/effect/defineTool.js';
 import { deriveAgentShape } from './deriveAgent.js';
 import { buildHostControlTools } from './hostControlTools.js';
+import { renderInstructions } from './systemPrompt.js';
 
-export function buildAgentReplyNode(agent: AgentConfig, run?: RunState): ReplyNode {
+export async function prepareAgentTurnNode(
+  agent: AgentConfig,
+  state: Record<string, unknown>,
+  procedureTools: Record<string, AnyTool> = {},
+): Promise<ResolvedNode> {
   const shape = deriveAgentShape(agent);
-  const tools: Record<string, AnyTool> = { ...agent.tools };
-
-  if (shape.isAnsweringAgent && run) {
-    Object.assign(tools, buildHostControlTools(agent, run));
-  }
+  const localTools: Record<string, AnyTool> = {
+    ...agent.tools,
+    ...procedureTools,
+    ...(shape.isAnsweringAgent ? buildHostControlTools(agent) : {}),
+  };
 
   const label = agent.name ?? agent.id;
   const instructions =
     agent.instructions ??
     (shape.isAnsweringAgent
-      ? `You are ${label}. Help the user concisely. Do not mention internal routing or flows. ` +
-        'If the user wants a specialist or a procedure, CALL the control tool (enter_flow or transfer_to_agent) — ' +
-        'do not first say a filler or acknowledgement like "Sure" or "One moment".'
+      ? `You are ${label}. Help the user concisely in their own language. Do not mention internal routing.`
       : '');
 
-  return {
-    kind: 'reply',
-    id: `${agent.id}__host`,
+  const prompt = await renderInstructions(instructions, state);
+  const tools = Object.keys(localTools).length > 0 ? buildToolSet(localTools) : {};
+
+  const node: AgentTurnNode = {
+    id: `${agent.id}__turn`,
     instructions,
-    tools: Object.keys(tools).length > 0 ? buildToolSet(tools) : undefined,
+    tools: Object.keys(tools).length > 0 ? tools : undefined,
     model: agent.model,
   };
+
+  return { node, prompt, tools, localTools };
 }

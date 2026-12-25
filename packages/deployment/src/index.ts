@@ -75,7 +75,6 @@ export type {
   ContentRole,
   HttpToolReference,
   InlineContent,
-  InlineFlowEntry,
   McpToolReference,
   PolicyArtifact,
   PublishDraftRequest,
@@ -92,4 +91,3 @@ export type {
   TrustedToolReference,
   ArtifactWorkingMemory,
 } from './types.js';
-export { isInlineFlowEntry } from './types.js';

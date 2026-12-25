@@ -2,7 +2,7 @@
 
 import { z } from 'zod';
 import type { InputProcessor } from '../../src/types/processors.js';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { buildToolSet, defineTool } from '../../src/tools/effect/defineTool.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';

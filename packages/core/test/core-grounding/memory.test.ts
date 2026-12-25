@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { reply } from '../../src/types/flow.js';
 import { TextDriver } from '../../src/runtime/channels/TextDriver.js';
 import { createRunContext } from '../../src/runtime/ctx.js';
-import { resolveReplyNode } from '../../src/flow/nodeBuilders.js';
 import { CoreToolExecutor } from '../../src/tools/effect/index.js';
 import { setupDurableHarness } from '../core-durable/helpers.js';
 import { mockV3CapturingStreamModel } from '../helpers/mockLanguageModelV3Results.js';
@@ -11,7 +9,7 @@ import {
   resetMissingUserIdWarningsForTests,
   runGatherPhase,
 } from '../../src/runtime/grounding/index.js';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { factsExtractor } from '../../src/memory/extract/builtin/factsExtractor.js';
 import { InMemoryExtractedValueStore } from '../../src/memory/extract/InMemoryExtractedValueStore.js';
 
@@ -75,8 +73,10 @@ describe('memory preload via extracted facts', () => {
     const gather = await runGatherPhase(ctx);
     expect(gather.memoryBlock).toContain('teal');
 
-    const node = reply({ id: 'answer', instructions: 'Answer using memory.' });
-    await new TextDriver().runAgentTurn(resolveReplyNode(node, runState.state), ctx);
+    await new TextDriver().runAgentTurn(
+      { node: { id: 'answer', instructions: 'Answer using memory.' }, prompt: 'Answer using memory.', tools: {} },
+      ctx,
+    );
     expect(systemFromCapture(captured)).toContain('teal');
   });
 

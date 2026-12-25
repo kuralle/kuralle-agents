@@ -1,4 +1,4 @@
-import type { FlowDefinition, MemoryBlockScope } from '@kuralle-agents/core';
+import type { MemoryBlockScope } from '@kuralle-agents/core';
 
 export type ArtifactSchemaVersion = 1;
 
@@ -42,17 +42,7 @@ export interface CapabilityReference {
   versionRange: string;
 }
 
-export interface InlineFlowEntry {
-  kind: 'inline';
-  id: string;
-  definition: FlowDefinition;
-}
-
-export type ArtifactFlow = CapabilityReference | InlineFlowEntry;
-
-export function isInlineFlowEntry(value: ArtifactFlow): value is InlineFlowEntry {
-  return 'kind' in value && value.kind === 'inline';
-}
+export type ArtifactFlow = CapabilityReference;
 
 export interface TrustedToolReference extends CapabilityReference {
   kind: 'trusted';

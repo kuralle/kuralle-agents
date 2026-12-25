@@ -3,7 +3,7 @@ import { MockLanguageModelV3 } from 'ai/test';
 import type { ModelMessage, SystemModelMessage } from 'ai';
 import { applyPromptCache } from '../../src/runtime/promptCache.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { mockV3StreamResult } from '../helpers/mockLanguageModelV3Results.js';
 
 const anthropic = new MockLanguageModelV3({

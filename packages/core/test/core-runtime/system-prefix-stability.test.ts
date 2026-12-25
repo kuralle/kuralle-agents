@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { composeSystem } from '../../src/flow/nodeBuilders.js';
+import { composeSystem } from '../../src/runtime/systemPrompt.js';
 
 /**
  * A cache breakpoint is placed on the LAST system message. That only buys anything if the

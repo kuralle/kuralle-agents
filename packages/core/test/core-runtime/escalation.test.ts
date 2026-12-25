@@ -1,8 +1,7 @@
 import { systemNoteBlocks } from '../../src/runtime/systemNotes.js';
 import { describe, expect, it } from 'bun:test';
 import { MockLanguageModelV3 } from 'ai/test';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
-import { defineFlow, reply } from '../../src/types/flow.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { SessionRunStore } from '../../src/runtime/durable/SessionRunStore.js';
@@ -150,71 +149,11 @@ describe('escalation loop', () => {
     expect(parts.find((part) => part.type === 'handoff')).toBeDefined();
   });
 
-  it('flow escalate() pause fires the handler once (latched against post-resume double-fire)', async () => {
-    const sessionStore = new MemoryStore();
-    const handled: string[] = [];
-
-    const node = reply({
-      id: 'r',
-      instructions: 'reply',
-      next: () => ({ escalate: 'needs human approval' }),
-    });
-    const flow = defineFlow({ name: 'esc-flow', description: 'x', start: node, nodes: [node] });
-
-    let turns = 0;
-    const driver: ChannelDriver = {
-      async runAgentTurn() {
-        turns += 1;
-        if (turns === 1) {
-          return { text: '', toolResults: [], control: { type: 'enterFlow', flowName: 'esc-flow' } };
-        }
-        return { text: 'let me get a human', toolResults: [] };
-      },
-      async awaitUser() {
-        return { type: 'message', input: '' };
-      },
-    };
-
-    const runtime = createRuntime({
-      agents: [defineAgent({ id: 'a', instructions: 'help', flows: [flow], model: summaryModel() })],
-      defaultAgentId: 'a',
-      sessionStore,
-      escalation: {
-        handler: async (request) => {
-          handled.push(request.reason);
-          return { status: 'queued', queueId: 'q-2' };
-        },
-      },
-    });
-
-    const handle = runtime.run({ sessionId: 'flow-esc', input: 'start', driver });
-    const parts = await collectParts(handle);
-
-    expect(handled).toEqual(['needs human approval']);
-    expect(parts.find((part) => part.type === 'escalation')).toBeDefined();
-
-    const runStore = new SessionRunStore(sessionStore, 'flow-esc');
-    const runState = await runStore.getRunState('flow-esc');
-    expect(runState?.waitingFor?.signalName).toBe('__escalate');
-    expect(runState?.state.__escalationNotified).toBe(true);
-  });
-
   it('resumeFromEscalation appends the resolution note and clears parked state', async () => {
     const sessionStore = new MemoryStore();
-    const node = reply({
-      id: 'r',
-      instructions: 'reply',
-      next: () => ({ escalate: 'needs human' }),
-    });
-    const flow = defineFlow({ name: 'esc-flow', description: 'x', start: node, nodes: [node] });
-    let turns = 0;
     const driver: ChannelDriver = {
       async runAgentTurn() {
-        turns += 1;
-        if (turns === 1) {
-          return { text: '', toolResults: [], control: { type: 'enterFlow', flowName: 'esc-flow' } };
-        }
-        return { text: 'escalating', toolResults: [] };
+        return { text: '', toolResults: [], control: { type: 'escalate', reason: 'needs human' } };
       },
       async awaitUser() {
         return { type: 'message', input: '' };
@@ -222,7 +161,7 @@ describe('escalation loop', () => {
     };
 
     const runtime = createRuntime({
-      agents: [defineAgent({ id: 'a', instructions: 'help', flows: [flow], model: summaryModel() })],
+      agents: [defineAgent({ id: 'a', instructions: 'help', model: summaryModel() })],
       defaultAgentId: 'a',
       sessionStore,
       escalation: { handler: async () => ({ status: 'queued', queueId: 'q' }) },
@@ -238,18 +177,12 @@ describe('escalation loop', () => {
     const runState = await runStore.getRunState('resume-sess');
     expect(runState?.status).toBe('idle');
     expect(runState?.waitingFor).toBeUndefined();
-    expect(runState?.activeFlow).toBeUndefined();
     expect(runState?.state.__escalationNotified).toBeUndefined();
 
-    // The resolution reaches the model as a `run`-lifetime system NOTE, not a message. It is
-    // human-authored free text, so it must not sit in `messages` where it could read as an
-    // instruction — and AI SDK 7 rejects system messages there outright.
     const notes = systemNoteBlocks(runState!).join('\n');
     expect(notes).toContain('human agent handled');
     expect(notes).toContain('Refund of $20 issued for order #42.');
     expect(runState?.messages.some((m) => m.role === 'system')).toBe(false);
-
-    // It persists for the rest of the run rather than only the next turn.
     expect(runState?.state.__systemNotes).toBeDefined();
   });
 });

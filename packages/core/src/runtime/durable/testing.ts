@@ -99,26 +99,22 @@ async function seedMixed(store: RunStore): Promise<void> {
   );
   await store.putRunState(
     runState('r-flow-paused', {
-      kind: 'flow',
       status: 'paused',
-      activeFlow: 'checkout',
       waitingFor: interrupt('req-flow', T0 + 1_000),
     }),
   );
   await store.putRunState(
     runState('r-flow-other', {
-      kind: 'flow',
       status: 'paused',
-      activeFlow: 'refund',
       waitingFor: interrupt('req-other', T0 + 9_000),
     }),
   );
   await store.putRunState(runState('r-conv-finished', { status: 'finished' }));
   await store.putRunState(
-    runState('r-flow-error', { kind: 'flow', status: 'error', activeFlow: 'checkout' }),
+    runState('r-flow-error', { status: 'error' }),
   );
   await store.putRunState(
-    runState('r-flow-aborted', { kind: 'flow', status: 'aborted', activeFlow: 'onboard' }),
+    runState('r-flow-aborted', { status: 'aborted' }),
   );
 }
 
@@ -174,25 +170,7 @@ export function runRunStoreContract(factory: RunStoreFactory, t: RunStoreContrac
       });
 
       test('filters by kind, treating absent kind as conversation', async () => {
-        expect(idsOf(await collectRefs(store, { kind: 'conversation' }))).toEqual([
-          'r-conv-finished',
-          'r-conv-paused',
-          'r-conv-running',
-        ]);
-        expect(idsOf(await collectRefs(store, { kind: 'flow' }))).toEqual([
-          'r-flow-aborted',
-          'r-flow-error',
-          'r-flow-other',
-          'r-flow-paused',
-        ]);
-      });
-
-      test('filters by flowName', async () => {
-        expect(idsOf(await collectRefs(store, { flowName: 'checkout' }))).toEqual([
-          'r-flow-error',
-          'r-flow-paused',
-        ]);
-        expect(idsOf(await collectRefs(store, { flowName: 'refund' }))).toEqual(['r-flow-other']);
+        expect(idsOf(await collectRefs(store, { kind: 'conversation' }))).toEqual([...MIXED_IDS].sort());
       });
 
       test('filters by waitingSignalId against waitingFor.requestId', async () => {

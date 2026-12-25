@@ -2,7 +2,7 @@
 
 import { z } from 'zod';
 import type { OutputProcessor } from '../../src/types/processors.js';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { defineTool } from '../../src/tools/effect/defineTool.js';
 import { loadExampleEnv, runV2Conversation, requireLiveModel } from '../_shared/v2Runner.js';
 

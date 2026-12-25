@@ -1,4 +1,4 @@
-import type { FlowDefinition, SkillStoreLike } from '@kuralle-agents/core';
+import type { SkillStoreLike } from '@kuralle-agents/core';
 
 export interface Diagnostic {
   section: string;
@@ -83,8 +83,6 @@ export interface LoadedPlugin {
   manifest: PluginManifest;
   skills: SkillStoreLike;
   mcpServers: readonly McpServerConfig[];
-  /** Validated definitions. The host registers them via `runtime.addDynamicFlows`. */
-  flows: readonly FlowDefinition[];
   diagnostics: readonly Diagnostic[];
 }
 

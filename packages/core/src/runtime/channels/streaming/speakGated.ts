@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import type { TurnControl } from '../../../types/channel.js';
 import { isControlFlowSignal } from '../../controlFlowSignal.js';
 import type { RunContext } from '../../../types/run-context.js';
@@ -36,7 +35,7 @@ async function emitBlockedSafeMessage(
       payload: { id: turnId, reason: outcome.reason ?? 'blocked' },
     });
   }
-  const safeId = randomUUID();
+  const safeId = globalThis.crypto.randomUUID();
   emitMessage(ctx, safeId, outcome.text);
   return {
     text: outcome.text,

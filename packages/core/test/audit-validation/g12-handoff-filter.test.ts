@@ -1,24 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import type { ModelMessage } from 'ai';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
-import { action, defineFlow } from '../../src/types/flow.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { removeToolHistory } from '../../src/runtime/handoffFilters.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { SessionRunStore } from '../../src/runtime/durable/SessionRunStore.js';
 import { makeRunState, makeTestSession, stubModel } from '../core-durable/helpers.js';
-import type { HostSelection } from '../../src/runtime/select.js';
 import type { ChannelDriver } from '../../src/types/channel.js';
 import type { StreamPart } from '../../src/types/stream.js';
-
-const driver: ChannelDriver = {
-  async runAgentTurn() {
-    return { text: '', toolResults: [] };
-  },
-  async awaitUser() {
-    return { type: 'message', input: 'x' };
-  },
-};
 
 const seededToolHistory: ModelMessage[] = [
   { role: 'user', content: 'look up my order' },
@@ -82,39 +71,15 @@ describe('G12: handoff inputFilter', () => {
       return removeToolHistory(data);
     };
 
-    const bDone = action({
-      id: 'done',
-      run: async () => ({ end: 'ok' }),
-    });
-    const bFlow = defineFlow({
-      name: 'b-flow',
-      description: 'B completes',
-      start: bDone,
-      nodes: [bDone],
-    });
-
     const agentB = defineAgent({
       id: 'B',
       instructions: 'I am B',
-      flows: [bFlow],
       model: stubModel,
-    });
-
-    const handoffNode = action({
-      id: 'handoff',
-      run: async () => ({ handoff: 'B', reason: 'to B' }),
-    });
-    const aFlow = defineFlow({
-      name: 'a-flow',
-      description: 'A handoff flow',
-      start: handoffNode,
-      nodes: [handoffNode],
     });
 
     const agentA = defineAgent({
       id: 'A',
       instructions: 'I am A',
-      flows: [aFlow],
       agents: [agentB],
       routes: [{ agent: 'B', when: 'transfer to B', filter: routeFilter }],
       model: stubModel,
@@ -136,13 +101,16 @@ describe('G12: handoff inputFilter', () => {
     runState.messages = [...seededToolHistory];
     await runStoreSeed.initRun(runState);
 
-    const hostSelect = async (): Promise<HostSelection> => {
-      const runStore = new SessionRunStore(sessionStore, sessionId);
-      const state = await runStore.getRunState(runId);
-      if (state?.activeAgentId === 'B') {
-        return { kind: 'enterFlow', flow: bFlow };
-      }
-      return { kind: 'enterFlow', flow: aFlow };
+    const driver: ChannelDriver = {
+      async runAgentTurn(_node, ctx) {
+        if (ctx.runState.activeAgentId === 'A') {
+          return { text: '', toolResults: [], control: { type: 'handoff', target: 'B', reason: 'to B' } };
+        }
+        return { text: 'Handled by B.', toolResults: [] };
+      },
+      async awaitUser() {
+        return { type: 'message', input: 'x' };
+      },
     };
 
     const runtime = createRuntime({
@@ -151,7 +119,6 @@ describe('G12: handoff inputFilter', () => {
       sessionStore,
       defaultModel: stubModel,
       maxHandoffs: 2,
-      hostSelect,
     });
 
     const parts: StreamPart[] = [];

@@ -1,31 +1,19 @@
 import { describe, expect, it } from 'bun:test';
-import { z } from 'zod';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
-import { action, decide, defineFlow, reply } from '../../src/types/flow.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { SessionRunStore } from '../../src/runtime/durable/SessionRunStore.js';
-import { makeTestSession, setupDurableHarness, stubModel } from '../core-durable/helpers.js';
+import { makeTestSession, stubModel } from '../core-durable/helpers.js';
 import {
   consumePendingUserInput,
   hasPendingUserInput,
   peekPendingUserInput,
   setPendingUserInput,
 } from '../../src/runtime/channels/inputBuffer.js';
-import { runFlow } from '../../src/flow/runFlow.js';
-import { createRunContext } from '../../src/runtime/ctx.js';
-import { CoreToolExecutor } from '../../src/tools/effect/index.js';
-import type { HostSelection } from '../../src/runtime/select.js';
 import type { ChannelDriver } from '../../src/types/channel.js';
-
-function replyFlow() {
-  const node = reply({ id: 'r', instructions: 'ok', next: () => ({ end: 'done' }) });
-  return defineFlow({ name: 'reply-flow', description: 'x', start: node, nodes: [node] });
-}
 
 describe('H3 per-session turn lock', () => {
   it('does not drop user input when two runs overlap on the same session', async () => {
-    const flow = replyFlow();
     const sessionStore = new MemoryStore();
     const sessionId = 'overlap-sess';
     const driver: ChannelDriver = {
@@ -38,11 +26,10 @@ describe('H3 per-session turn lock', () => {
     };
 
     const runtime = createRuntime({
-      agents: [defineAgent({ id: 'a', flows: [flow], model: stubModel })],
+      agents: [defineAgent({ id: 'a', instructions: 'Help.', model: stubModel })],
       defaultAgentId: 'a',
       sessionStore,
       defaultModel: stubModel,
-      hostSelect: async (): Promise<HostSelection> => ({ kind: 'enterFlow', flow }),
     });
 
     const h1 = runtime.run({ sessionId, input: 'A', driver });
@@ -59,7 +46,6 @@ describe('H3 per-session turn lock', () => {
   });
 
   it('serializes overlapping runs so only one turn body is in flight per session', async () => {
-    const flow = replyFlow();
     let inFlight = 0;
     let maxInFlight = 0;
     let turn = 0;
@@ -85,11 +71,10 @@ describe('H3 per-session turn lock', () => {
     const sessionStore = new MemoryStore();
     const sessionId = 'serial-sess';
     const runtime = createRuntime({
-      agents: [defineAgent({ id: 'a', flows: [flow], model: stubModel })],
+      agents: [defineAgent({ id: 'a', instructions: 'Help.', model: stubModel })],
       defaultAgentId: 'a',
       sessionStore,
       defaultModel: stubModel,
-      hostSelect: async (): Promise<HostSelection> => ({ kind: 'enterFlow', flow }),
     });
 
     const h1 = runtime.run({ sessionId, input: 'first', driver });
@@ -97,12 +82,10 @@ describe('H3 per-session turn lock', () => {
     await Promise.all([h1, h2]);
 
     expect(maxInFlight).toBe(1);
-    expect(order.length).toBeGreaterThanOrEqual(2);
-    expect(order[0]).toBe('start-1');
+    expect(order).toEqual(['start-1', 'end-1', 'start-2', 'end-2']);
   });
 
   it('allows concurrent runs on different sessionIds', async () => {
-    const flow = replyFlow();
     let inFlight = 0;
     let maxInFlight = 0;
 
@@ -121,11 +104,10 @@ describe('H3 per-session turn lock', () => {
 
     const sessionStore = new MemoryStore();
     const runtime = createRuntime({
-      agents: [defineAgent({ id: 'a', flows: [flow], model: stubModel })],
+      agents: [defineAgent({ id: 'a', instructions: 'Help.', model: stubModel })],
       defaultAgentId: 'a',
       sessionStore,
       defaultModel: stubModel,
-      hostSelect: async (): Promise<HostSelection> => ({ kind: 'enterFlow', flow }),
     });
 
     await Promise.all([
@@ -137,31 +119,24 @@ describe('H3 per-session turn lock', () => {
   });
 
   it('does not wedge the queue when the first turn throws', async () => {
-    const flow = replyFlow();
-    let hostCalls = 0;
+    let driverCalls = 0;
     const sessionStore = new MemoryStore();
     const sessionId = 'error-sess';
 
     const runtime = createRuntime({
-      agents: [defineAgent({ id: 'a', flows: [flow], model: stubModel })],
+      agents: [defineAgent({ id: 'a', instructions: 'Help.', model: stubModel })],
       defaultAgentId: 'a',
       sessionStore,
       defaultModel: stubModel,
-      hostSelect: async (): Promise<HostSelection> => {
-        hostCalls += 1;
-        if (hostCalls === 1) {
-          throw new Error('first turn hard fail');
-        }
-        return { kind: 'enterFlow', flow };
-      },
     });
 
-    let driverCalls = 0;
     const driver: ChannelDriver = {
       async runAgentTurn() {
         driverCalls += 1;
-        // Empty host turns invoke the lazy guard; flow nodes answer with prose.
-        return { text: driverCalls <= 2 ? '' : 'ok', toolResults: [] };
+        if (driverCalls === 1) {
+          throw new Error('first turn hard fail');
+        }
+        return { text: 'ok', toolResults: [] };
       },
       async awaitUser() {
         return { type: 'message', input: 'x' };
@@ -172,7 +147,7 @@ describe('H3 per-session turn lock', () => {
 
     const second = await runtime.run({ sessionId, input: 'two', driver });
     expect(second.text).toBe('ok');
-    expect(hostCalls).toBe(2);
+    expect(driverCalls).toBe(2);
   });
 });
 
@@ -202,55 +177,5 @@ describe('H3 FIFO input inbox', () => {
     expect(peekPendingUserInput(session)).toBe('legacy');
     expect(consumePendingUserInput(session)).toBe('legacy');
     expect(hasPendingUserInput(session)).toBe(false);
-  });
-});
-
-describe('H3 parking unchanged', () => {
-  it('interactive decide with no pending input still pauses instead of auto-deciding', async () => {
-    let decided = 0;
-    const pick = decide({
-      id: 'pick',
-      instructions: 'Pick A or B',
-      schema: z.object({ choice: z.string() }),
-      decide: () => {
-        decided += 1;
-        return { end: 'done' };
-      },
-    });
-    pick.choices = [
-      { id: 'a', label: 'A' },
-      { id: 'b', label: 'B' },
-    ];
-    const start = action({ id: 'start', run: async () => pick });
-    const flow = defineFlow({ name: 'await-flow', description: 'x', start, nodes: [start, pick] });
-
-    const driver: ChannelDriver = {
-      async runAgentTurn() {
-        return { text: '', toolResults: [] };
-      },
-      async awaitUser(ctx) {
-        return { type: 'message', input: consumePendingUserInput(ctx.session) };
-      },
-      async runStructured() {
-        return { choice: 'a' };
-      },
-    };
-
-    const { session, runStore, runState } = await setupDurableHarness('park-sess', 'park-run');
-    const ctx = await createRunContext({
-      session,
-      runState,
-      runStore,
-      steps: [],
-      toolExecutor: new CoreToolExecutor({ tools: {} }),
-      model: stubModel,
-      emit: () => {},
-    });
-    ctx.turnInputConsumed = true;
-
-    const result = await runFlow(flow, runState, driver, ctx);
-
-    expect(result).toEqual({ kind: 'awaitingUser' });
-    expect(decided).toBe(0);
   });
 });

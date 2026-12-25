@@ -3,7 +3,7 @@ import { ConversationLoop, TextDriver, TurnCoordinator } from '@kuralle-agents/c
 import { createDurableRuntime } from '../src/createDurableRuntime.js';
 
 import { DurableObject } from 'cloudflare:workers';
-import type { ChannelDriver, HarnessConfig, Policy, ScheduledJob } from '@kuralle-agents/core';
+import type { ChannelDriver, HarnessConfig, ScheduledJob } from '@kuralle-agents/core';
 import {
   LogConflictError,
   RunNotTerminalError,
@@ -15,7 +15,6 @@ import {
   type StepFinalizePatch,
   type StepRecord,
 } from '@kuralle-agents/core';
-import { flowDefinitionsStoreConformanceCases } from '@kuralle-agents/core/flows/definition/testing';
 import { SqlPersistentMemoryStore } from '../src/SqlPersistentMemoryStore.js';
 import { createSqlExecutor } from '../src/sqlExecutor.js';
 import { SqlSessionEventLog } from '../src/SqlSessionEventLog.js';
@@ -24,7 +23,7 @@ import { KuralleAgent } from '../src/KuralleAgent.js';
 import { KuralleThreadAgent } from '../src/KuralleThreadAgent.js';
 import { SqlTraceStore } from '../src/SqlTraceStore.js';
 import { SqlRunStore } from '../src/SqlRunStore.js';
-import { SqlFlowDefinitionsStore } from '../src/SqlFlowDefinitionsStore.js';
+import { DoEffectLedger } from '../src/DoEffectLedger.js';
 import { OtelTraceSink } from '@kuralle-agents/core';
 import type { BoundAgentRevision, ThreadAssignmentRequest, ThreadPin } from '@kuralle-agents/deployment';
 import type { LanguageModel } from 'ai';
@@ -181,26 +180,19 @@ export class TestMemoryDO extends DurableObject {
     if (url.pathname === '/run-store') {
       return dispatchRunStore(createSqlExecutor(this.ctx.storage.sql), request);
     }
-    if (url.pathname === '/flow-def-contract') {
+    if (url.pathname === '/do-effect-ledger') {
       const sql = createSqlExecutor(this.ctx.storage.sql);
-      const failures: { name: string; error: string }[] = [];
-      for (const testCase of flowDefinitionsStoreConformanceCases) {
-        const store = new SqlFlowDefinitionsStore(sql);
-        sql`DELETE FROM kuralle_flow_definition_versions`;
-        try {
-          await testCase.run(store);
-        } catch (error) {
-          failures.push({
-            name: testCase.name,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-      }
-      return Response.json({
-        total: flowDefinitionsStoreConformanceCases.length,
-        passed: flowDefinitionsStoreConformanceCases.length - failures.length,
-        failures,
+      const ledger = new DoEffectLedger(sql, (fn) => this.ctx.storage.transactionSync(fn));
+      ledger.upsert('workerd-sess', {
+        effectId: 'eff-charge-1',
+        toolName: 'charge_card',
+        effectClass: 'non_idempotent_write',
+        status: 'dispatched',
+        updatedAt: Date.now(),
       });
+      ledger.evictCache();
+      const { uncertain } = ledger.reconcile('workerd-sess');
+      return Response.json({ uncertainCount: uncertain.length, status: uncertain[0]?.status ?? null });
     }
     if (url.pathname !== '/roundtrip') {
       return new Response('not found', { status: 404 });
@@ -283,7 +275,6 @@ export class TestApprovalAgent extends KuralleAgent {
   }
 }
 
-/** Workerd parity for the stored-flows HTTP surface. */
 export class TestStoredFlowsAgent extends KuralleAgent {
   protected getAgents(): HarnessConfig['agents'] {
     return [{ id: 'clerk', instructions: 'Help.', model: {} as LanguageModel }];
@@ -291,16 +282,6 @@ export class TestStoredFlowsAgent extends KuralleAgent {
 
   protected getDefaultAgentId(): string {
     return 'clerk';
-  }
-
-  protected override getStoredFlowsPolicy(): Policy | undefined {
-    if (!this.name.includes('deny-write')) return undefined;
-    return {
-      decide: (req) =>
-        req.toolName === 'stored-flows:write'
-          ? { kind: 'deny', reason: 'writes forbidden' }
-          : { kind: 'allow' },
-    };
   }
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { MockLanguageModelV3 } from 'ai/test';
-import { defineAgent } from '../src/authoring/defineAgent.js';
+import { defineAgent } from '../src/types/agentConfig.js';
 import { MemorySessionEventLog } from '../src/events/SessionEventLog.js';
 import { scrubSecrets } from '../src/events/scrubSecrets.js';
 import { createRuntime } from '../src/runtime/Runtime.js';
@@ -15,7 +15,8 @@ function turnEnd(): StreamPart {
 
 function conversationalDriver(reply = 'ok'): ChannelDriver {
   return {
-    async runAgentTurn() {
+    async runAgentTurn(_node, ctx) {
+      ctx.emit({ channel: 'client', type: 'text-delta', payload: { id: 'turn-1', delta: reply } });
       return { text: reply, toolResults: [] };
     },
     async awaitUser() {

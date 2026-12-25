@@ -1,13 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import { reply } from '../../src/types/flow.js';
 import { TextDriver } from '../../src/runtime/channels/TextDriver.js';
 import { createRunContext } from '../../src/runtime/ctx.js';
 import { CoreToolExecutor, defineTool } from '../../src/tools/effect/index.js';
-import { resolveReplyNode } from '../../src/flow/nodeBuilders.js';
 import { createToolEnforcer } from '../../src/guards/ToolEnforcer.js';
 import type { EnforcementRule } from '../../src/types/tool.js';
 import { hostLoop } from '../../src/runtime/hostLoop.js';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { setupDurableHarness, stubModel } from '../core-durable/helpers.js';
 import type { OutputProcessor } from '../../src/types/processors.js';
 import type { ChannelDriver } from '../../src/types/channel.js';
@@ -39,9 +37,8 @@ describe('guardrails', () => {
       },
     });
 
-    const node = reply({ id: 'r', instructions: 'Reply' });
     const driver = new TextDriver();
-    const turn = await driver.runAgentTurn(resolveReplyNode(node, runState.state), ctx);
+    const turn = await driver.runAgentTurn({ node: { id: 'r', instructions: 'Reply' }, prompt: 'Reply', tools: {} }, ctx);
 
     expect(turn.text).toBe('Email me at [REDACTED] please.');
     expect(emitted).toEqual(['Email me at [REDACTED] please.']);
@@ -77,7 +74,7 @@ describe('guardrails', () => {
 
     const driver = new TextDriver();
     const turn = await driver.runAgentTurn(
-      resolveReplyNode(reply({ id: 'r', instructions: 'x' }), runState.state),
+      { node: { id: 'r', instructions: 'x' }, prompt: 'x', tools: {} },
       ctx,
     );
 

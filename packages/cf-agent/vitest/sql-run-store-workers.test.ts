@@ -169,7 +169,7 @@ describe('SqlRunStore workerd sqlite dialect', () => {
     const stub = bindings.TEST_MEMORY_DO.get(id);
     const store = new RpcRunStore(stub);
 
-    await store.putRunState(runState('r-hibernate', { status: 'paused', activeFlow: 'checkout' }));
+    await store.putRunState(runState('r-hibernate', { status: 'paused', state: { orderId: 'ord-1' } }));
     await store.appendStep('r-hibernate', journalStep);
     await store.appendStep('r-hibernate', { ...journalStep, index: 1, key: 'k1', name: 'notify' });
 
@@ -179,7 +179,7 @@ describe('SqlRunStore workerd sqlite dialect', () => {
     const restored = await woken.getRunState('r-hibernate');
     expect(restored?.runId).toBe('r-hibernate');
     expect(restored?.status).toBe('paused');
-    expect(restored?.activeFlow).toBe('checkout');
+    expect(restored?.state).toEqual({ orderId: 'ord-1' });
     expect((await woken.getSteps('r-hibernate')).map((step) => step.key)).toEqual(['k0', 'k1']);
   });
 });

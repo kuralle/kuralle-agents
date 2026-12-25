@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { SessionRunStore } from '../../src/runtime/durable/SessionRunStore.js';
 import { stubModel } from '../core-durable/helpers.js';
-import type { HostSelection } from '../../src/runtime/select.js';
+import type { HostGuardVerdict } from '../../src/runtime/select.js';
 import type { ChannelDriver } from '../../src/types/channel.js';
 
 describe('sticky cross-agent handoff', () => {
@@ -27,12 +27,12 @@ describe('sticky cross-agent handoff', () => {
     const runId = sessionId;
 
     let calls = 0;
-    const hostSelect = async (): Promise<HostSelection> => {
+    const hostClassify = async (): Promise<HostGuardVerdict> => {
       calls += 1;
       if (calls === 1) {
-        return { kind: 'route', agentId: 'billing', reason: 'billing' };
+        return { action: 'transfer', targetAgentId: 'billing', reason: 'billing' };
       }
-      return { kind: 'keep' };
+      return { action: 'keep' };
     };
 
     const driver: ChannelDriver = {
@@ -50,7 +50,7 @@ describe('sticky cross-agent handoff', () => {
       sessionStore,
       defaultModel: stubModel,
       maxHandoffs: 2,
-      hostSelect,
+      hostClassify,
     });
 
     await runtime.run({
@@ -81,9 +81,11 @@ describe('sticky cross-agent handoff', () => {
     const b = defineAgent({ id: 'b', routes: [{ agent: 'a', when: 'y' }], model: stubModel });
 
     let flip = 0;
-    const hostSelect = async (): Promise<HostSelection> => {
+    const hostClassify = async (): Promise<HostGuardVerdict> => {
       flip += 1;
-      return flip % 2 === 1 ? { kind: 'route', agentId: 'b' } : { kind: 'route', agentId: 'a' };
+      return flip % 2 === 1
+        ? { action: 'transfer', targetAgentId: 'b' }
+        : { action: 'transfer', targetAgentId: 'a' };
     };
 
     const runtime = createRuntime({
@@ -91,7 +93,7 @@ describe('sticky cross-agent handoff', () => {
       defaultAgentId: 'a',
       defaultModel: stubModel,
       maxHandoffs: 1,
-      hostSelect,
+      hostClassify,
     });
 
     const driver: ChannelDriver = {

@@ -2,7 +2,6 @@ import { createRuntime, type HarnessConfig, type Runtime } from '@kuralle-agents
 import type { UIMessage } from 'ai';
 import { BridgeSessionStore } from './BridgeSessionStore.js';
 import { SqlExtractedValueStore } from './SqlExtractedValueStore.js';
-import { SqlFlowDefinitionsStore } from './SqlFlowDefinitionsStore.js';
 import { SqlRunStore } from './SqlRunStore.js';
 import { SqlSessionEventLog } from './SqlSessionEventLog.js';
 import type { SqlExecutor } from './types.js';
@@ -15,17 +14,18 @@ export async function createDurableRuntime(
   cfMessages?: UIMessage[],
 ): Promise<Runtime> {
   const runStore = config.runStore ?? new SqlRunStore(sql);
-  const runtime = createRuntime({
+  return createRuntime({
     ...config,
     runStore,
-    sessionStore: config.sessionStore ?? new BridgeSessionStore({
-      sqlExecutor: sql, sessionId, defaultAgentId: config.defaultAgentId,
-      ...(cfMessages ? { cfMessages } : { journal: runStore }),
-    }),
-    flowDefinitionsStore: config.flowDefinitionsStore ?? new SqlFlowDefinitionsStore(sql),
+    sessionStore:
+      config.sessionStore ??
+      new BridgeSessionStore({
+        sqlExecutor: sql,
+        sessionId,
+        defaultAgentId: config.defaultAgentId,
+        ...(cfMessages ? { cfMessages } : { journal: runStore }),
+      }),
     eventLog: config.eventLog ?? new SqlSessionEventLog(sql),
     extractedValueStore: config.extractedValueStore ?? new SqlExtractedValueStore(sql),
   });
-  await runtime.loadDynamicFlows({ agentId: config.defaultAgentId });
-  return runtime;
 }

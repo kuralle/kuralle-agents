@@ -20,7 +20,7 @@
  */
 import { openai } from '@ai-sdk/openai';
 import { createRuntime } from '../../../src/runtime/Runtime.js';
-import { defineAgent } from '../../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../../src/types/agentConfig.js';
 import { MemoryStore } from '../../../src/session/stores/MemoryStore.js';
 import { newSessionId } from '../../../src/runtime/openRun.js';
 import { InMemoryExtractedValueStore } from '../../../src/memory/extract/InMemoryExtractedValueStore.js';

@@ -179,7 +179,7 @@ async function setupRouter(overrides?: {
   const bindings: RuntimeBindings = {
     models,
     tools: new VersionedRegistry(),
-    flows: new VersionedRegistry(),
+    procedures: new VersionedRegistry(),
   };
   if (overrides?.withTool) {
     bindings.tools.register({ id: 'leak', version: '1.0.0', value: leakTool });

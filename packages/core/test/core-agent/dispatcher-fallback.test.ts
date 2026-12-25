@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
-import { reply, defineFlow } from '../../src/types/flow.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { hostLoop } from '../../src/runtime/hostLoop.js';
 import { classifyHostTarget } from '../../src/runtime/select.js';
 import { createRunContext } from '../../src/runtime/ctx.js';
@@ -119,67 +118,6 @@ describe('pure dispatcher classifier fallback', () => {
       reason: 'model-error',
       action: 'transfer',
       targetAgentId: 'billing',
-    });
-  });
-
-  it('falls back to the first declared flow route when route 1 targets a flow', async () => {
-    const end = reply({ id: 'end', instructions: 'done', next: () => ({ end: 'ok' }) });
-    const intake = defineFlow({
-      name: 'intake',
-      description: 'Collect intake details',
-      start: end,
-      nodes: [end],
-    });
-    const faq = defineFlow({
-      name: 'faq',
-      description: 'Answer FAQs',
-      start: end,
-      nodes: [end],
-    });
-    const model = mockV3GenerateObjectModel(async () => ({
-      object: {
-        action: 'enterFlow',
-        flowName: 'missing-flow',
-        agentId: null,
-        reason: 'guess',
-      },
-    }));
-    const agent = defineAgent({
-      id: 'router',
-      flows: [intake, faq],
-      routes: [
-        { flow: 'intake', when: 'start intake' },
-        { agent: 'support', when: 'general support' },
-        { agent: 'sales', when: 'sales inquiries' },
-      ],
-      routing: { model },
-      model: stubModel,
-    });
-
-    const parts: StreamPart[] = [];
-    const { runState } = await setupDurableHarness(
-      'dispatcher-fallback-flow',
-      'dispatcher-fallback-flow',
-    );
-    runState.messages = [{ role: 'user', content: 'help me' }];
-
-    const verdict = await classifyHostTarget({
-      agent,
-      run: runState,
-      model,
-      allowKeep: false,
-      emit: (part) => parts.push(part),
-    });
-
-    expect(verdict).toMatchObject({
-      action: 'enterFlow',
-      flowName: 'intake',
-      reason: 'classifier-fallback',
-    });
-    expect(classifierFallbackEvents(parts)[0]?.payload.data).toMatchObject({
-      reason: 'invalid-pick',
-      action: 'enterFlow',
-      flowName: 'intake',
     });
   });
 

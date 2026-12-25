@@ -1,5 +1,5 @@
 import type { LanguageModel } from 'ai';
-import type { Flow } from './flow.js';
+import type { ProcedureDefinition } from '../harness/procedure.js';
 import type { Route, RoutingPolicy } from './route.js';
 import type { Guardrails, Limits } from './guardrails.js';
 import type { AgentKnowledge, AgentMemory } from './grounding.js';
@@ -30,7 +30,6 @@ export interface AgentWorkspaceResolverContext {
   agentId: string;
 }
 
-/** Resolve a tenant/session-specific workspace at turn time. */
 export type AgentWorkspaceResolver = (
   context: AgentWorkspaceResolverContext,
 ) => AgentWorkspaceDefinition | Promise<AgentWorkspaceDefinition>;
@@ -47,19 +46,17 @@ export interface AgentConfig {
   description?: string;
   instructions?: Instructions;
   model?: LanguageModel;
-  /** Optional model for the control path (routing, decide, extraction), run at
-   *  temperature 0 for determinism. Defaults to `model` (the speaker) when unset.
-   *  Set this to pin control to a reliable provider independent of the speaker. */
+  /** Optional model for control-path tasks (routing, memory extraction, compaction). Defaults to `model`. */
   controlModel?: LanguageModel;
-  /** Durable, model-callable effect tools (exactly-once on replay). Wrap raw AI SDK tools with wrapAiSdkTool(). */
+  /** Durable, model-callable effect tools. */
   tools?: Record<string, AnyTool>;
-  /** Safe, always-available tools made model-visible in EVERY speaking node turn
-   *  (the agent "base layer") — e.g. a returns/FAQ knowledge-base
-   *  lookup the user might ask for mid-flow. This is an explicit allow-list:
-   *  NEVER put consequential/mutating tools here (they must stay flow-gated), and
-   *  they are not exposed during non-speaking collect extraction. */
+  /** Safe, always-available domain tools exposed on every turn. */
   globalTools?: Record<string, AnyTool>;
-  flows?: Flow[];
+  /**
+   * Guarded Procedures: Zod state schema + deterministic tool-boundary preconditions
+   * + concise SOP instructions. Projected into the volatile tail of ONE prompt-cached loop.
+   */
+  procedures?: ProcedureDefinition[];
   routes?: Route[];
   routing?: RoutingPolicy;
   agents?: AgentConfig[];
@@ -72,24 +69,9 @@ export interface AgentConfig {
   validate?: ValidationCapability[];
   /** Pre-turn refinement policies. Default: none. */
   refine?: RefinementCapability[];
-  /**
-   * Decides allow / ask / deny for every tool call this agent makes. Overrides the runtime
-   * policy. This is how a delegated worker becomes genuinely read-only: the restriction is
-   * enforced at the gate, not by hoping the model respects its instructions.
-   */
+  /** Decides allow / ask / deny for every tool call this agent makes. */
   policy?: Policy;
-  experimental?: {
-    /** Flow reply nodes: silo flow-transition control tools + deterministic evaluator.
-     *  Default ON when the agent declares `flows`; OFF for answering-only agents. Override explicitly to opt out. */
-    outOfBandControl?: boolean;
-  };
-  /** Portable workspace filesystem (or per-session resolver); auto-registers the durable `workspace` tool when set.
-   *  Defaults to read-only. `{ fs, readOnly: false }` lets trusted executor code write while the
-   *  model gets a read-only traversal surface; add `modelWritable: true` to expose write/edit/mv/rm
-   *  to the model as well. Filesystem/mount enforcement remains authoritative. */
   workspace?: AgentWorkspaceConfig;
-  /** Bundled procedural skills (Anthropic Agent Skill model): Level-1 name+description in prompt,
-   *  body via `load_skill`, resources via `read_skill_resource`. Scripts = `allowedTools` only. */
   skills?: SkillSource;
 }
 

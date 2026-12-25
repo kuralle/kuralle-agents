@@ -1,7 +1,4 @@
 import { describe, expect, it } from 'bun:test';
-import { z } from 'zod';
-import { collect, defineFlow, reply } from '../../src/types/flow.js';
-import { runFlow } from '../../src/flow/runFlow.js';
 import { executeModelToolCall } from '../../src/runtime/channels/executeModelTool.js';
 import { createRunContext } from '../../src/runtime/ctx.js';
 import {
@@ -29,15 +26,18 @@ describe('tool interim filler', () => {
     });
     const executor = new CoreToolExecutor({
       tools: { lookup: slow },
-      onInterim: (message) => { const id = crypto.randomUUID(); parts.push({ channel: 'client', type: 'text-start', payload: { id } }); parts.push({ channel: 'client', type: 'text-delta', payload: { id, delta: message } }); parts.push({ channel: 'client', type: 'text-end', payload: { id } }); },
+      onInterim: (message) => {
+        const id = crypto.randomUUID();
+        parts.push({ channel: 'client', type: 'text-start', payload: { id } });
+        parts.push({ channel: 'client', type: 'text-delta', payload: { id, delta: message } });
+        parts.push({ channel: 'client', type: 'text-end', payload: { id } });
+      },
     });
     const session = createMockSession({ id: 's1' });
 
     const result = await executor.execute({ name: 'lookup', args: {}, session });
     expect(result).toEqual({ found: true });
     expect(parts.some((p) => p.type === 'text-delta' && p.payload.delta === 'one sec…')).toBe(true);
-    const fillerIdx = parts.findIndex((p) => p.type === 'text-delta' && p.payload.delta === 'one sec…');
-    expect(fillerIdx).toBeGreaterThanOrEqual(0);
   });
 
   it('does not emit filler when interim is unset', async () => {
@@ -49,7 +49,12 @@ describe('tool interim filler', () => {
     });
     const executor = new CoreToolExecutor({
       tools: { ping: fast },
-      onInterim: (message) => { const id = crypto.randomUUID(); parts.push({ channel: 'client', type: 'text-start', payload: { id } }); parts.push({ channel: 'client', type: 'text-delta', payload: { id, delta: message } }); parts.push({ channel: 'client', type: 'text-end', payload: { id } }); },
+      onInterim: (message) => {
+        const id = crypto.randomUUID();
+        parts.push({ channel: 'client', type: 'text-start', payload: { id } });
+        parts.push({ channel: 'client', type: 'text-delta', payload: { id, delta: message } });
+        parts.push({ channel: 'client', type: 'text-end', payload: { id } });
+      },
     });
     const session = createMockSession({ id: 's1' });
 
@@ -164,87 +169,8 @@ describe('defineTool filler alias convergence', () => {
   });
 });
 
-describe('extraction telemetry', () => {
-  it('emits flow.extraction.submission and update from collect merge', async () => {
-    const replyNode = reply({
-      id: 'confirm',
-      instructions: 'Confirm.',
-      next: () => ({ end: 'done' }),
-    });
-    const collectNode = collect({
-      id: 'name',
-      schema: z.object({ name: z.string().min(1), email: z.string().optional() }),
-      required: ['name'],
-      onComplete: () => replyNode,
-    });
-    const flow = defineFlow({
-      name: 'telemetry-flow',
-      description: 'telemetry',
-      start: collectNode,
-      nodes: [collectNode, replyNode],
-    });
-
-    const parts: StreamPart[] = [];
-    const driver = {
-      async runExtraction() {
-        return {
-          text: 'ignored',
-          toolResults: [
-            {
-              name: 'submit_name_data',
-              args: { name: 'Riley', email: '' },
-              result: { name: 'Riley', email: '' },
-            },
-          ],
-        };
-      },
-      async runAgentTurn() {
-        return { text: '', toolResults: [] };
-      },
-      async awaitUser() {
-        return { type: 'message' as const, input: 'Riley here' };
-      },
-    };
-
-    const { session, runStore, runState } = await setupDurableHarness('ext-tel-sess', 'ext-tel-run');
-    runState.messages = [{ role: 'user', content: 'Riley here' }];
-    runState.activeFlow = flow.name;
-    runState.activeNode = collectNode.id;
-    const ctx = await createRunContext({
-      session,
-      runState,
-      runStore,
-      steps: [],
-      toolExecutor: new CoreToolExecutor({ tools: {} }),
-      model: {} as import('ai').LanguageModel,
-      emit: (part) => parts.push(part),
-    });
-
-    await runFlow(flow, runState, driver, ctx);
-
-    const submission = parts.find(
-      (p) => p.type === 'custom' && p.payload.name === 'flow.extraction.submission',
-    );
-    expect(submission).toBeDefined();
-    if (submission?.type === 'custom') {
-      const data = submission.payload.data as {
-        fieldsAccepted?: string[];
-        fieldsRejected?: string[];
-      };
-      expect(data.fieldsAccepted).toContain('name');
-      expect(data.fieldsRejected).toContain('email');
-    }
-
-    const update = parts.find((p) => p.type === 'custom' && p.payload.name === 'flow.extraction.update');
-    expect(update).toBeDefined();
-    if (update?.type === 'custom') {
-      const data = update.payload.data as { collected?: Record<string, unknown>; missing?: string[] };
-      expect(data.collected?.name).toBe('Riley');
-      expect(data.missing).toEqual([]);
-    }
-  });
-
-  it('attributes extraction node spans to the active agent', () => {
+describe('trace recorder node span attribution', () => {
+  it('attributes node spans to the active agent', () => {
     const recorder = new TraceRecorder({ sessionId: 'trace-extraction', agentId: 'intake' });
     recorder.record({ channel: 'internal', type: 'node-enter', payload: { nodeName: 'contact' } });
     recorder.record({ channel: 'internal', type: 'node-exit', payload: { nodeName: 'contact' } });

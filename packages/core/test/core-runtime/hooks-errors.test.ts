@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { markSessionOutcome } from '../../src/runtime/outcomeMarking.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';

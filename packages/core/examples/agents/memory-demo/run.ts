@@ -6,7 +6,7 @@
 
 import { openai } from '@ai-sdk/openai';
 import readline from 'readline';
-import { defineAgent } from '../../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../../src/types/agentConfig.js';
 import { createRuntime } from '../../../src/runtime/Runtime.js';
 import { factsExtractor } from '../../../src/memory/extract/builtin/factsExtractor.js';
 import { InMemoryExtractedValueStore } from '../../../src/memory/extract/InMemoryExtractedValueStore.js';

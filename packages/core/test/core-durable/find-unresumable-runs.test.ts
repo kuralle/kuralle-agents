@@ -56,63 +56,42 @@ describe('findUnresumableRuns', () => {
     expect(found[0]!.sessionId).toBe('s-approval');
   });
 
-  it('finds an in-flow run journaled under the old effect-key scheme', async () => {
-    const store = new MemoryStore();
-    await seed(store, 's-flow', (run) => {
-      run.activeFlow = 'checkout';
-      delete run.effectKeyVersion;
-    });
-
-    const found = await findUnresumableRuns(store);
-    expect(found).toHaveLength(1);
-    expect(found[0]!.reason).toBe('legacy-effect-keys');
-    expect(found[0]!.activeFlow).toBe('checkout');
-    // Names the blast radius: this many effects would re-run if forced through.
-    expect(found[0]!.recordedSteps).toBe(1);
-  });
-
   it('ignores runs that upgrade cleanly', async () => {
     const store = new MemoryStore();
-    // Current scheme, inside a flow.
     await seed(store, 's-ok', (run) => {
-      run.activeFlow = 'checkout';
       run.effectKeyVersion = EFFECT_KEY_VERSION;
     });
-    // Flow-name scheme (v1) — legacy-resumable after the digest bump.
-    await seed(store, 's-v1', (run) => {
-      run.activeFlow = 'checkout';
-      run.effectKeyVersion = 1;
-    });
-    // Old scheme but outside a flow — the key is unchanged there.
     await seed(store, 's-no-flow', (run) => {
       delete run.effectKeyVersion;
     });
-    // Old scheme, inside a flow, but nothing journaled — nothing to mis-key.
-    await seed(
-      store,
-      's-empty',
-      (run) => {
-        run.activeFlow = 'checkout';
-        delete run.effectKeyVersion;
-      },
-      false,
-    );
 
     expect(await findUnresumableRuns(store)).toEqual([]);
   });
 
   it('checks only the sessions asked for when given a subset', async () => {
     const store = new MemoryStore();
-    await seed(store, 's-flow', (run) => {
-      run.activeFlow = 'checkout';
-      delete run.effectKeyVersion;
+    await seed(store, 's-approval-1', (run) => {
+      run.status = 'paused';
+      run.effectKeyVersion = EFFECT_KEY_VERSION;
+      run.waitingFor = {
+        requestId: 'req-1',
+        signalName: '__approval',
+        kind: 'approval',
+        callsite: '0',
+      } as RunState['waitingFor'];
     });
-    await seed(store, 's-other', (run) => {
-      run.activeFlow = 'other';
-      delete run.effectKeyVersion;
+    await seed(store, 's-approval-2', (run) => {
+      run.status = 'paused';
+      run.effectKeyVersion = EFFECT_KEY_VERSION;
+      run.waitingFor = {
+        requestId: 'req-2',
+        signalName: '__approval',
+        kind: 'approval',
+        callsite: '0',
+      } as RunState['waitingFor'];
     });
 
-    const found = await findUnresumableRuns(store, { sessionIds: ['s-flow'] });
-    expect(found.map((r) => r.sessionId)).toEqual(['s-flow']);
+    const found = await findUnresumableRuns(store, { sessionIds: ['s-approval-1'] });
+    expect(found.map((r) => r.sessionId)).toEqual(['s-approval-1']);
   });
 });

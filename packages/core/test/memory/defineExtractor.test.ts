@@ -7,7 +7,7 @@ import {
   resolveExtractor,
   MAX_SLUG_LENGTH,
 } from '../../src/memory/extract/defineExtractor.js';
-import { defineAgent } from '../../src/authoring/index.js';
+import { defineAgent } from '../../src/index.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 
 describe('slugifyExtractorName', () => {

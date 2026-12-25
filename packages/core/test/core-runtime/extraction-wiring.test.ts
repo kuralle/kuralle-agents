@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { MockLanguageModelV3 } from 'ai/test';
 import { z } from 'zod';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { defineExtractor } from '../../src/memory/extract/defineExtractor.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { closeRun } from '../../src/runtime/closeRun.js';

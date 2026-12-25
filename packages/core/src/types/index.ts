@@ -56,23 +56,13 @@ export type {
   SkillResolverContext,
 } from './skills.js';
 export type { PackagedSkill, PackagedSkillFile } from '../skills/packagedSkill.js';
-export { reply, collect, action, decide, confirmGate, defineFlow } from './flow.js';
+export { defineProcedure } from '../harness/procedure.js';
 export type {
-  FlowState,
-  FlowStateBoundary,
-  Flow,
-  FlowNode,
-  NodeToolScope,
-  NodeGrounding,
-  Transition,
-  ReplyNode,
-  CollectNode,
-  CollectResolverSpec,
-  SlotSource,
-  ActionNode,
-  ConfirmGate,
-  DecideNode,
-} from './flow.js';
+  EffectClass,
+  GuardedAction,
+  ProcedureDefinition,
+  ProcedureRuntimeState,
+} from '../harness/procedure.js';
 export type {
   ChannelId,
   GoalStatus,

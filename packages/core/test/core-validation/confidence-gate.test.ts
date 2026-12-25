@@ -1,28 +1,22 @@
 import { describe, expect, it } from 'bun:test';
-import { z } from 'zod';
-import type { ValidationCapability, ValidateInput, ValidateDecision } from '../../src/capabilities/ValidationCapability.js';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
-import { reply, action, defineFlow } from '../../src/types/flow.js';
+import type { ValidationCapability, ValidateInput } from '../../src/capabilities/ValidationCapability.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { TextDriver } from '../../src/runtime/channels/TextDriver.js';
 import { createRunContext } from '../../src/runtime/ctx.js';
 import { resolveAgentPolicies } from '../../src/runtime/policies/resolvePolicies.js';
 import { applyPostTurnPolicies } from '../../src/runtime/policies/agentTurn.js';
-import { resolveReplyNode } from '../../src/flow/nodeBuilders.js';
-import { runFlow } from '../../src/flow/runFlow.js';
 import { CoreToolExecutor } from '../../src/tools/effect/index.js';
 import { setupDurableHarness, stubModel } from '../core-durable/helpers.js';
-import { SuspendError } from '../../src/runtime/durable/RunStore.js';
 import {
   buildAutoRetrieveProvider,
   buildKnowledgeProvider,
   runGatherPhase,
 } from '../../src/runtime/grounding/index.js';
 import { createInMemoryKnowledgeConfig } from '../../src/runtime/grounding/inMemoryKnowledge.js';
-import type { StreamPart } from '../../src/types/stream.js';
 import type { SourceRef } from '../../src/types/knowledge.js';
 import { mockV3StreamTextModel } from '../helpers/mockLanguageModelV3Results.js';
 
-describe('H6 confidence/grounding gate', () => {
+describe('H6 validation & grounding gate', () => {
   it('reachable: agent validate policies are wired and validate() is called post-turn', async () => {
     const calls: ValidateInput[] = [];
     const policy: ValidationCapability = {
@@ -51,15 +45,13 @@ describe('H6 confidence/grounding gate', () => {
       emit: () => {},
     });
 
-    const node = reply({ id: 'r', instructions: 'Reply' });
-    const driver = new TextDriver();
-    await driver.runAgentTurn(resolveReplyNode(node, runState.state), ctx);
+    await new TextDriver().runAgentTurn({ node: { id: 'r', instructions: 'Reply' }, prompt: 'Reply', tools: {} }, ctx);
 
     expect(calls).toHaveLength(1);
     expect(calls[0]?.assistantOutput).toBe('model claims order placed');
   });
 
-  it('block → reroute: blocked text is safe, model text is not emitted, recover ends flow', async () => {
+  it('block: blocked text is replaced with safe message and model text is never emitted', async () => {
     const policy: ValidationCapability = {
       name: 'block-hallucination',
       async validate() {
@@ -72,21 +64,7 @@ describe('H6 confidence/grounding gate', () => {
       },
     };
 
-    const lowNode = reply({ id: 'low', instructions: 'low', next: () => ({ end: 'low-path' }) });
-    const main = reply({
-      id: 'main',
-      instructions: 'main',
-      next: () => lowNode,
-    });
-    const flow = defineFlow({
-      name: 'block-flow',
-      description: 'block',
-      start: main,
-      nodes: [main, lowNode],
-    });
-
     const emitted: string[] = [];
-    const driver = new TextDriver();
     const { session, runStore, runState } = await setupDurableHarness('h6-block', 'h6-block-run');
     runState.messages = [{ role: 'user', content: 'place order' }];
     const ctx = await createRunContext({
@@ -104,8 +82,8 @@ describe('H6 confidence/grounding gate', () => {
       },
     });
 
-    const result = await runFlow(flow, runState, driver, ctx);
-    expect(result).toEqual({ kind: 'ended', reason: 'ungrounded claim' });
+    const turn = await new TextDriver().runAgentTurn({ node: { id: 'main', instructions: 'main' }, prompt: 'main', tools: {} }, ctx);
+    expect(turn.text).toBe('I cannot confirm that yet.');
     expect(emitted.join('')).toBe('I cannot confirm that yet.');
     expect(emitted.join('')).not.toContain('order has been placed');
   });
@@ -144,124 +122,14 @@ describe('H6 confidence/grounding gate', () => {
     const gather = await runGatherPhase(ctx);
     expect(gather.citations?.length).toBeGreaterThan(0);
 
-    const node = reply({ id: 'r', instructions: 'Use knowledge' });
-    const driver = new TextDriver();
-    await driver.runAgentTurn(resolveReplyNode(node, runState.state), ctx);
+    await new TextDriver().runAgentTurn({ node: { id: 'r', instructions: 'Use knowledge' }, prompt: 'Use knowledge', tools: {} }, ctx);
 
     expect(received.length).toBeGreaterThan(0);
     expect(received.some((c) => c.id === 'returns-doc')).toBe(true);
   });
 
-  it('confidenceGate: low confidence routes onLow; high confidence uses node.next', async () => {
-    const disambiguate = reply({ id: 'disambiguate', instructions: 'clarify', next: () => ({ end: 'clarified' }) });
-    const main = reply({
-      id: 'main',
-      instructions: 'main',
-      confidenceGate: { min: 0.7, onLow: disambiguate },
-      next: () => ({ end: 'normal' }),
-    });
-    const flow = defineFlow({
-      name: 'gate-flow',
-      description: 'gate',
-      start: main,
-      nodes: [main, disambiguate],
-    });
-
-    const lowPolicy: ValidationCapability = {
-      name: 'low-conf',
-      async validate() {
-        return { decision: 'continue', confidence: 0.3, rationale: 'uncertain' };
-      },
-    };
-    const highPolicy: ValidationCapability = {
-      name: 'high-conf',
-      async validate() {
-        return { decision: 'continue', confidence: 0.9, rationale: 'certain' };
-      },
-    };
-
-    const driver = new TextDriver();
-    const runLow = async () => {
-      const { session, runStore, runState } = await setupDurableHarness('h6-low', 'h6-low-run');
-      runState.messages = [{ role: 'user', content: 'help' }];
-      const ctx = await createRunContext({
-        session,
-        runState,
-        runStore,
-        steps: [],
-        toolExecutor: new CoreToolExecutor({ tools: {} }),
-        model: mockV3StreamTextModel('maybe answer'),
-        validationPolicies: [lowPolicy],
-        emit: () => {},
-      });
-      return runFlow(flow, runState, driver, ctx);
-    };
-
-    const runHigh = async () => {
-      const { session, runStore, runState } = await setupDurableHarness('h6-high', 'h6-high-run');
-      runState.messages = [{ role: 'user', content: 'help' }];
-      const ctx = await createRunContext({
-        session,
-        runState,
-        runStore,
-        steps: [],
-        toolExecutor: new CoreToolExecutor({ tools: {} }),
-        model: mockV3StreamTextModel('maybe answer'),
-        validationPolicies: [highPolicy],
-        emit: () => {},
-      });
-      return runFlow(flow, runState, driver, ctx);
-    };
-
-    expect(await runLow()).toEqual({ kind: 'ended', reason: 'clarified' });
-    expect(await runHigh()).toEqual({ kind: 'ended', reason: 'normal' });
-  });
-
-  it('escalate decision → human handoff via __escalate', async () => {
-    const policy: ValidationCapability = {
-      name: 'escalate-policy',
-      async validate() {
-        return {
-          decision: 'escalate',
-          confidence: 0.2,
-          rationale: 'needs human review',
-          escalationReason: 'low-confidence',
-        };
-      },
-    };
-
-    const main = reply({ id: 'main', instructions: 'main', next: () => ({ end: 'should-not-reach' }) });
-    const flow = defineFlow({
-      name: 'esc-flow',
-      description: 'esc',
-      start: main,
-      nodes: [main],
-    });
-
-    const driver = new TextDriver();
-    const { session, runStore, runState } = await setupDurableHarness('h6-esc', 'h6-esc-run');
-    runState.messages = [{ role: 'user', content: 'refund' }];
-    const ctx = await createRunContext({
-      session,
-      runState,
-      runStore,
-      steps: [],
-      toolExecutor: new CoreToolExecutor({ tools: {} }),
-      model: mockV3StreamTextModel('I will process a refund now.'),
-      validationPolicies: [policy],
-      emit: () => {},
-    });
-
-    await expect(runFlow(flow, runState, driver, ctx)).rejects.toBeInstanceOf(SuspendError);
-
-    const paused = await runStore.getRunState(runState.runId);
-    expect(paused?.status).toBe('paused');
-    expect(paused?.waitingFor?.signalName).toBe('__escalate');
-  });
-
-  it('parity: no validate/confidenceGate behaves like baseline (model text emitted)', async () => {
+  it('parity: no validate behaves like baseline (model text emitted)', async () => {
     const modelText = 'plain answer without gate';
-
     const emitted: string[] = [];
     const { session, runStore, runState } = await setupDurableHarness('h6-parity', 'h6-parity-run');
     runState.messages = [{ role: 'user', content: 'hi' }];
@@ -279,18 +147,8 @@ describe('H6 confidence/grounding gate', () => {
       },
     });
 
-    const node = reply({ id: 'r', instructions: 'Reply', next: () => ({ end: 'done' }) });
-    const flow = defineFlow({
-      name: 'parity-flow',
-      description: 'parity',
-      start: node,
-      nodes: [node],
-    });
-
-    const driver = new TextDriver();
-    const result = await runFlow(flow, runState, driver, ctx);
-
-    expect(result).toEqual({ kind: 'ended', reason: 'done' });
+    const turn = await new TextDriver().runAgentTurn({ node: { id: 'r', instructions: 'Reply' }, prompt: 'Reply', tools: {} }, ctx);
+    expect(turn.text).toBe(modelText);
     expect(emitted).toEqual([modelText]);
 
     const post = await applyPostTurnPolicies(ctx, modelText, []);

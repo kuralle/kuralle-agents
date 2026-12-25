@@ -1,6 +1,5 @@
 import { UncertainEffectError } from '../tools/effect/errors.js';
 import { admitInput, announceInputBlock } from './policies/agentTurn.js';
-import { randomUUID } from 'node:crypto';
 import type { LanguageModel, ModelMessage, TelemetryOptions, TranscriptionModel } from 'ai';
 import type { UserInputContent } from './userInput.js';
 import type { Session } from '../types/session.js';
@@ -21,7 +20,6 @@ import type { DeploymentTraceContext } from '../types/trace.js';
 import { MemoryStore } from '../session/stores/MemoryStore.js';
 import { TextDriver } from './channels/TextDriver.js';
 import { contextFromSnapshot } from './ctx.js';
-import type { FlowGateJudgeProvider } from '../flow/evaluateGates.js';
 import { createEventBus, createTurnHandle } from '../events/TurnHandle.js';
 import { scrubSecrets } from '../events/scrubSecrets.js';
 import { CoreToolExecutor } from '../tools/effect/index.js';
@@ -32,33 +30,10 @@ import { readResolvedSkillsCache, mergeResolvedSkills } from '../skills/resolved
 import { hostLoop, type HostLoopResult } from './hostLoop.js';
 import { isHandoffOscillating } from './handoffOscillation.js';
 import { applyHandoffContinuation } from './handoffContinuation.js';
-import { isDegradableRuntimeError } from '../flow/degradableErrors.js';
-import { SAFE_DEGRADED_MESSAGE } from '../flow/degrade.js';
-
-import type { classifyHostTarget, selectHostTarget } from './select.js';
-import type { AuthoringFlowDefinition } from '../flows/definition/authoring.js';
-import type { FlowDefinitionsStore } from '../flows/definition/store.js';
-import type { NlPredicateProvider } from '../flows/authoring/compileNlPredicate.js';
-import {
-  FLOW_CATALOG_NOTE_TAG,
-  LiveFlowCatalog,
-  applyFlowCatalogAnnouncement,
-  findFlowByName,
-  rebaselineFlowCatalogAnnouncement,
-} from '../flows/liveFlowCatalog.js';
-import {
-  agentToolSurface,
-  loadDynamicFlowsIntoCatalog,
-  registerDynamicFlowBundle,
-} from '../flows/addDynamicFlows.js';
-import { adaptHostSelect } from './hostClassifyAdapter.js';
-import { openRun, resolveRunStore, resolveTargetRunId, mintRunId, type OpenRunResult } from './openRun.js';
-import { assertParkedFlowDigest } from './durable/flowPin.js';
-
-function resolveOutOfBandControl(agent: AgentConfig): boolean {
-  const hasFlows = (agent.flows?.length ?? 0) > 0;
-  return agent.experimental?.outOfBandControl ?? hasFlows;
-}
+import { isDegradableRuntimeError, SAFE_DEGRADED_MESSAGE } from './degrade.js';
+import type { classifyHostTarget } from './select.js';
+import { openRun, resolveRunStore, resolveTargetRunId, type OpenRunResult } from './openRun.js';
+import { buildProcedureTools, renderProcedureCatalog } from '../harness/procedure.js';
 import { closeRun } from './closeRun.js';
 import type { RunStore } from './durable/RunStore.js';
 import { loadRecordedSteps } from './durable/replay.js';
@@ -116,9 +91,6 @@ import {
   skillRestrictionPolicy,
   type SkillActivation,
 } from '../skills/skillActivation.js';
-import { currentFlowState } from '../flow/flowState.js';
-import { buildNodeTools } from '../flow/nodeBuilders.js';
-import { rawToolsFromSet } from '../tools/effect/defineTool.js';
 import { withInternalState, readInternalState } from './internalRunState.js';
 /**
  * What the user is told when the run hands off to a human and the app has not configured an
@@ -157,8 +129,6 @@ export interface HarnessConfig {
   terminalHandoffTargets?: string[];
   hooks?: Hooks;
   hostClassify?: typeof classifyHostTarget;
-  /** @deprecated Use hostClassify — test injection adapter for HostSelection stubs. */
-  hostSelect?: typeof selectHostTarget;
   tools?: Record<string, AnyTool>;
   knowledge?: KnowledgeProviderConfig;
   /** Default store for `agent.memory.workingMemory` when `workingMemory.store` is omitted. */
@@ -207,31 +177,11 @@ export interface HarnessConfig {
    * Omitted, tools honour `needsApproval` exactly as before.
    */
   policy?: Policy;
-  /**
-   * Structured judge for flow `gates` of kind `judge`. Absent provider is an
-   * execution error (always blocking, even when the gate is declared advisory).
-   */
-  flowGateJudge?: FlowGateJudgeProvider | LanguageModel;
   /** Read-only observability, configured independently from durable session state. */
   tracing?: TracingConfig;
-  /**
-   * Opt-in AI SDK OpenTelemetry (`@ai-sdk/otel`). Omitted or disabled: Kuralle does
-   * not register an integration and model calls emit no SDK spans. Enabled: registers
-   * once at runtime construction and passes `recordInputs` / `recordOutputs` to every model call.
-   */
   aiSdkTelemetry?: AiSdkTelemetryConfig | boolean;
-  /**
-   * Durable run journal. When omitted, each session uses `SessionRunStore` over
-   * `sessionStore`. A shared adapter (e.g. `PostgresRunStore`) is used as-is.
-   */
   runStore?: RunStore;
-  /** Session-scoped event log for replay and cross-client attach. Omitted: live stream only. */
   eventLog?: SessionEventLog;
-  /**
-   * Default versioned store for `addDynamicFlows` / `loadDynamicFlows` when the
-   * call does not pass `store`. Live registration still works without one.
-   */
-  flowDefinitionsStore?: FlowDefinitionsStore;
 }
 
 export interface RunOptions {
@@ -261,17 +211,7 @@ export interface RunOptions {
    * fail closed. Omit to open the session's conversation run.
    */
   runId?: string;
-  /**
-   * When omitted, opens the session's conversation run. `'flow'` mints a new
-   * headless flow run (server-side id). Caller-supplied `runId` is resume-only
-   * and wins over this field.
-   */
   kind?: RunKind;
-  /**
-   * Creation-only with `kind: 'flow'`. Sets `activeFlow` on the minted run.
-   * Ignored on resume.
-   */
-  flowName?: string;
   signalDelivery?: SignalDelivery;
   /** Stable key for this inbound user message; duplicate webhook retries are ignored (H2). */
   idempotencyKey?: string;
@@ -288,8 +228,6 @@ export interface RunHandle {
   kind: RunKind;
   status: RunState['status'];
   activeAgentId: string;
-  activeFlow?: string;
-  activeNode?: string;
   waitingFor?: InterruptRequest;
   createdAt: number;
   updatedAt: number;
@@ -310,16 +248,11 @@ export class Runtime {
   private readonly pendingExtractions = new Set<Promise<void>>();
   private readonly extractedValueStore: ExtractedValueStore;
   private readonly runStoreOverride?: RunStore;
-  private readonly leaseHolder = randomUUID();
-  private readonly flowCatalogs = new Map<string, LiveFlowCatalog>();
-  private readonly flowCatalogMutex = new SessionMutex();
+  private readonly leaseHolder = globalThis.crypto.randomUUID();
 
   constructor(private readonly config: HarnessConfig) {
     this.coordinator = config.coordinator ?? new TurnCoordinator();
     this.agentsById = indexAgents(config.agents);
-    for (const agent of this.agentsById.values()) {
-      this.flowCatalogs.set(agent.id, new LiveFlowCatalog(agent.flows ?? []));
-    }
     // Defence in depth: `defineAgent` validates `memory.extract` for callers that use it, but
     // the runtime also accepts raw `AgentConfig` literals (e.g. from a deployment binder) that
     // never went through `defineAgent` — validate again here so those configs fail fast too.
@@ -355,7 +288,7 @@ export class Runtime {
     if (opts.wake && opts.input !== undefined) {
       throw new Error('RunOptions.wake and RunOptions.input are mutually exclusive');
     }
-    const sessionId = opts.sessionId || randomUUID();
+    const sessionId = opts.sessionId || globalThis.crypto.randomUUID();
     const recorder = this.shouldTrace(sessionId, opts.input)
       ? new TraceRecorder({
           sessionId,
@@ -458,12 +391,17 @@ export class Runtime {
         recorder?.recordSkillSnapshot(opened.agent.id, openingSurface.skillContentHash);
       }
 
+      const freshRunState = opened.runState;
+      const openingProcedures = opened.agent.procedures ?? [];
+      const openingProcedureTools = openingProcedures.length
+        ? buildProcedureTools(openingProcedures, () => freshRunState.state)
+        : {};
       const toolExecutor = new CoreToolExecutor({
-        tools: openingSurface.executorTools,
+        tools: { ...openingSurface.executorTools, ...openingProcedureTools },
         enforcer: policies.enforcer,
         agentId: opened.agent.id,
         onInterim: (message) => {
-          const id = crypto.randomUUID();
+          const id = globalThis.crypto.randomUUID();
           emit({ channel: 'client', type: 'text-start', payload: { id } });
           emit({ channel: 'client', type: 'text-delta', payload: { id, delta: message } });
           emit({ channel: 'client', type: 'text-end', payload: { id } });
@@ -476,7 +414,6 @@ export class Runtime {
           });
         },
       });
-      const freshRunState = opened.runState;
       const steps = opened.newRun ? [] : await loadRecordedSteps(opened.runStore, freshRunState.runId);
       // Persist a freshly-resolved SkillResolver snapshot immediately (not deferred to some
       // later save in the turn) so "once per session" holds even for a turn that never hits
@@ -544,7 +481,6 @@ export class Runtime {
         toolExecutor,
         model,
         controlModel: opened.agent.controlModel ?? model,
-        turnInput: opened.turnInput,
         abortSignal: abortController.signal,
         emit,
         validationPolicies: policies.validationPolicies,
@@ -557,57 +493,28 @@ export class Runtime {
         fs: openingSurface.resolvedWorkspace?.fs,
         getSkill: openingSurface.getSkill,
         signalDelivery: opts.signalDelivery,
-        flowGateJudge: this.config.flowGateJudge,
         telemetry: this.telemetry,
       });
 
-      // Session retrieval cache (G6): created once per run, persists across
-      // in-session handoffs (runCtx survives the handoff branch). RAG-only —
-      // a knowledge-less runtime leaves it undefined.
       runCtx.retrievalCache = knowledgeProvider?.createSessionCache();
-
-      // Agent base layer: composed into every node turn by the drivers.
       runCtx.baseInstructions = opened.agent.instructions;
       runCtx.globalTools = openingSurface.globalTools;
       runCtx.agentTools = opened.agent.tools ?? {};
+      runCtx.procedures = openingProcedures;
+      runCtx.procedureTools = openingProcedureTools;
+      runCtx.procedureCatalog = renderProcedureCatalog(openingProcedures) || undefined;
       let activeAgent = opened.agent;
-      runCtx.outOfBandControl = resolveOutOfBandControl(activeAgent);
       runCtx.skillPrompt = openingSurface.skillPrompt;
-      // Restore the live catalog from the persisted run state so a resumed or replayed run
-      // keeps the skills it added, the ones it withdrew, and the snapshot of what it already
-      // announced — without re-narrating a committed change or re-resolving a withdrawn skill.
       restoreLiveSkillCatalog(openingSurface.skillCatalog, freshRunState.state);
-      const openingFlowCatalog = this.flowCatalogs.get(opened.agent.id);
-      if (
-        openingFlowCatalog &&
-        applyFlowCatalogAnnouncement(openingFlowCatalog, opened.agent.id, freshRunState)
-      ) {
-        freshRunState.updatedAt = Date.now();
-        await opened.runStore.putRunState(freshRunState);
-      }
       runCtx.workingMemoryPrompt = appendGoalsPrompt(
         openingSurface.workingMemoryPrompt,
         opened.session.workingMemory,
       );
       runCtx.workingMemoryTools = openingSurface.workingMemoryTools;
 
-      if (
-        freshRunState.waitingFor &&
-        freshRunState.activeFlow &&
-        freshRunState.flowDigest
-      ) {
-        const parkedFlow = findFlowByName(activeAgent, freshRunState.activeFlow);
-        if (!parkedFlow) {
-          throw new Error(
-            `Active flow "${freshRunState.activeFlow}" not found on agent "${activeAgent.id}"`,
-          );
-        }
-        await assertParkedFlowDigest(freshRunState, parkedFlow);
-      }
-
       let blocked = opened.blocked;
       if (!blocked) {
-        await runCtx.resumePendingInterrupt(resolvePendingApprovalTool(activeAgent, runCtx.runState));
+        await runCtx.resumePendingInterrupt();
       }
 
       await runHookSafely('onStart', () => this.hooks?.onStart?.(runCtx));
@@ -653,9 +560,7 @@ export class Runtime {
               run: runCtx.runState,
               driver,
               ctx: runCtx,
-              classify:
-                this.config.hostClassify ??
-                (this.config.hostSelect ? adaptHostSelect(this.config.hostSelect) : undefined),
+              classify: this.config.hostClassify,
             });
           } catch (error) {
             if (!overflowRetried && this.config.compaction && isContextOverflowError(error)) {
@@ -776,21 +681,13 @@ export class Runtime {
             }
 
             runCtx.runState.activeAgentId = loopResult.to;
-            activeAgent = this.liveAgent(target);
-            if (opened.turnInput) {
+            activeAgent = target;
+            if (opened.hasInput) {
               blocked = await admitInput(target, runCtx.session, runCtx.runState.messages, runCtx.abortSignal, runCtx.telemetry);
               if (blocked) {
                 announceInputBlock(runCtx, blocked);
                 break;
               }
-            }
-            const targetFlowCatalog = this.flowCatalogs.get(target.id);
-            if (
-              targetFlowCatalog &&
-              applyFlowCatalogAnnouncement(targetFlowCatalog, target.id, runCtx.runState)
-            ) {
-              runCtx.runState.updatedAt = Date.now();
-              await runCtx.runStore.putRunState(runCtx.runState);
             }
             const targetSurface = await buildAgentToolSurface(target, opened.session, {
               configTools: this.config.tools,
@@ -850,9 +747,15 @@ export class Runtime {
             if (target.instructions && runCtx.baseInstructions !== target.instructions) {
               activeAgent = { ...activeAgent, instructions: runCtx.baseInstructions };
             }
+            const targetProcedures = target.procedures ?? [];
+            const targetProcedureTools = targetProcedures.length
+              ? buildProcedureTools(targetProcedures, () => runCtx.runState.state)
+              : {};
+            runCtx.procedures = targetProcedures;
+            runCtx.procedureTools = targetProcedureTools;
+            runCtx.procedureCatalog = renderProcedureCatalog(targetProcedures) || undefined;
             runCtx.model = targetModel;
             runCtx.controlModel = target.controlModel ?? targetModel;
-            runCtx.outOfBandControl = resolveOutOfBandControl(activeAgent);
             runCtx.limits = targetPolicies.limits;
             runCtx.validationPolicies = targetPolicies.validationPolicies;
             runCtx.outputProcessors = targetPolicies.outputProcessors;
@@ -861,11 +764,11 @@ export class Runtime {
               target.policy ?? this.config.policy ?? needsApprovalPolicy,
             );
             runCtx.toolExecutor = new CoreToolExecutor({
-              tools: targetSurface.executorTools,
+              tools: { ...targetSurface.executorTools, ...targetProcedureTools },
               enforcer: targetPolicies.enforcer,
               agentId: target.id,
               onInterim: (message) => {
-                const id = crypto.randomUUID();
+                const id = globalThis.crypto.randomUUID();
                 emit({ channel: 'client', type: 'text-start', payload: { id } });
                 emit({
                   channel: 'client',
@@ -963,7 +866,6 @@ export class Runtime {
           ctx: runCtx,
           terminalOutcome,
           outcomeReason: loopResult.kind === 'ended' ? loopResult.reason : undefined,
-          outcomeGates: runCtx.runState.verification?.verdicts,
           extraction:
             !abortController.signal.aborted && !blocked && extractionConfig && extractors?.length && extractionModel
               ? {
@@ -1030,12 +932,7 @@ export class Runtime {
         : undefined;
       try {
         abortController.signal.throwIfAborted();
-        const opened = await openRun({
-          get: id => {
-            const agent = this.agentsById.get(id);
-            return agent && this.liveAgent(agent);
-          },
-        }, {
+        const opened = await openRun(this.agentsById, {
           sessionId,
           userId: opts.userId,
           input: opts.input,
@@ -1054,8 +951,6 @@ export class Runtime {
           runStore: this.runStoreOverride,
           runId: addressedRunId ?? opts.runId,
           kind: opts.kind,
-          flowName: opts.flowName,
-          mint: opts.kind === 'flow' ? () => mintRunId() : undefined,
           leaseHolder: this.leaseHolder,
           abortSignal: abortController.signal,
         });
@@ -1156,102 +1051,6 @@ export class Runtime {
 
   getRunStore(sessionId = ''): RunStore {
     return resolveRunStore(this.sessionStore, sessionId, this.runStoreOverride);
-  }
-
-  /**
-   * Atomically register a bundle of stored flow definitions on a live agent.
-   *
-   * Persistence is not transactional across rows. On failure the in-memory
-   * catalog rolls back this bundle's registrations; members that already
-   * persisted are best-effort archived so a later `loadDynamicFlows` does not
-   * resurrect them.
-   *
-   * Reusing an existing dynamic name is rejected unless `replace: true`.
-   */
-  async addDynamicFlows(
-    defs: readonly AuthoringFlowDefinition[],
-    opts: {
-      agentId: string;
-      store?: FlowDefinitionsStore;
-      replace?: boolean;
-      compiler?: NlPredicateProvider | LanguageModel;
-    },
-  ): Promise<void> {
-    return this.withFlowCatalogLock(opts.agentId, async () => {
-      const agent = this.requireAgent(opts.agentId);
-      const tools = agentToolSurface(agent, this.config.tools);
-      await registerDynamicFlowBundle({
-        defs,
-        catalog: this.catalogFor(agent),
-        tools: tools.lookup,
-        toolIndex: tools.index,
-        store: opts.store ?? this.config.flowDefinitionsStore,
-        replace: opts.replace,
-        compiler: opts.compiler ?? agent.model,
-      });
-    });
-  }
-
-  /**
-   * Drop a dynamic flow from this runtime's live catalog.
-   *
-   * The store row stays active; a later `loadDynamicFlows` (including boot)
-   * will reload it unless the caller archives the name first.
-   */
-  async removeDynamicFlow(name: string, opts: { agentId: string }): Promise<boolean> {
-    return this.withFlowCatalogLock(opts.agentId, () =>
-      this.catalogFor(this.requireAgent(opts.agentId)).remove(name),
-    );
-  }
-
-  /**
-   * Load `status: 'active'` versions onto the agent's live catalog. Per-row
-   * failures are logged and skipped so one corrupt definition cannot sink boot.
-   */
-  async loadDynamicFlows(opts: { agentId: string; store?: FlowDefinitionsStore }): Promise<void> {
-    return this.withFlowCatalogLock(opts.agentId, async () => {
-      const store = opts.store ?? this.config.flowDefinitionsStore;
-      if (!store) {
-        throw new Error('loadDynamicFlows requires a FlowDefinitionsStore');
-      }
-      const agent = this.requireAgent(opts.agentId);
-      const tools = agentToolSurface(agent, this.config.tools);
-      await loadDynamicFlowsIntoCatalog({
-        catalog: this.catalogFor(agent),
-        store,
-        tools: tools.lookup,
-        toolIndex: tools.index,
-      });
-    });
-  }
-
-  private async withFlowCatalogLock<T>(agentId: string, fn: () => T | Promise<T>): Promise<T> {
-    const release = await this.flowCatalogMutex.acquire(agentId);
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
-  }
-
-  private requireAgent(agentId: string): AgentConfig {
-    const agent = this.agentsById.get(agentId);
-    if (!agent) {
-      throw new Error(`Unknown agent "${agentId}"`);
-    }
-    return agent;
-  }
-
-  private catalogFor(agent: AgentConfig): LiveFlowCatalog {
-    const existing = this.flowCatalogs.get(agent.id);
-    if (existing) return existing;
-    const created = new LiveFlowCatalog(agent.flows ?? []);
-    this.flowCatalogs.set(agent.id, created);
-    return created;
-  }
-
-  private liveAgent(agent: AgentConfig): AgentConfig {
-    return this.catalogFor(agent).overlay(agent);
   }
 
   /** Resolves once every in-flight background extraction has settled. */
@@ -1427,12 +1226,6 @@ export class Runtime {
       removeSystemNote(runCtx.runState, SKILL_CATALOG_NOTE_TAG);
     }
 
-    const flowCatalog = this.flowCatalogs.get(agent.id);
-    if (flowCatalog) {
-      rebaselineFlowCatalogAnnouncement(flowCatalog, agent.id, runCtx.runState);
-      removeSystemNote(runCtx.runState, FLOW_CATALOG_NOTE_TAG);
-    }
-
     runCtx.runState.updatedAt = Date.now();
     await runCtx.runStore.putRunState(runCtx.runState);
 
@@ -1496,8 +1289,6 @@ export class Runtime {
       kind: runKind(runState),
       status: runState.status,
       activeAgentId: runState.activeAgentId,
-      activeFlow: runState.activeFlow,
-      activeNode: runState.activeNode,
       waitingFor: runState.waitingFor,
       createdAt: runState.createdAt,
       updatedAt: runState.updatedAt,
@@ -1616,10 +1407,6 @@ export class Runtime {
     );
     runState.status = 'idle';
     runState.waitingFor = undefined;
-    runState.activeFlow = undefined;
-    runState.activeNode = undefined;
-    runState.flowDigest = undefined;
-    runState.flowRef = undefined;
     delete runState.state[ESCALATION_NOTIFIED_KEY];
     runState.updatedAt = Date.now();
     await runStore.putRunState(runState);
@@ -1662,16 +1449,4 @@ function appendGoalsPrompt(
     return workingMemoryPrompt;
   }
   return [workingMemoryPrompt, goalsPrompt].filter((part) => part && part.trim()).join('\n\n');
-}
-
-function resolvePendingApprovalTool(
-  agent: AgentConfig,
-  runState: RunState,
-): AnyTool | undefined {
-  const operation = runState.waitingFor?.operation;
-  if (!operation || !runState.activeFlow || !runState.activeNode) return undefined;
-  const flow = findFlowByName(agent, runState.activeFlow);
-  const node = flow?.nodes.find((candidate) => candidate.id === runState.activeNode);
-  if (node?.kind !== 'reply') return undefined;
-  return rawToolsFromSet(buildNodeTools(node, currentFlowState(runState)))?.[operation.toolName];
 }

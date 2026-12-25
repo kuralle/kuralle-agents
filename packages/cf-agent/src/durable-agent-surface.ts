@@ -9,8 +9,10 @@ export interface DurableObjectAgentSurface<Env = unknown, State = unknown> {
     id: { toString(): string };
     storage: {
       sql: DurableSqlStorage;
+      transactionSync?: <T>(fn: () => T) => T;
     };
   };
+  stash?: (data: unknown) => void;
   readonly env: Env;
   readonly state: State;
   readonly messages: UIMessage[];

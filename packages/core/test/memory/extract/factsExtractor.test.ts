@@ -4,7 +4,7 @@ import { InMemoryExtractedValueStore } from '../../../src/memory/extract/InMemor
 import { runExtractors } from '../../../src/memory/extract/runExtractors.js';
 import { preloadMemoryContext } from '../../../src/memory/preloadMemory.js';
 import { buildMemoryService } from '../../../src/runtime/grounding/memory.js';
-import { defineAgent } from '../../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../../src/types/agentConfig.js';
 import { createRunContext } from '../../../src/runtime/ctx.js';
 import { CoreToolExecutor } from '../../../src/tools/effect/index.js';
 import { setupDurableHarness, stubModel } from '../../core-durable/helpers.js';

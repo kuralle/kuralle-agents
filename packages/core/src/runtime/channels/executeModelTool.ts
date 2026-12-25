@@ -3,7 +3,7 @@ import type { JSONValue } from 'ai';
 import type { TurnControl } from '../../types/channel.js';
 import type { RunContext } from '../../types/run-context.js';
 import type { AnyTool } from '../../types/effectTool.js';
-import { classifyControl } from '../../flow/classifyControl.js';
+import { classifyControl } from '../systemPrompt.js';
 import { toolDeniedResult, toolErrorResult } from '../../tools/controlResults.js';
 import { idempotencyKey, logicalRunId } from '../durable/idempotency.js';
 import { findStepByKey } from '../durable/replay.js';
@@ -272,9 +272,15 @@ export async function dispatchModelToolCalls(
     if (suspended !== undefined) throw suspended;
   };
 
-  for (let cursor = 0; cursor < toolCalls.length;) {
+  // Execute `*__update` procedure state mutations before actions/reads when emitted in the same response.
+  const ordered = [
+    ...toolCalls.filter((c) => c.toolName.endsWith('__update')),
+    ...toolCalls.filter((c) => !c.toolName.endsWith('__update')),
+  ];
+
+  for (let cursor = 0; cursor < ordered.length;) {
     ctx.abortSignal?.throwIfAborted();
-    const call = toolCalls[cursor]!;
+    const call = ordered[cursor]!;
     if (!isParallelSafeTool(resolveToolDef(call.toolName, localTools, ctx), call.input)) {
       const signal = await runOne(call);
       if (signal !== undefined) throw signal;
@@ -284,13 +290,13 @@ export async function dispatchModelToolCalls(
 
     const parallel: ModelToolCall[] = [];
     while (
-      cursor < toolCalls.length &&
+      cursor < ordered.length &&
       isParallelSafeTool(
-        resolveToolDef(toolCalls[cursor]!.toolName, localTools, ctx),
-        toolCalls[cursor]!.input,
+        resolveToolDef(ordered[cursor]!.toolName, localTools, ctx),
+        ordered[cursor]!.input,
       )
     ) {
-      parallel.push(toolCalls[cursor]!);
+      parallel.push(ordered[cursor]!);
       cursor += 1;
     }
     await runParallel(parallel);

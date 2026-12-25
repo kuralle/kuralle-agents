@@ -1,5 +1,4 @@
 import { UncertainEffectError } from '../tools/effect/errors.js';
-import { randomUUID } from 'node:crypto';
 import type { LanguageModel, ModelMessage, TelemetryOptions } from 'ai';
 import type { Session } from '../types/session.js';
 import type {
@@ -8,7 +7,6 @@ import type {
   AutoRetrieveProvider,
   RunContext, ToolContext,
 } from '../types/run-context.js';
-import type { InputEnvelope } from '../types/input.js';
 import type { StreamPart } from '../types/stream.js';
 import type { ValidationCapability } from '../capabilities/ValidationCapability.js';
 import type { OutputProcessor } from '../types/processors.js';
@@ -50,7 +48,6 @@ import {
   type SkillActivation,
 } from '../skills/skillActivation.js';
 import type { LiveSkillCatalog } from '../skills/liveSkillCatalog.js';
-import type { FlowGateJudgeProvider } from '../flow/evaluateGates.js';
 import {
   diffSkillCatalog,
   renderSkillCatalogDelta,
@@ -86,7 +83,6 @@ export interface CtxDeps {
   toolExecutor: EffectToolExecutor;
   model: LanguageModel;
   controlModel?: LanguageModel;
-  outOfBandControl?: boolean;
   validationPolicies?: ValidationCapability[];
   outputProcessors?: OutputProcessor[];
   limits?: Limits;
@@ -104,9 +100,7 @@ export interface CtxDeps {
   skillMetaByName?: ReadonlyMap<string, SkillMeta>;
   skillActivations?: SkillActivation[];
   skillCatalog?: LiveSkillCatalog;
-  flowGateJudge?: FlowGateJudgeProvider | LanguageModel;
   telemetry?: TelemetryOptions;
-  turnInput?: InputEnvelope;
 }
 
 function publicInterrupt(request: InterruptRequest): HitlInterrupt {
@@ -146,7 +140,7 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
   const steps = deps.steps;
   const clock: EffectClock = deps.clock ?? {
     now: () => Date.now(),
-    uuid: () => randomUUID(),
+    uuid: () => globalThis.crypto.randomUUID(),
   };
 
   const emit = deps.emit ?? (() => {});
@@ -375,16 +369,7 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
   // loop until maxHandoffs. Version 2 keys by `flow@digest` so a same-named redefinition
   // cannot replay the old version's journal. Version 1 keeps the bare flow name — appending
   // `@digest` because a stamp appeared would orphan every already-journaled step.
-  const effectRunId = () => {
-    const base = logicalRunId(deps.runState.runId, deps.runState.runEpoch);
-    const flow = deps.runState.activeFlow;
-    if (!flow) return base;
-    const digest = deps.runState.flowDigest;
-    if (deps.runState.effectKeyVersion === EFFECT_KEY_VERSION && digest) {
-      return `${base}#${flow}@${digest}`;
-    }
-    return `${base}#${flow}`;
-  };
+  const effectRunId = () => logicalRunId(deps.runState.runId, deps.runState.runEpoch);
 
   let resumedToolOutcome: import('../types/run-context.js').ResumedToolOutcome | undefined;
 
@@ -570,7 +555,6 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
     },
     model: deps.model,
     controlModel: deps.controlModel ?? deps.model,
-    outOfBandControl: deps.outOfBandControl ?? false,
     validationPolicies: deps.validationPolicies ?? [],
     outputProcessors: deps.outputProcessors ?? [],
     limits: deps.limits,
@@ -604,9 +588,6 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
     },
     bargeIn: deps.bargeIn,
     abortSignal: deps.abortSignal,
-    turnInputConsumed: false,
-    turnInput: deps.turnInput,
-    flowGateJudge: deps.flowGateJudge,
     telemetry: deps.telemetry,
     // Rebase durable effect callsites to 0. Called at flow entry so a flow's
     // effects (and any suspend/resume callsite) are anchored to the flow itself —
@@ -637,7 +618,7 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
         if (pending) throw new UncertainEffectError(name, pending.key);
       }
       const imperative = options?.toolCallId === undefined;
-      const toolCallId = options?.toolCallId ?? randomUUID();
+      const toolCallId = options?.toolCallId ?? globalThis.crypto.randomUUID();
       const effectKey =
         def?.replay === false
           ? `${baseEffectKey}:nonreplay:${toolCallId}`
@@ -657,8 +638,6 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
           callsite,
           ...(options?.index !== undefined ? { stepIndex: options.index } : {}),
           source: imperative ? 'action' : 'model',
-          ...(deps.runState.activeFlow !== undefined ? { flow: deps.runState.activeFlow } : {}),
-          ...(deps.runState.activeNode !== undefined ? { node: deps.runState.activeNode } : {}),
         };
         const decision = (await pauseEffect(APPROVAL_SIGNAL, {
           kind: 'approval',

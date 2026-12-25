@@ -7,7 +7,6 @@ import type { RunStore } from './durable/RunStore.js';
 import { clearRunLease } from './durable/runLease.js';
 import { isTerminalOutcome, markSessionOutcome } from './outcomeMarking.js';
 import type { ConversationOutcome } from '../outcomes/types.js';
-import type { FlowGateVerdict } from '../flows/definition/types.js';
 import { mutateSessionWithRetry } from '../session/utils.js';
 import { syncPendingUserInput } from './channels/inputBuffer.js';
 import { runHookSafely } from './runHookSafely.js';
@@ -33,29 +32,18 @@ export interface CloseRunOptions {
   ctx: RunContext;
   terminalOutcome?: ConversationOutcome;
   outcomeReason?: string;
-  outcomeGates?: FlowGateVerdict[];
   extraction?: CloseRunExtractionOptions;
-}
-
-/** A flow run is one execution of a flow. A conversation can always receive another message. */
-function hasCompletedItsFlow(run: RunState): boolean {
-  const completed = run.state.__completedFlows;
-  return runKind(run) === 'flow' && !run.activeFlow && Array.isArray(completed) && completed.length > 0;
 }
 
 export async function closeRun(options: CloseRunOptions): Promise<void> {
   const { session, runState, runStore, sessionStore, hooks, ctx } = options;
 
-  // Turn boundary: every model composition for this runtime.run() has finished
-  // (reply, extraction, flow handoffs). Drop `turn`-lifetime notes here so they
-  // do not leak into the next user turn; persist with the closing write so crash
-  // recovery does not replay a note that was already composed.
   consumeTurnNotes(runState);
   runState.updatedAt = Date.now();
   if (options.terminalOutcome) {
     runState.status = 'finished';
   } else if (runState.status === 'running') {
-    runState.status = hasCompletedItsFlow(runState) ? 'finished' : 'idle';
+    runState.status = 'idle';
   }
   clearRunLease(runState);
   await runStore.putRunState(runState);
@@ -77,9 +65,6 @@ export async function closeRun(options: CloseRunOptions): Promise<void> {
       {
         reason: options.outcomeReason,
         markedBy: 'hook',
-        ...(options.outcomeGates && options.outcomeGates.length > 0
-          ? { gates: options.outcomeGates }
-          : {}),
       },
       ctx.emit,
     );

@@ -6,7 +6,7 @@
  */
 
 import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
-import { defineAgent } from '../src/authoring/defineAgent.js';
+import { defineAgent } from '../src/types/agentConfig.js';
 import { createRuntime } from '../src/runtime/Runtime.js';
 import { MemoryStore } from '../src/session/stores/MemoryStore.js';
 import { newSessionId } from '../src/runtime/openRun.js';

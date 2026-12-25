@@ -57,16 +57,16 @@ function hydrateAccumulator(state: Record<string, unknown>): TokenAccumulator {
   return acc;
 }
 
-/** Record real turn usage onto run state (survives across turns via persistence). */
-export async function persistTurnUsageFromTurn(
-  ctx: Pick<RunContext, 'runState' | 'runStore'>,
+/** Record real turn usage onto in-memory runState (persisted atomically at turn close). */
+export function recordTurnUsageInMemory(
+  runState: Pick<import('./durable/types.js').RunState, 'state' | 'updatedAt'>,
   turn: Pick<TurnResult, 'usage'>,
-): Promise<void> {
+): void {
   if (!turn.usage) {
     return;
   }
 
-  const acc = hydrateAccumulator(ctx.runState.state);
+  const acc = hydrateAccumulator(runState.state);
   const turnIndex = acc.turns.length + 1;
   acc.record({
     turn: turnIndex,
@@ -78,14 +78,25 @@ export async function persistTurnUsageFromTurn(
     latencyMs: 0,
   });
 
-  ctx.runState.state[TOKEN_USAGE_STATE_KEY] = acc.cumulative;
+  runState.state[TOKEN_USAGE_STATE_KEY] = acc.cumulative;
   const prompt = turn.usage.contextTokens ?? turn.usage.inputTokens ?? 0;
-  ctx.runState.state[LAST_PROMPT_TOKENS_KEY] = prompt;
-  ctx.runState.state[TURN_PEAK_PROMPT_TOKENS_KEY] = Math.max(
-    readTurnPeakPromptTokens(ctx.runState.state) ?? 0,
+  runState.state[LAST_PROMPT_TOKENS_KEY] = prompt;
+  runState.state[TURN_PEAK_PROMPT_TOKENS_KEY] = Math.max(
+    readTurnPeakPromptTokens(runState.state) ?? 0,
     prompt,
   );
-  ctx.runState.updatedAt = Date.now();
+  runState.updatedAt = Date.now();
+}
+
+/** Record real turn usage onto run state and persist immediately. */
+export async function persistTurnUsageFromTurn(
+  ctx: Pick<RunContext, 'runState' | 'runStore'>,
+  turn: Pick<TurnResult, 'usage'>,
+): Promise<void> {
+  if (!turn.usage) {
+    return;
+  }
+  recordTurnUsageInMemory(ctx.runState, turn);
   await ctx.runStore.putRunState(ctx.runState);
 }
 

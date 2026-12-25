@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { ModelMessage } from 'ai';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { ConversationLoop } from '../../src/runtime/channels/ConversationLoop.js';
 import type { ModelTurnLoopInput, ModelTurnLoopState } from '../../src/runtime/channels/ModelTurnLoop.js';
 import { COMPACTION_SUMMARY_PREFIX } from '../../src/runtime/stripSystemRoleMessages.js';

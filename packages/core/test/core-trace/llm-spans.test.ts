@@ -1,13 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import { MockLanguageModelV3, simulateReadableStream } from 'ai/test';
 import { z } from 'zod';
-import { defineAgent } from '../../src/authoring/defineAgent.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
-import { SessionRunStore } from '../../src/runtime/durable/SessionRunStore.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { defineTool } from '../../src/tools/effect/defineTool.js';
-import { defineFlow, reply, decide, collect } from '../../src/types/flow.js';
-import { makeRunState, makeTestSession } from '../core-durable/helpers.js';
 import {
   mockV3GenerateResult,
   mockV3MultiStepStreamModel,
@@ -69,7 +66,7 @@ function mockV3StreamWithUsage(text: string, inputTokens: number, outputTokens: 
 }
 
 describe('llm spans', () => {
-  it('records one llm span per model round-trip, parented to the node, reconciling tokensIn', async () => {
+  it('records one llm span per model round-trip and reconciles tokensIn', async () => {
     const model = mockV3MultiStepStreamModel([
       () => mockV3ToolCallStreamWithUsage('lookup', 'call-llm', '{}', 100, 10),
       () => mockV3StreamWithUsage('Done.', 150, 20),
@@ -81,247 +78,76 @@ describe('llm spans', () => {
       input: z.object({}),
       execute: async () => ({ ok: true }),
     });
-    const ask = reply({
-      id: 'ask',
-      instructions: 'Use the lookup tool.',
-      next: () => ({ end: 'done' }),
-    });
-    const flow = defineFlow({
-      name: 'lookup-flow',
-      description: 'Lookup then answer',
-      start: ask,
-      nodes: [ask],
-    });
     const agent = defineAgent({
       id: 'llm-span-agent',
       instructions: 'Use the lookup tool.',
       model,
       tools: { lookup },
-      flows: [flow],
     });
-
-    const sessionId = 'trace-llm-spans';
-    const sessionStore = new MemoryStore();
-    await sessionStore.save(makeTestSession(sessionId));
-    const runStore = new SessionRunStore(sessionStore, sessionId);
-    const runState = makeRunState(sessionId, sessionId);
-    runState.activeAgentId = agent.id;
-    runState.activeFlow = flow.name;
-    await runStore.initRun(runState);
 
     const runtime = createRuntime({
       agents: [agent],
       defaultAgentId: agent.id,
-      sessionStore,
+      sessionStore: new MemoryStore(),
     });
 
-    const trace = await runtime.runOnce({ sessionId, input: 'Look it up' });
+    const trace = await runtime.runOnce({ sessionId: 'trace-llm-spans', input: 'Look it up' });
 
     const turn = trace.spans.find((span) => span.kind === 'turn');
-    const node = trace.spans.find((span) => span.kind === 'node' && span.attributes.nodeId === 'ask');
     const llmSpans = trace.spans.filter((span) => span.kind === 'llm');
 
     expect(llmSpans).toHaveLength(2);
-    expect(node).toBeDefined();
-    for (const llm of llmSpans) {
-      expect(llm.parentSpanId).toBe(node?.spanId);
-      expect(llm.parentSpanId).not.toBe(turn?.spanId);
-    }
-
     const summedInput = llmSpans.reduce((sum, span) => sum + (span.attributes.inputTokens ?? 0), 0);
     const tokensIn = turn?.attributes.tokensIn ?? -1;
     expect(tokensIn).toBe(250);
     expect(summedInput).toBe(tokensIn);
   });
 
-  it('reconciles tokens across speaking and extraction calls', async () => {
-    const model = mockV3MultiStepStreamModel([
-      () =>
-        mockV3ToolCallStreamWithUsage(
-          'submit_name_data',
-          'call-ex',
-          JSON.stringify({ name: 'Riley' }),
-          80,
-          8,
+  it('records control-path llm spans on pure-dispatcher routing and reconciles tokens', async () => {
+    const routerModel = new MockLanguageModelV3({
+      doGenerate: async () =>
+        mockV3GenerateResult(
+          JSON.stringify({ action: 'transfer', agentId: 'billing', reason: 'billing' }),
+          55,
         ),
-      () => mockV3StreamWithUsage('Thanks Riley.', 120, 12),
-    ]);
-
-    const confirm = reply({
-      id: 'confirm',
-      instructions: 'Confirm the name.',
-      next: () => ({ end: 'done' }),
     });
-    const nameCollect = collect({
-      id: 'name',
-      schema: z.object({ name: z.string().min(1) }),
-      required: ['name'],
-      onComplete: () => confirm,
-    });
-    const flow = defineFlow({
-      name: 'name-span-flow',
-      description: 'Collect then confirm',
-      start: nameCollect,
-      nodes: [nameCollect, confirm],
-    });
-    const agent = defineAgent({
-      id: 'name-span-agent',
-      instructions: 'Collect names.',
-      model,
-      flows: [flow],
+    const billingModel = new MockLanguageModelV3({
+      doStream: async () => mockV3StreamWithUsage('Billing here.', 100, 10),
     });
 
-    const sessionId = 'trace-extract-spans';
-    const sessionStore = new MemoryStore();
-    await sessionStore.save(makeTestSession(sessionId));
-    const runStore = new SessionRunStore(sessionStore, sessionId);
-    const runState = makeRunState(sessionId, sessionId);
-    runState.activeAgentId = agent.id;
-    runState.activeFlow = flow.name;
-    await runStore.initRun(runState);
+    const billing = defineAgent({
+      id: 'billing',
+      instructions: 'Handle billing.',
+      model: billingModel,
+    });
+    const support = defineAgent({
+      id: 'support',
+      instructions: 'Handle support.',
+      model: billingModel,
+    });
+    const router = defineAgent({
+      id: 'router',
+      routes: [
+        { agent: 'billing', when: 'billing questions' },
+        { agent: 'support', when: 'general support' },
+      ],
+      routing: { model: routerModel },
+      model: routerModel,
+    });
 
     const runtime = createRuntime({
-      agents: [agent],
-      defaultAgentId: agent.id,
-      sessionStore,
+      agents: [router, billing, support],
+      defaultAgentId: 'router',
+      sessionStore: new MemoryStore(),
     });
 
-    const trace = await runtime.runOnce({ sessionId, input: 'My name is Riley.' });
-
-    const llmSpans = trace.spans.filter((span) => span.kind === 'llm');
-    const turn = trace.spans.find((span) => span.kind === 'turn');
-    expect(llmSpans.length).toBeGreaterThanOrEqual(2);
-    const extractSpan = llmSpans.find((span) => (span.attributes.inputTokens ?? 0) === 80);
-    expect(extractSpan).toBeDefined();
-    expect((extractSpan?.attributes.inputTokens ?? 0) > 0).toBe(true);
-    expect(turn?.attributes.tokensIn).toBe(200);
-    const summedInput = llmSpans.reduce((sum, span) => sum + (span.attributes.inputTokens ?? 0), 0);
-    const tokensIn = turn?.attributes.tokensIn ?? -1;
-    expect(summedInput).toBe(tokensIn);
-  });
-
-  it('records control-path llm spans on decide-node transitions', async () => {
-    const model = new MockLanguageModelV3({
-      doGenerate: async () => mockV3GenerateResult(JSON.stringify({ choice: 'checkout' }), 55),
-    });
-
-    const checkout = reply({
-      id: 'checkout',
-      instructions: 'Checkout',
-      next: () => ({ end: 'done' }),
-    });
-    const cart = decide({
-      id: 'cart',
-      instructions: 'Review cart',
-      schema: z.object({ choice: z.string() }),
-      decide: () => 'stay',
-    });
-    cart.choices = [
-      { id: 'checkout', label: 'Checkout' },
-      { id: 'more', label: 'Add more' },
-    ];
-    const flow = defineFlow({
-      name: 'decide-span-flow',
-      description: 'Decide flow',
-      start: cart,
-      nodes: [cart, checkout],
-    });
-    const agent = defineAgent({
-      id: 'decide-span-agent',
-      instructions: 'Help with cart',
-      model,
-      flows: [flow],
-    });
-
-    const sessionId = 'trace-decide-spans';
-    const sessionStore = new MemoryStore();
-    await sessionStore.save(makeTestSession(sessionId));
-    const runStore = new SessionRunStore(sessionStore, sessionId);
-    const runState = makeRunState(sessionId, sessionId);
-    runState.activeAgentId = agent.id;
-    runState.activeFlow = flow.name;
-    runState.messages = [{ role: 'user', content: 'xyzzy unrelated gibberish' }];
-    await runStore.initRun(runState);
-
-    const runtime = createRuntime({
-      agents: [agent],
-      defaultAgentId: agent.id,
-      sessionStore,
-    });
-
-    const trace = await runtime.runOnce({ sessionId, input: 'still no keyword match here' });
-    const controlLlms = trace.spans.filter(
-      (span) => span.kind === 'llm' && span.attributes.controlPath === true,
-    );
-    expect(controlLlms.length).toBeGreaterThanOrEqual(1);
-    expect(controlLlms[0]?.attributes.inputTokens).toBe(55);
-  });
-
-  it('reconciles decide plus reply tokens and parents controlPath spans to the turn', async () => {
-    const model = new MockLanguageModelV3({
-      doGenerate: async () => mockV3GenerateResult(JSON.stringify({ choice: 'continue' }), 55),
-      doStream: async () => mockV3StreamWithUsage('finished', 100, 4),
-    });
-
-    const finish = reply({
-      id: 'finish',
-      instructions: 'Finish.',
-      next: () => ({ end: 'done' }),
-    });
-    const choose = decide({
-      id: 'choose',
-      instructions: 'Choose.',
-      schema: z.object({ choice: z.string() }),
-      decide: () => finish,
-    });
-    const flow = defineFlow({
-      name: 'mixed-llm-flow',
-      description: 'Control plus speaking',
-      start: choose,
-      nodes: [choose, finish],
-    });
-    const agent = defineAgent({
-      id: 'mixed-llm-agent',
-      instructions: 'Help.',
-      model,
-      flows: [flow],
-    });
-
-    const sessionId = 'trace-mixed-llm';
-    const sessionStore = new MemoryStore();
-    await sessionStore.save(makeTestSession(sessionId));
-    const runStore = new SessionRunStore(sessionStore, sessionId);
-    const runState = makeRunState(sessionId, sessionId);
-    runState.activeAgentId = agent.id;
-    runState.activeFlow = flow.name;
-    await runStore.initRun(runState);
-
-    const runtime = createRuntime({
-      agents: [agent],
-      defaultAgentId: agent.id,
-      sessionStore,
-    });
-    const trace = await runtime.runOnce({ sessionId, input: 'unmatched input' });
+    const trace = await runtime.runOnce({ sessionId: 'trace-route-spans', input: 'Check my invoice' });
 
     const turn = trace.spans.find((span) => span.kind === 'turn');
-    const chooseNode = trace.spans.find(
-      (span) => span.kind === 'node' && span.attributes.nodeId === 'choose',
-    );
     const llms = trace.spans.filter((span) => span.kind === 'llm');
     const control = llms.find((span) => span.attributes.controlPath === true);
-    const summedInput = llms.reduce(
-      (sum, span) => sum + (span.attributes.inputTokens ?? 0),
-      0,
-    );
-
-    expect(turn).toBeDefined();
-    expect(chooseNode).toBeDefined();
     expect(control).toBeDefined();
-    expect(turn!.attributes.tokensIn).toBe(155);
-    expect(summedInput).toBe(155);
-    const tokensIn = turn!.attributes.tokensIn as number;
-    expect(summedInput).toBe(tokensIn);
-    expect(control!.parentSpanId).toBe(turn!.spanId);
-    expect(control!.parentSpanId === chooseNode!.spanId).toBe(false);
+    expect(control?.attributes.inputTokens).toBe(55);
+    expect(control?.parentSpanId).toBe(turn?.spanId);
   });
 });

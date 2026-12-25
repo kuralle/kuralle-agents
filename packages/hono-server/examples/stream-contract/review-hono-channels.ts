@@ -20,9 +20,7 @@ import { z } from 'zod';
 import {
   createRuntime,
   defineAgent,
-  defineFlow,
-  collect,
-  reply,
+  defineProcedure,
   type StreamPart,
   MemoryStore,
 } from '@kuralle-agents/core';
@@ -38,33 +36,26 @@ if (!openaiKey) {
 }
 const model = createOpenAI({ apiKey: openaiKey })(process.env.OPENAI_MODEL ?? 'gpt-4o-mini');
 
-// A flow agent so the stream carries internal-channel parts (node-enter, etc).
-const confirm = reply({
-  id: 'confirm',
-  instructions: 'Confirm the name in one short sentence.',
-  model,
-  next: () => ({ end: 'name-complete' }),
-});
-const nameCollect = collect({
-  id: 'name',
-  schema: z.object({ name: z.string().min(1) }),
-  required: ['name'],
-  maxTurns: 5,
-  instructions: () => 'Ask for the name in one short question.',
-  onComplete: () => confirm,
-});
-const flow = defineFlow({
-  name: 'name-intake',
-  description: 'Collect a name then confirm',
-  start: nameCollect,
-  nodes: [nameCollect, confirm],
+const nameProcedure = defineProcedure<{ name?: string }>({
+  id: 'name_intake',
+  description: 'Collect a name then confirm.',
+  stateSchema: z.object({ name: z.string().min(1).optional() }),
+  instructions: 'Ask for the user name, then confirm it.',
+  actions: {
+    confirm: {
+      description: 'Confirm the collected name.',
+      canRun: (s) => (s.name ? true : 'Need name'),
+      effect: 'read',
+      execute: async ({ state }) => ({ confirmed: state.name }),
+    },
+  },
 });
 const agent = defineAgent({
   id: 'flow-agent',
   name: 'Flow',
   instructions: 'Collect a name then confirm.',
   model,
-  flows: [flow],
+  procedures: [nameProcedure],
 });
 
 function makeRuntime() {
