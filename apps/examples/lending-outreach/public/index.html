@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sahaj Finance outreach</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --page: #f5f6f4;
+      --surface: #ffffff;
+      --ink: #1a1f1c;
+      --muted: #5b645e;
+      --line: #d9ded9;
+      --accent: #1d5c42;
+      --on-accent: #ffffff;
+      --tint: #e6efe9;
+      --warn: #96370f;
+      font: 15px/1.5 system-ui, "Noto Sans", "Noto Sans Devanagari", sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --page: #131614;
+        --surface: #1b1f1c;
+        --ink: #e9eeea;
+        --muted: #a2ada6;
+        --line: #323a35;
+        --accent: #86c5a5;
+        --on-accent: #10201a;
+        --tint: #24332b;
+        --warn: #efa17c;
+      }
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: var(--page); color: var(--ink); }
+    h1 { font-size: 18px; margin: 0; }
+    h2 { font-size: 15px; margin: 0; }
+    p { margin: 0; }
+    button, input, textarea { font: inherit; color: inherit; border-radius: 6px; border: 1px solid var(--line); padding: 7px 12px; background: var(--surface); }
+    button { cursor: pointer; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    button:disabled { opacity: 0.55; cursor: default; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .warn { color: var(--warn); }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .grow { flex: 1; min-width: 0; }
+
+    #login { max-width: 400px; margin: 15vh auto 0; padding: 24px; display: grid; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+
+    header { display: flex; gap: 16px; align-items: center; padding: 12px 20px; background: var(--surface); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+    #desk { display: grid; grid-template-columns: 270px minmax(0, 1fr) 300px; align-items: start; gap: 16px; padding: 16px 20px; }
+    .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+    .panel > .head { padding: 12px 14px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .panel .empty { padding: 14px; }
+    .wide { grid-column: 1 / -1; }
+
+    .list { list-style: none; margin: 0; padding: 0; max-height: 62vh; overflow: auto; }
+    .list > li + li { border-top: 1px solid var(--line); }
+    #conversations button { width: 100%; text-align: left; border: 0; border-radius: 0; padding: 10px 14px; background: none; }
+    #conversations button:hover, #conversations button[aria-current="true"] { background: var(--tint); }
+    #conversations button:focus-visible { outline-offset: -2px; }
+
+    #transcript { height: 50vh; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .message { max-width: 82%; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .message.inbound { align-self: flex-end; background: var(--tint); border-color: transparent; }
+    .action { font-size: 13px; color: var(--muted); }
+    .action summary { cursor: pointer; }
+    .action pre { margin: 6px 0 0; padding: 8px 10px; background: var(--page); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+    #composer { display: flex; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--line); align-items: flex-end; }
+    #composer textarea { resize: vertical; min-height: 40px; }
+
+    #guidance li { padding: 12px 14px; display: grid; gap: 8px; }
+    .scroll { overflow-x: auto; }
+    table { border-collapse: collapse; width: 100%; font-size: 14px; }
+    th, td { padding: 8px 14px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    th { font-weight: 500; color: var(--muted); }
+    th:first-child, td:first-child { text-align: left; }
+    tbody tr { border-top: 1px solid var(--line); }
+    #blocked { padding: 12px 14px; border-top: 1px solid var(--line); }
+
+    @media (max-width: 1080px) { #desk { grid-template-columns: 240px minmax(0, 1fr); } .guidance { grid-column: 1 / -1; } }
+    @media (max-width: 700px) { #desk { grid-template-columns: minmax(0, 1fr); padding: 12px; } .list { max-height: 34vh; } }
+  </style>
+</head>
+<body>
+  <form id="login">
+    <h1>Sahaj Finance outreach</h1>
+    <label for="token">Access token</label>
+    <input id="token" type="password" autocomplete="off" required>
+    <p class="muted">The LENDING_API_TOKEN value. Kept in this tab until you close it.</p>
+    <p id="login-error" class="warn" role="alert" hidden></p>
+    <button class="primary">Sign in</button>
+  </form>
+
+  <div id="app" hidden>
+    <header>
+      <h1 class="grow">Sahaj Finance outreach</h1>
+      <span id="status" class="muted" role="status"></span>
+      <button id="run" class="primary" type="button">Contact everyone due</button>
+      <button id="sign-out" type="button">Sign out</button>
+    </header>
+    <main id="desk">
+      <section class="panel">
+        <div class="head"><h2>Conversations</h2></div>
+        <ul id="conversations" class="list"></ul>
+      </section>
+
+      <section class="panel">
+        <div class="head">
+          <h2 id="who">Conversation</h2>
+          <span id="state" class="muted"></span>
+        </div>
+        <div id="transcript" tabindex="0" aria-label="Transcript"></div>
+        <form id="composer" hidden>
+          <textarea id="text" class="grow" rows="1" maxlength="4000" aria-label="Message from the customer" placeholder="Write as the customer"></textarea>
+          <button id="send" class="primary">Send</button>
+        </form>
+      </section>
+
+      <section class="panel guidance">
+        <div class="head"><h2>Guidance</h2><button id="propose" type="button">Suggest from chats</button></div>
+        <div class="empty">
+          <label for="reviewer" class="muted">Your name, stored with each decision</label>
+          <input id="reviewer" maxlength="120" style="width: 100%">
+        </div>
+        <ul id="guidance" class="list"></ul>
+      </section>
+
+      <section class="panel wide">
+        <div class="head"><h2>Results</h2><span class="muted">Guidance 0 means no approved notes</span></div>
+        <div class="scroll">
+          <table>
+            <thead><tr id="columns"></tr></thead>
+            <tbody id="results"></tbody>
+          </table>
+        </div>
+        <p id="blocked" class="muted"></p>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const CAMPAIGNS = { pre_due: 'Before due date', post_due: 'Overdue', sales: 'Sales' };
+    const LANGUAGES = { hi: 'Hindi', en: 'English' };
+    const REASONS = {
+      outside_hours: 'outside contact hours', avoided_time: 'hours the customer avoids', contact_cap: 'contact limit reached',
+      paused: 'paused for hardship', stopped: 'asked us to stop', number_blocked: 'wrong number', open_dispute: 'open dispute',
+      open_promise: 'promise not yet due', opted_out: 'opted out of offers',
+      active_conversation: 'already in a chat',
+    };
+    const COLUMNS = [
+      ['Campaign', (s) => `${CAMPAIGNS[s.campaign]}, ${LANGUAGES[s.language]}`],
+      ['Guidance', (s) => s.guidanceVersion],
+      ['Contacted', (s) => s.contacted],
+      ['Replied', (s) => percent(s.replyRate)],
+      ['Verified', (s) => percent(s.verifyRate)],
+      ['Promises', (s) => s.promisesMade],
+      ['Kept', (s) => percent(s.keepRate)],
+      ['Collected after', (s) => rupees(s.amountCollectedAfterContactPaise)],
+      ['Disputes', (s) => s.disputes],
+      ['Hardship', (s) => s.hardship],
+      ['Asked for a person', (s) => s.humanRequests],
+      ['Leads', (s) => s.leads],
+      ['Opted out', (s) => s.optOuts],
+    ];
+    const percent = (rate) => (rate === null ? '–' : `${Math.round(rate * 100)}%`);
+    const rupees = (paise) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(paise / 100);
+
+    let token = sessionStorage.getItem('lendingToken') || '';
+    let selected = null;
+    let unsent = null; // A failed message keeps its id, so sending again cannot answer it twice.
+    const shown = {};
+
+    class SignedOut extends Error {}
+
+    async function api(path, body) {
+      const response = await fetch(path, {
+        method: body ? 'POST' : 'GET',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: body && JSON.stringify(body),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.status === 401) {
+        signOut('That token was not accepted.');
+        throw new SignedOut('Signed out');
+      }
+      if (!response.ok) throw new Error(data.error || 'The request failed. Try again.');
+      return data;
+    }
+
+    function el(tag, props = {}, ...children) {
+      const node = Object.assign(document.createElement(tag), props);
+      node.append(...children);
+      return node;
+    }
+
+    /** Redraws only when the data changed, so polling keeps focus, scroll and open details. */
+    function draw(name, data, render) {
+      const key = JSON.stringify(data);
+      if (shown[name] === key) return;
+      shown[name] = key;
+      render();
+    }
+
+    function signOut(message) {
+      token = '';
+      sessionStorage.removeItem('lendingToken');
+      selected = null;
+      unsent = null;
+      for (const name of Object.keys(shown)) delete shown[name];
+      $('app').hidden = true;
+      $('login').hidden = false;
+      $('login-error').hidden = !message;
+      $('login-error').textContent = message || '';
+    }
+
+    async function refresh() {
+      const open = selected;
+      const [conversations, guidance, analytics, detail] = await Promise.all([
+        api('/api/conversations'),
+        api('/api/guidance'),
+        api('/api/analytics'),
+        open ? api(`/api/conversations/${encodeURIComponent(open)}`) : null,
+      ]);
+      draw('conversations', [conversations, selected], () => drawConversations(conversations.conversations));
+      draw('guidance', guidance, () => drawGuidance(guidance.notes));
+      draw('analytics', analytics, () => drawAnalytics(analytics));
+      if (open === selected) draw('detail', detail, () => drawDetail(detail));
+    }
+
+    function drawConversations(rows) {
+      const focused = document.activeElement?.dataset?.conversation;
+      $('conversations').replaceChildren(
+        ...rows.map((row) => {
+          const button = el('button', { type: 'button' },
+            el('div', { textContent: row.customerName }),
+            el('div', {
+              className: 'muted',
+              textContent: `${CAMPAIGNS[row.campaign]}, ${LANGUAGES[row.language]}, ${row.status === 'open' ? 'open' : 'closed'}`,
+            }));
+          button.dataset.conversation = row.id;
+          button.setAttribute('aria-current', String(row.id === selected));
+          button.onclick = () => {
+            if (selected !== row.id) { selected = row.id; unsent = null; $('text').value = ''; }
+            attempt(refresh);
+          };
+          return el('li', {}, button);
+        }),
+      );
+      if (!rows.length) $('conversations').append(el('li', { className: 'empty muted', textContent: 'No conversations yet.' }));
+      if (focused) $('conversations').querySelector(`[data-conversation="${CSS.escape(focused)}"]`)?.focus();
+    }
+
+    function drawDetail(detail) {
+      const box = $('transcript');
+      $('composer').hidden = !detail;
+      if (!detail) {
+        $('who').textContent = 'Conversation';
+        $('state').textContent = '';
+        box.replaceChildren(el('p', { className: 'muted', textContent: 'Choose a conversation to read it and reply as the customer.' }));
+        return;
+      }
+      const { conversation, customer, messages, toolActions, cases } = detail;
+      $('who').textContent = customer?.name ?? conversation.customerId;
+      $('state').textContent = [
+        conversation.campaign === 'sales' ? '' : conversation.verified ? 'Identity confirmed' : 'Identity not confirmed',
+        cases.length ? `Cases: ${cases.map((item) => item.id).join(', ')}` : '',
+      ].filter(Boolean).join(' · ');
+
+      const nodes = [];
+      for (const message of messages) {
+        nodes.push(el('div', { className: `message ${message.direction}`, textContent: message.text }));
+        for (const action of toolActions.filter((item) => item.messageId === message.id)) {
+          const refused = action.result?.ok === false;
+          nodes.push(el('details', { className: 'action' },
+            el('summary', { className: refused ? 'warn' : '', textContent: `${action.toolName}${refused ? ' (refused)' : ''}` }),
+            el('pre', { textContent: `${JSON.stringify(action.args, null, 2)}\n\n${JSON.stringify(action.result, null, 2)}` })));
+        }
+      }
+      box.replaceChildren(...nodes);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function drawGuidance(notes) {
+      $('guidance').replaceChildren(
+        ...notes.map((note) => {
+          const item = el('li', {}, el('p', { textContent: note.text }));
+          if (note.status === 'proposed') {
+            item.append(el('p', { className: 'muted', textContent: `From ${note.citedConversationIds.length} conversation(s)` }));
+            item.append(el('div', { className: 'row' }, decide(note, 'approve', 'Approve'), decide(note, 'reject', 'Reject')));
+          } else {
+            const outcome = note.status === 'approved' ? `Approved as version ${note.version}` : 'Rejected';
+            item.append(el('p', { className: 'muted', textContent: `${outcome} by ${note.reviewer}` }));
+          }
+          return item;
+        }),
+      );
+      if (!notes.length) $('guidance').append(el('li', { className: 'muted', textContent: 'No notes yet. Approved notes apply to new conversations only.' }));
+    }
+
+    function decide(note, action, label) {
+      const button = el('button', { type: 'button', textContent: label });
+      button.onclick = () => {
+        const reviewer = $('reviewer').value.trim();
+        if (!reviewer) { $('status').textContent = 'Enter your name first.'; $('reviewer').focus(); return; }
+        attempt(async () => {
+          await api(`/api/guidance/${encodeURIComponent(note.id)}/${action}`, { reviewer });
+          await refresh();
+        }, button);
+      };
+      return button;
+    }
+
+    function drawAnalytics({ slices, blockedByReason }) {
+      $('results').replaceChildren(
+        ...slices.map((slice) => el('tr', {}, ...COLUMNS.map(([, value]) => el('td', { textContent: value(slice) })))),
+      );
+      const blocked = Object.entries(blockedByReason).filter(([, count]) => count > 0);
+      $('blocked').textContent = blocked.length
+        ? `Not contacted, counted once a day: ${blocked.map(([reason, count]) => `${REASONS[reason] ?? reason} ${count}`).join(', ')}.`
+        : 'Nobody has been held back yet.';
+    }
+
+    async function attempt(work, button, busy) {
+      if (button) button.disabled = true;
+      $('status').textContent = busy || '';
+      try {
+        $('status').textContent = (await work()) || '';
+      } catch (error) {
+        if (!(error instanceof SignedOut)) $('status').textContent = error.message;
+      } finally {
+        if (button) button.disabled = false;
+      }
+    }
+
+    async function signIn() {
+      await refresh();
+      $('login').hidden = true;
+      $('login-error').hidden = true;
+      $('app').hidden = false;
+    }
+
+    $('columns').append(...COLUMNS.map(([name]) => el('th', { textContent: name })));
+    $('login').onsubmit = (event) => {
+      event.preventDefault();
+      token = $('token').value.trim();
+      signIn().then(() => {
+        sessionStorage.setItem('lendingToken', token);
+        $('token').value = '';
+      }).catch((error) => {
+        if (error instanceof SignedOut) return;
+        $('login-error').hidden = false;
+        $('login-error').textContent = error.message;
+      });
+    };
+    $('sign-out').onclick = () => signOut();
+    $('run').onclick = () => attempt(async () => {
+      const { results } = await api('/api/outreach/run', {});
+      await refresh();
+      const started = results.filter((row) => row.conversationId).length;
+      return `Contacted ${started}, held back ${results.length - started}.`;
+    }, $('run'), 'Checking who is due');
+    $('propose').onclick = () => attempt(async () => {
+      await api('/api/guidance/propose', {});
+      await refresh();
+    }, $('propose'), 'Reading finished conversations');
+    $('composer').onsubmit = (event) => {
+      event.preventDefault();
+      const text = $('text').value.trim();
+      const conversation = selected;
+      if (!text || !conversation || $('send').disabled) return;
+      if (unsent?.text !== text) unsent = { text, messageId: crypto.randomUUID() };
+      const message = unsent;
+      attempt(async () => {
+        await api(`/api/conversations/${encodeURIComponent(conversation)}/messages`, message);
+        if (unsent === message) { unsent = null; $('text').value = ''; }
+        await refresh();
+      }, $('send'), 'Waiting for the reply');
+    };
+    $('text').onkeydown = (event) => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); $('composer').requestSubmit(); }
+    };
+
+    if (token) signIn().catch(() => undefined);
+    (async function poll() {
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        if (!$('app').hidden && !document.hidden) await refresh().catch(() => undefined);
+      }
+    })();
+  </script>
+</body>
+</html>

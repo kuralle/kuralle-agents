@@ -12,5 +12,6 @@ These applications are complete, text-first Kuralle systems with durable side ef
 | [Local Content Desk](content-agent/README.md) | terminal TUI | caller-owned local Markdown | skills, grounding, revisioned drafts and publication |
 | [Commerce agents](commerce-agents/README.md) | Hono API + SSE (the Anthropic commerce blueprint's web contract) | in-process fixtures, JSON-file memory | fenced third-party data, provenance-gated carts and staged merchant changes, host approval |
 | [Pharmacy workspace agent](pharmacy-rx-agent/README.md) | Next.js web + hosted CLI | Cloudflare Durable Object SQLite | per-session mounted filesystems, progressive skills, native/HTTP transports |
+| [Lending outreach](lending-outreach/README.md) | Hono API + operator dashboard | local SQLite | hours, identity and templates enforced in code for Hindi/English collections and sales |
 
 The examples use the conversation loop in Kuralle Core.

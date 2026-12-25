@@ -199,6 +199,22 @@
         "typescript": "^5.3.0",
       },
     },
+    "apps/examples/lending-outreach": {
+      "name": "@kuralle-examples/lending-outreach",
+      "version": "1.0.0",
+      "dependencies": {
+        "@ai-sdk/openai": "^4.0.0",
+        "@kuralle-agents/core": "workspace:*",
+        "ai": "^7.0.0",
+        "dotenv": "^16.6.1",
+        "hono": "^4.12.0",
+        "zod": "^4.1.8",
+      },
+      "devDependencies": {
+        "@types/bun": "latest",
+        "typescript": "^5.3.0",
+      },
+    },
     "apps/examples/marketing-team": {
       "name": "@kuralle-examples/marketing-team",
       "version": "1.0.7",
@@ -1107,6 +1123,8 @@
     "@kuralle-examples/healthcare": ["@kuralle-examples/healthcare@workspace:apps/examples/healthcare"],
 
     "@kuralle-examples/hotel-receptionist": ["@kuralle-examples/hotel-receptionist@workspace:apps/examples/hotel-receptionist"],
+
+    "@kuralle-examples/lending-outreach": ["@kuralle-examples/lending-outreach@workspace:apps/examples/lending-outreach"],
 
     "@kuralle-examples/marketing-team": ["@kuralle-examples/marketing-team@workspace:apps/examples/marketing-team"],
 
