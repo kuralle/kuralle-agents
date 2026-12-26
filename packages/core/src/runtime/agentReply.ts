@@ -13,9 +13,9 @@ export async function prepareAgentTurnNode(
 ): Promise<ResolvedNode> {
   const shape = deriveAgentShape(agent);
   const localTools: Record<string, AnyTool> = {
+    ...(shape.isAnsweringAgent ? buildHostControlTools(agent) : {}),
     ...agent.tools,
     ...procedureTools,
-    ...(shape.isAnsweringAgent ? buildHostControlTools(agent) : {}),
   };
 
   const label = agent.name ?? agent.id;

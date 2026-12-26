@@ -78,6 +78,9 @@ function createTransferToAgentTool(targets: TransferTarget[]): AnyTool {
 }
 
 export function buildHostControlTools(agent: AgentConfig): Record<string, AnyTool> {
+  if (agent.routing?.transferTool === false) return {};
+  // Node tools win over global tools when they are merged, so the built-in one must step aside here.
+  if (agent.globalTools?.transfer_to_agent) return {};
   const targets = collectTransferTargets(agent);
   if (targets.length === 0) return {};
   return { transfer_to_agent: createTransferToAgentTool(targets) };

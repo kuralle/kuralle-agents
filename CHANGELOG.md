@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.30.2 — Custom handoff tools
+
+Fixes two faults that a lending team reported when they replaced `transfer_to_agent` with their own tool. Upgrade every Kuralle package together.
+
+### Added
+
+- **`routing: { transferTool: false }`** removes the built-in `transfer_to_agent` tool and the classifier transfer on a silent turn, so your own tool is the only way to hand off. See [Routing & Handoffs](https://agents.kuralle.com/guides/routing/#use-only-your-own-handoff-tool).
+
+### Fixed
+
+- **Unlisted handoff target:** when a custom tool returned a target that the agent does not list, the handoff was ignored and the reply could be empty. The turn now fails with an error that names the agent and the target. If you see it, add the target to `handoffs`, `agents`, or `routes`.
+- **Custom `transfer_to_agent`:** a tool with this name in `tools` or `globalTools` was replaced by the built-in one. Yours now wins.
+- **`targetAgent`:** a tool that returned `targetAgent` without `targetAgentId` did not hand off. Both names now work.
+
 ## 0.30.1 — Safer recovery and handoffs
 
 Fixes two faults and one gap that a lending team reported after moving to 0.30.0. No API changes are needed. Upgrade every Kuralle package together.

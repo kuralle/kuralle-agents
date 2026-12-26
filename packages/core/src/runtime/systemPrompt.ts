@@ -70,7 +70,7 @@ export function classifyControl(result: unknown): TurnControl | undefined {
   if (isHandoffResult(result)) {
     return {
       type: 'handoff',
-      target: result.targetAgentId,
+      target: result.targetAgentId ?? result.targetAgent,
       reason: result.reason,
       ...(result.userMessage ? { userMessage: result.userMessage } : {}),
     };

@@ -32,7 +32,7 @@ The runtime also needs a `model` on the agent or a `defaultModel` on `createRunt
 There is no routing mode to set. Kuralle looks at what else the agent has:
 
 - **Silent router** — only `routes`, `agents`, or `handoffs`. A classifier picks the agent and the router never speaks. With exactly one target, no model call is needed.
-- **Answering agent with targets** — also has `instructions`, `tools`, `procedures`, `knowledge`, `memory`, `skills`, or a `workspace`. It gets a built-in `transfer_to_agent` tool and decides during its normal reply. If a turn produces neither text nor a transfer, Kuralle runs the classifier once.
+- **Answering agent with targets** — also has `instructions`, `tools`, `procedures`, `knowledge`, `memory`, `skills`, or a `workspace`. It gets a built-in `transfer_to_agent` tool and decides during its normal reply. If a turn produces neither text nor a transfer, Kuralle runs the classifier once. To hand off only through your own tool, see [Use only your own handoff tool](#use-only-your-own-handoff-tool).
 
 Set `routing: { model }` to classify with a separate (e.g. cheaper) control model. For compliance text that must never stream before dispatch resolves, set `routing: { dispatch: 'strict' }`.
 
@@ -96,6 +96,49 @@ const englishAgent = defineAgent({
 ```
 
 The runtime intercepts `{ __handoff: true, targetAgentId }` in the tool result and routes the session to the target agent. The `createHandoffTool` helper builds this tool as an AI SDK tool. Wrap the result with `wrapAiSdkTool()` before you add it to `tools`.
+
+> **Caution**
+>
+> List every target your tool can return in `handoffs`, `agents`, or `routes`. This includes `'human'`. If a tool returns a target that is not listed, the turn fails: `runtime.run()` rejects, and the stream carries an `error` event that names the agent and the target. Before 0.30.2, the handoff was ignored and the reply could be empty.
+
+#### Use only your own handoff tool
+
+By default, an agent with targets gets `transfer_to_agent` as well as your tool, so the model can use either one. Set `transferTool: false` to remove the built-in tool:
+
+```typescript
+const transferToHuman = defineTool({
+  name: 'transfer_to_human',
+  description: 'Hand the customer to a colleague. Use for hardship, disputes, or on request.',
+  input: z.object({
+    reason: z.string(),
+    userMessage: z
+      .string()
+      .describe('Your reply to the customer, in their language: say that a colleague will take over.'),
+  }),
+  execute: async ({ reason, userMessage }) => {
+    const ticket = await openTicket(reason);
+    return {
+      __handoff: true,
+      targetAgentId: 'human',
+      reason: `${reason} (ticket ${ticket.id})`,
+      userMessage,
+    };
+  },
+});
+
+const agent = defineAgent({
+  id: 'collections',
+  instructions: 'Help customers with their loan payments.',
+  model: openai('gpt-6-luna'),
+  handoffs: ['human'], // still required
+  routing: { transferTool: false },
+  tools: { transfer_to_human: transferToHuman },
+});
+```
+
+Your tool then uses the same handoff steps as the built-in one: `userMessage` goes through the output guards, and `routing: { dispatch: 'strict' }` still applies. The classifier does not transfer either, so a turn without text or a tool call ends with no reply. `transferTool` has no effect on a silent router, which has no tools.
+
+To keep the name and change the behavior, add your own tool called `transfer_to_agent` to `tools` or `globalTools`. It replaces the built-in one. The classifier still handles silent turns unless you also set `transferTool: false`.
 
 ## Example: triage router
 

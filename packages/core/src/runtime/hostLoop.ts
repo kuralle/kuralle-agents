@@ -126,7 +126,12 @@ async function runAnsweringAgent(
   const turn = await driver.runAgentTurn(resolved, ctx);
   recordTurnUsageInMemory(ctx.runState, turn);
 
-  if (turn.control && isValidControl(turn.control, agent)) {
+  if (turn.control) {
+    if (turn.control.type === 'handoff' && !isValidTransfer(agent, turn.control.target)) {
+      const error = unlistedTargetError(agent, turn.control.target);
+      ctx.emit({ channel: 'client', type: 'error', payload: { error: error.message } });
+      throw error;
+    }
     if (turn.control.type === 'end' && turn.text.trim()) {
       run.messages = [...run.messages, { role: 'assistant', content: turn.text }];
     }
@@ -145,7 +150,7 @@ async function runAnsweringAgent(
   }
 
   // Fallback only if model produced neither text nor control tool when transfer targets exist.
-  if (needsGuard) {
+  if (needsGuard && agent.routing?.transferTool !== false) {
     const verdict = await classify({
       agent,
       run,
@@ -172,17 +177,13 @@ function isValidTransfer(agent: AgentConfig, targetId: string): boolean {
   return collectTransferTargets(agent).some((t) => t.id === targetId);
 }
 
-function isValidControl(control: TurnControl, agent: AgentConfig): boolean {
-  switch (control.type) {
-    case 'handoff':
-      return isValidTransfer(agent, control.target);
-    case 'end':
-    case 'escalate':
-    case 'recover':
-      return true;
-    default:
-      return false;
-  }
+function unlistedTargetError(agent: AgentConfig, targetId: string): Error {
+  const listed = collectTransferTargets(agent).map((t) => `"${t.id}"`);
+  return new Error(
+    `Agent "${agent.id}" cannot hand off to "${targetId}": a tool returned that target, but the agent ` +
+      `does not list it. Add "${targetId}" to its \`handoffs\` (or to \`agents\` or \`routes\`). ` +
+      `Listed targets: ${listed.join(', ') || 'none'}.`,
+  );
 }
 
 function executeHostControl(
