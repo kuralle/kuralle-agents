@@ -93,9 +93,28 @@ const production = [
     path: 'apps/examples/hotel-receptionist',
     command: 'cd apps/examples/hotel-receptionist && bun ../../../packages/cli/src/cli.ts send --agent src/kuralle.ts --session demo --store runs/hotel.json "Hello"',
   },
+  {
+    index: '09',
+    title: 'Lending Agents',
+    kicker: 'Three deployable agents',
+    description: 'Pre-due collections, post-due collections and sales for a lender, in English, Hindi and Hinglish. Includes planned outreach, guarded promises to pay, handoff to a person, live evaluations and lessons that a person approves.',
+    interface: 'HTTP API + worker',
+    substrate: 'PostgreSQL · Docker',
+    tags: ['procedures', 'outreach', 'evaluation', 'handoff'],
+    path: 'apps/examples/lending-agents',
+    guide: '/blog/building-lending-agents/',
+    command: 'cd apps/examples/lending-agents && docker compose up --build --detach --wait',
+  },
 ];
 
 const labs = [
+  {
+    title: 'Booking Agent',
+    description: 'The finished code from Building Agents with Kuralle 101: one tool, one guarded procedure, a scripted test and ten simulated customers.',
+    path: 'apps/examples/booking-agent',
+    command: 'bun run --cwd apps/examples/booking-agent chat',
+    tags: ['tutorial', 'procedures', 'simulation'],
+  },
   {
     title: 'Filesystem on Cloudflare',
     description: 'A persistent Kuralle workspace inside a real Cloudflare AIChatAgent Durable Object using its own SQLite storage.',

@@ -1,0 +1,66 @@
+# Runs the three applications with stand-in business systems, for development and demos.
+x-app: &app
+  build: &build
+    context: ../../..
+    dockerfile: apps/examples/lending-agents/Dockerfile
+  image: kuralle-lending-agents
+  restart: unless-stopped
+  # Longer than a turn may take, so a reply in progress is finished before the process ends.
+  stop_grace_period: 70s
+  depends_on:
+    postgres: { condition: service_healthy }
+    systems: { condition: service_started }
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+    interval: 10s
+    timeout: 5s
+    start_period: 20s
+x-env: &env
+  OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY in .env}
+  PARASAIL_API_KEY: ${PARASAIL_API_KEY:?Set PARASAIL_API_KEY in .env}
+  SERVICE_TOKEN: ${SERVICE_TOKEN:?Set SERVICE_TOKEN in .env}
+  SYSTEMS_API_URL: http://systems:4000
+  SYSTEMS_API_TOKEN: ${SYSTEMS_API_TOKEN:-local-systems-token}
+  ROLE: all
+  PORT: "8080"
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: postgres
+    ports: ["127.0.0.1:5433:5432"]
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./deploy/create-databases.sql:/docker-entrypoint-initdb.d/create-databases.sql:ro
+    healthcheck:
+      # The last database created, so the applications wait for the whole script.
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "sales", "-h", "127.0.0.1"]
+      interval: 3s
+      retries: 20
+
+  systems:
+    build: *build
+    image: kuralle-lending-agents
+    command: ["node", "dist/mock-systems/main.js"]
+    environment:
+      SYSTEMS_API_TOKEN: ${SYSTEMS_API_TOKEN:-local-systems-token}
+    ports: ["127.0.0.1:4000:4000"]
+
+  pre-due:
+    <<: *app
+    environment: { <<: *env, APP: pre-due, DATABASE_URL: "postgres://postgres:postgres@postgres:5432/pre_due" }
+    ports: ["127.0.0.1:8081:8080"]
+
+  post-due:
+    <<: *app
+    environment: { <<: *env, APP: post-due, DATABASE_URL: "postgres://postgres:postgres@postgres:5432/post_due" }
+    ports: ["127.0.0.1:8082:8080"]
+
+  sales:
+    <<: *app
+    environment: { <<: *env, APP: sales, DATABASE_URL: "postgres://postgres:postgres@postgres:5432/sales" }
+    ports: ["127.0.0.1:8083:8080"]
+
+volumes:
+  database:

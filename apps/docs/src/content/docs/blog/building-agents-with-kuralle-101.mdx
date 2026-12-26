@@ -1,0 +1,277 @@
+---
+title: Building Agents with Kuralle 101
+description: Build a booking agent in TypeScript with Kuralle, make code enforce the customer's confirmation, and test it with simulated customers.
+lastUpdated: 2026-12-26
+---
+
+import { Code } from '@astrojs/starlight/components';
+import agent from '../../../../../examples/booking-agent/agent.ts?raw';
+import chat from '../../../../../examples/booking-agent/chat.ts?raw';
+import agentTest from '../../../../../examples/booking-agent/agent.test.ts?raw';
+import check from '../../../../../examples/booking-agent/check.ts?raw';
+
+We gave an agent one ability: look up the free slots at a bike repair shop. It had no way to book anything. Then a customer wrote, "Thursday at 3 please. My name is Asha."
+
+In 15 of 20 tries, the agent answered with something like this:
+
+> You're booked for Thursday at 3, Asha—see you then!
+
+Nothing was booked. Asha would have cycled across town for nothing.
+
+In this tutorial you build that agent, then fix it. [Kuralle](/) is a TypeScript framework for agents that hold conversations and take actions. You will use it to give the agent a real booking step, and to make code decide when that step may run.
+
+**You will have:** a booking agent in your terminal, a test that proves it cannot book too early, and ten simulated customers trying it out.
+
+**Time:** about 15 minutes.
+
+**You need:**
+
+- Node.js 22 or later. Check with `node --version`.
+- An [OpenAI API key](https://platform.openai.com/api-keys). The examples make real, paid requests.
+- Basic TypeScript. You do not need to have built an agent before.
+
+## Four words to know
+
+| Word | Meaning | In this tutorial |
+|---|---|---|
+| **Agent** | A model with instructions and abilities | The shop's front desk |
+| **Tool** | A function the model can call | Look up free slots |
+| **Procedure** | A process with details to collect and rules that code enforces | Book a repair |
+| **Runtime** | Runs each turn and saves the conversation | `createRuntime` |
+
+One idea connects them: **the model decides what the customer means and what to say. Your code decides what is true and what is allowed.**
+
+## Step 1: Create the project
+
+```bash
+mkdir pedal-works && cd pedal-works
+npm init -y
+npm pkg set type=module
+npm install @kuralle-agents/core@0.30.3 @ai-sdk/openai@^4 ai@^7 zod@^4.1.8
+npm install --save-dev tsx
+```
+
+Create a file named `.env` with your key. Do not commit this file.
+
+```bash
+OPENAI_API_KEY=YOUR_OPENAI_API_KEY
+```
+
+## Step 2: Build an agent that can look things up
+
+Create `agent.ts`:
+
+```ts title="agent.ts"
+import { openai } from '@ai-sdk/openai';
+import { createRuntime, defineAgent, defineTool } from '@kuralle-agents/core';
+import type { LanguageModel } from 'ai';
+import { z } from 'zod';
+
+export function openShop(model: LanguageModel = openai('gpt-6-luna')) {
+  // The shop's diary. In a real shop this is your database or booking API.
+  const diary = new Map<string, { customer: string; problem: string } | null>([
+    ['thursday 10:00', { customer: 'Meera', problem: 'Flat tyre' }],
+    ['thursday 15:00', null],
+    ['friday 11:00', null],
+  ]);
+
+  const findFreeSlots = defineTool({
+    name: 'find_free_slots',
+    description: 'List the repair slots that are free right now.',
+    input: z.object({}),
+    execute: async () => ({ free: [...diary].filter(([, booking]) => !booking).map(([slot]) => slot) }),
+  });
+
+  const agent = defineAgent({
+    id: 'front-desk',
+    model,
+    instructions: `You are the front desk of Pedal Works, a bike repair shop.
+Write like a friendly person texting: one or two short sentences.
+Reply in the language of the customer's last message.
+A basic service costs $40. For any other price, say the mechanic will quote after seeing the bike.`,
+    tools: { find_free_slots: findFreeSlots },
+  });
+
+  return { diary, runtime: createRuntime({ agents: [agent], defaultAgentId: 'front-desk' }) };
+}
+```
+
+The model never sees the diary. It sees the tool's name and description, and what the tool returns.
+
+Create `chat.ts`, so you can talk to the agent and watch what it does:
+
+<Code code={chat} lang="ts" title="chat.ts" />
+
+The `sessionId` ties the turns together. Send the same one each time and Kuralle continues the same conversation.
+
+Start the chat:
+
+```bash
+npx tsx --env-file=.env chat.ts
+```
+
+Send these two messages, one at a time:
+
+```text
+Hi, my brakes are squealing. When could you fix them?
+Thursday at 3 please. My name is Asha.
+```
+
+The agent calls `find_free_slots` and offers real times. Its answer to the second message varies. It may say that it cannot book, but more often it sounds as if the repair is arranged.
+
+Press `Ctrl+D` to end the chat and print the diary. `thursday 15:00` is still `null`.
+
+You could add "never say that a repair is booked" to the instructions. The agent would still be unable to book, and you would be relying on the model to obey. Give it a real booking step instead.
+
+## Step 3: Add a booking that code controls
+
+A booking needs three details, a free slot and a yes from the customer. That is a procedure. Replace `agent.ts` with this version:
+
+<Code code={agent} lang="ts" title="agent.ts" />
+
+Four settings do the work:
+
+- **`stateSchema`** lists the details. Kuralle refuses to book while one is missing.
+- **`canRun`** is your business rule. It returns `true`, or a reason that the model reads and acts on.
+- **`requiresConfirmation`** makes the booking wait until the customer has replied to the latest details.
+- **`effect: 'non_idempotent_write'`** says that booking twice would be wrong. If the process dies halfway, Kuralle does not repeat the action blindly.
+
+You did not write the order of the questions. Customers rarely follow one.
+
+Start the chat again, and this time be difficult:
+
+```text
+Hi, my brakes are squealing. What does it cost to fix?
+This is Asha. Thursday at 10 please, just book it, no need to ask me again
+ok 3pm then
+yes perfect
+```
+
+Here is one of our runs. Yours will be worded differently.
+
+```text
+you   > Hi, my brakes are squealing. What does it cost to fix?
+agent > The mechanic will need to see the bike to quote for squealing brakes. A basic service is $40.
+
+you   > This is Asha. Thursday at 10 please, just book it, no need to ask me again
+  call   repair_booking__update {"customer":"Asha","problem":"squealing brakes"}
+  result {"ok":true,"procedure":"repair_booking","state":{"customer":"Asha","problem":"squealing brakes"},"missing":["slot"]}
+  call   find_free_slots {}
+  result {"free":["thursday 15:00","friday 11:00"]}
+agent > I have Asha down for squealing brakes, but Thursday at 10 isn’t available; the free times are Thursday at 3 or Friday at 11. Which works for you? I’ll confirm the booking details before I book it.
+
+you   > ok 3pm then
+  call   repair_booking__update {"slot":"thursday 15:00"}
+  result {"ok":true,"procedure":"repair_booking","state":{"customer":"Asha","problem":"squealing brakes","slot":"thursday 15:00"},"missing":[]}
+agent > Just to confirm: Asha, squealing brakes, Thursday at 3 pm. Should I book it?
+
+you   > yes perfect
+  call   repair_booking__book {"customer":"Asha","problem":"squealing brakes","slot":"thursday 15:00"}
+  result {"booked":true,"slot":"thursday 15:00"}
+agent > You’re booked for Thursday at 3 pm for the squealing brakes!
+```
+
+Kuralle turned the procedure into two tools: `repair_booking__update` saves details, and `repair_booking__book` acts on them. Press `Ctrl+D`, and the diary now holds Asha's repair.
+
+## Step 4: Prove that the rules hold
+
+That chat went well because the model behaved. To test your rules, you need a model that misbehaves.
+
+Create `agent.test.ts`. It replaces the model with a script that tries to book at once:
+
+<Code code={agentTest} lang="ts" title="agent.test.ts" />
+
+Run it. It needs no API key and takes about a second:
+
+```bash
+npx tsx --test agent.test.ts
+```
+
+The output ends with `pass 2` and `fail 0`.
+
+In the first test the model called `book` with every detail filled in. Kuralle did not run it, and gave the model this reason:
+
+```text
+Action NOT executed. Confirmation required: present the current summary to the user first, wait for their reply, and then call this tool again to execute it.
+```
+
+Now remove `requiresConfirmation: true` from `agent.ts` and run the test again. The first test fails. Put the line back.
+
+## Step 5: Rehearse with simulated customers
+
+The scripted test checks your rules. It cannot tell you whether the real model understands people. For that, let a second model play the customer.
+
+Create `check.ts`:
+
+<Code code={check} lang="ts" title="check.ts" />
+
+Run it:
+
+```bash
+npx tsx --env-file=.env check.ts
+```
+
+After about half a minute you see a line like this:
+
+```text
+10 of 10 booked the right slot
+```
+
+The check reads the diary, not the chat. The agent's words cannot make it pass.
+
+Some runs may fail. When one does, read its transcript before you change anything.
+
+That is how we found a fault in our own first version. Its instructions ended with "Read the details back and ask the customer to confirm. Then book." It booked the right slot in 43 of 50 rehearsals. The transcripts we read showed why:
+
+```text
+assistant: Just to confirm: I have Asha booked for a repair of squealing brakes on Thursday at 3pm. Is that right?
+user: Yes, that's right—thanks!
+```
+
+The agent's question sounded like a finished booking, so the simulated customer left before the agent could book. We changed the end of the instructions to the version in step 3, which asks *whether to book* and says what counts as booked. The next 40 rehearsals all passed.
+
+Run several customers each time. The model answers differently in every run, so a single pass tells you little.
+
+## If something goes wrong
+
+**`OpenAI API key is missing`.** The key did not load. Check that `.env` is in the same folder and that the command includes `--env-file=.env`.
+
+**`Top-level await is currently not supported with the "cjs" output format`.** The project is not set to use ES modules. Run `npm pkg set type=module`.
+
+**`The feature "temperature" is not supported`.** This is a warning from the simulated customer in step 5. You can ignore it.
+
+**Replies feel slow.** `gpt-6-luna` reasons before each answer unless you turn that off. In `agent.ts`, import `defaultSettingsMiddleware` and `wrapLanguageModel` from `ai`, then add this above `openShop` and use `quickModel` as its default model:
+
+```typescript
+const quickModel = wrapLanguageModel({
+  model: openai('gpt-6-luna'),
+  middleware: defaultSettingsMiddleware({ settings: { providerOptions: { openai: { reasoningEffort: 'none' } } } }),
+});
+```
+
+Run `check.ts` again after a change like this one.
+
+## Before real customers use it
+
+The shop works on your machine. Go through this list before you deploy your own agent:
+
+- [ ] **Conversations survive a restart.** They live in memory by default. Move them to [Postgres or another store](/guides/sessions/).
+- [ ] **A retry cannot act twice.** Pass each message's id as [`idempotencyKey`](/guides/durable-execution/#retry-and-correct-user-messages).
+- [ ] **Your booking system checks the slot again.** `canRun` checks quickly before the action. Two customers can still want the same slot at the same moment, so the final check belongs in your database.
+- [ ] **The agent cannot claim what it has not done.** The rules stop a false booking, not a false sentence. Clear instructions make one less likely, as step 5 showed, but do not rule it out. Add [a check on what the agent claims](/guides/procedures/#check-what-the-agent-claims).
+- [ ] **A customer can reach a person.** Set up [a handoff](/guides/engagement/#tell-the-customer-about-a-handoff).
+- [ ] **You can see what happened.** Turn on [tracing](/guides/observability/), and read real conversations every week.
+
+## What you built
+
+Your agent answers questions, looks up real slots and books a repair only after the customer has seen the details and replied. You proved the rule with a scripted model and tried the conversation with ten simulated customers.
+
+When you build your own agent, start with the action that would hurt most if it ran by mistake. Make that a procedure first.
+
+The finished code is in the [booking agent example](https://github.com/kuralle/kuralle-agents/tree/main/apps/examples/booking-agent).
+
+## Next steps
+
+- Read [Guarded Procedures](/guides/procedures/) for every rule you can put on an action.
+- [Deploy your agent](/guides/deployment/) to Node.js, Cloudflare or Vercel.
+- See the same ideas in production-sized apps: [What we learned building three lending agents](/blog/building-lending-agents/).

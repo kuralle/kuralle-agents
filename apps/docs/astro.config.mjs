@@ -64,6 +64,11 @@ const plugins = [
         paths: ['examples/**'],
       },
       {
+        label: 'Blog',
+        description: 'Tutorials and lessons from building agents with Kuralle',
+        paths: ['blog/**'],
+      },
+      {
         label: 'API Reference',
         description: 'API reference for Kuralle packages',
         paths: ['api/**'],
@@ -90,6 +95,14 @@ const sidebar = [
       { label: 'Upgrade to 0.29', link: '/upgrade-0-29/' },
       { label: 'Build an Agent', link: '/guides/build-an-agent' },
       { label: 'File-authored Agents', link: '/guides/file-authored-agents' },
+    ],
+  },
+  {
+    label: 'Blog',
+    collapsed: false,
+    items: [
+      { label: 'Building Agents with Kuralle 101', link: '/blog/building-agents-with-kuralle-101/' },
+      { label: 'What We Learned Building Three Lending Agents', link: '/blog/building-lending-agents/' },
     ],
   },
   {

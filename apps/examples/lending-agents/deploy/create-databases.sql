@@ -1,0 +1,3 @@
+CREATE DATABASE pre_due;
+CREATE DATABASE post_due;
+CREATE DATABASE sales;

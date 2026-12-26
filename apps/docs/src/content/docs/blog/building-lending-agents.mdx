@@ -1,0 +1,96 @@
+---
+title: What we learned building three lending agents
+description: Notes from building pre-due, post-due and sales agents in Hindi, English and Hinglish on Kuralle.
+lastUpdated: 2026-12-26
+---
+
+Vikram rides deliveries in Jaipur, and his scooter instalment is twelve days late. Someone from the lender writes to him. What happens next decides whether he pays on Friday or stops answering.
+
+We built [three agents](https://github.com/kuralle/kuralle-agents/tree/main/apps/examples/lending-agents) for conversations like this one. The first reminds customers before a payment is due. The second talks with those who are late. The third helps people decide whether to borrow at all. They run on [Kuralle](https://agents.kuralle.com), speak English, Hindi and Hinglish, and use `gpt-6-luna` with reasoning switched off.
+
+The first complete version passed 8 of 15 test conversations. The last round passed 76 of 76, and the four rounds before it passed 74 or 75. Most of the distance came from reading transcripts, and almost none from better adjectives in the prompt.
+
+## Split the work between code and model
+
+One rule shaped everything: code decides what is true and allowed, and the model decides what the customer means and what to say.
+
+The prompt does not say "only contact people between 8 and 7". A worker checks the clock. The prompt does not hope the model remembers the balance. A tool returns `₹4,200`, already formatted, and the model repeats it.
+
+We also banned regular expressions and word lists. Hinglish has no fixed spelling, so *haan*, *han* and *haanji* are all a yes. A list of threats would miss most of them and block a customer support line that happens to mention the police. Where meaning matters, a model reads for meaning. Where a rule is exact, code checks a date, a flag or a tool call, and never a sentence.
+
+## "Yes" needs an order of events
+
+The best thing in the design is also what broke first.
+
+Kuralle lets an action demand confirmation. The customer must have written *after* the details last changed. The model cannot agree with itself.
+
+Then Vikram said "haan", and the agent told him there was a technical problem. Every time.
+
+The agent had asked for confirmation in words, without saving the amount first. After the yes, it saved and recorded in one go. Kuralle refused, correctly, since the details had just changed. Nobody had told the model about the order.
+
+We added one sentence: *as soon as the customer names a detail, save it before you reply*. Two of two runs had failed, the next four passed, and we moved on.
+
+Then we followed our own tutorial, and the agent asked for the yes twice. We measured it: one yes was enough in 8 of 12 conversations. Kuralle 0.29 showed a procedure's instructions only after its first detail was saved, so the model never saw our sentence when it needed it. We moved it into the procedure's description, which was always visible, and one yes was enough in 23 of 24. Kuralle 0.30 shows the instructions from the first turn and states the order itself. We deleted our sentence, and the result was again 23 of 24.
+
+When you give a model a guarded action, explain the sequence as well as the rule. Then check that the model can see the explanation at the moment it decides.
+
+## Telling the model "never" made it worse
+
+A farmer who had lost his crop kept being passed to a colleague, although the agent could request a hardship review itself. So we wrote into the tool's description: never use it because someone finds it hard to pay.
+
+He was then handed over more often. The scenario had passed six runs in a row, and now it passed one in three. We had put the idea in the model's head.
+
+We moved the decision into code. The model now states what the subject is, and the tool answers "you can help with this yourself, ask what he could manage each month". Four of four.
+
+That fix hurt someone else. A shopkeeper asked for a person three times and was refused, because the model had filed her request under "finds it hard to pay". Now a customer who asks for a person always gets one, and the agent can be sent back only once. Whenever code overrules a model, check who is on the other side of it.
+
+## Do not tell it the customer's language
+
+The lender's records say that Vikram prefers Hinglish. Passing that on seemed helpful. We wrote: *their records say they prefer Hinglish, but the message they just sent decides.*
+
+We tried three wordings on the same 115 replies, in English, Hindi and Hinglish:
+
+| What we told the model | Replies in the wrong language |
+|---|---|
+| Reply in the language and script of the message they just sent | 8, and 14 in a second run |
+| The same, plus the preferred language on record | 48 |
+| The same, plus "judge that from its words alone, not from their name or from earlier messages" | 0, and 1 in a second run |
+
+Naming the preference pulled the replies towards it, whatever the rest of the sentence said. The agent now hears about the recorded language only when it writes first.
+
+## The bugs were between the turns
+
+Our evaluations started a conversation, had it and scored it. Three faults lived where they could not see.
+
+**The reminder that never reminded.** A customer asked to be reminded tomorrow at six. At six the next day the agent wrote: "Sure, I'll remind you tomorrow at six." Conversation history has no dates, so *tomorrow* was still tomorrow. We found it by sending a real reminder and reading it. Scenarios can now start when a planned message comes due. The tool also refuses to schedule anything unless it is answering a customer, so a reminder cannot renew itself. In 48 trials, one reminder still mentioned another reminder that did not exist.
+
+**The reply that vanished.** We killed a server in the middle of a dispute. The dispute was filed once, as it should be, and the customer's retry returned an empty reply. The framework had finished the work and had no one to give the answer to. The app now remembers which message each turn belongs to.
+
+**The customer with a past.** An agent told Mohan, "you said you have ₹5,000 left each month." The judge called it invented. It was true, though. Another simulated Mohan had said it in an earlier run, and a default setting, since removed from Kuralle, had saved it to a file in the home directory. The judge was right that something was wrong, and wrong about what. Read the transcript before you fix the prompt.
+
+## Judge the judge
+
+A second model, `DeepSeek-V4.1-Flash-1214`, scores every conversation. It is useful and it is often wrong. It marked real reference numbers as made up, because we had not shown it what the loan system returned. Once it saw the same data as the agent, those errors stopped.
+
+We trust it for tone and never for facts we can check. "Is there exactly one promise of ₹2,000 in the loan system?" is a line of code.
+
+We also run each scenario several times. A single pass from a model that varies tells you very little.
+
+## Learning, with a person at the door
+
+After conversations go quiet, the judge reviews them and proposes lessons. In one early run it produced eight. Most repeated instructions the agent already had, and the test run rejected the set. After we showed it the instructions, it proposed one:
+
+> When a customer asks or worries about paying late, explain factually what happens next, without implying wrongdoing or adding pressure.
+
+That is a good lesson, and it still waited for a person. For a lender, "this wording gets more people to pay" is no proof that the wording is acceptable.
+
+## What we have not solved
+
+- Replies take 3 to 10 seconds. That is fine in a chat and too slow for a call.
+- Across the last five rounds, 7 of 380 simulated conversations missed our bar.
+- The simulated customers are polite inventions. Real ones will find things that ours did not.
+- We have shown that lessons do no harm in tests. Whether they help more people pay is a question for real data.
+
+## Try it
+
+[Your first recovery conversation](https://github.com/kuralle/kuralle-agents/blob/main/apps/examples/lending-agents/docs/tutorials/first-recovery-conversation.md) takes about 15 minutes, and you get to be Vikram. Then read [the architecture](https://github.com/kuralle/kuralle-agents/blob/main/apps/examples/lending-agents/docs/explanation/architecture.md), or go straight to [connecting your systems](https://github.com/kuralle/kuralle-agents/blob/main/apps/examples/lending-agents/docs/how-to/connect-your-systems.md).

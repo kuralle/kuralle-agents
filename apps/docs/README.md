@@ -30,6 +30,7 @@ The build validates MDX, navigation, TypeDoc generation, and the static output. 
 
 - `src/content/docs/index.mdx` — product overview
 - `src/content/docs/examples/` — runnable examples catalogue
+- `src/content/docs/blog/` — tutorials and lessons learned; code comes from `apps/examples/`
 - `src/content/docs/guides/` — task, concept, and operations documentation
 - `src/examples/` — raw code imported into MDX
 - `src/components/` — docs-only Astro presentation components

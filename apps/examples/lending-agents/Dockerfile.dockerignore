@@ -1,0 +1,15 @@
+# The build context is the repository root. Allow only what the image is built from.
+*
+!package.json
+!bun.lock
+!packages/*/package.json
+!apps/*/*/package.json
+!packages/core
+!packages/deployment
+!packages/fs
+!packages/postgres-store
+!apps/examples/lending-agents
+**/node_modules
+**/dist
+**/.env
+**/.env.*

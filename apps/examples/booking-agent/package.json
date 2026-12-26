@@ -1,0 +1,24 @@
+{
+  "name": "@kuralle-examples/booking-agent",
+  "private": true,
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "chat": "node --env-file=.env --import tsx chat.ts",
+    "rehearse": "node --env-file=.env --import tsx check.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test agent.test.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "^4.0.0",
+    "@kuralle-agents/core": "workspace:*",
+    "ai": "^7.0.0",
+    "zod": "^4.1.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  }
+}

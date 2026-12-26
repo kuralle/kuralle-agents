@@ -1,0 +1,41 @@
+{
+  "name": "@kuralle-examples/lending-agents",
+  "private": true,
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Pre-due collections, post-due collections and sales agents for a lender, built on Kuralle.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "systems": "node --env-file=.env --import tsx src/mock-systems/main.ts",
+    "dev": "node --env-file=.env --import tsx src/main.ts",
+    "build": "bun build src/main.ts src/mock-systems/main.ts src/learning/cli.ts --root src --outdir dist --target node --external pg-native",
+    "start": "node dist/main.js",
+    "typecheck": "tsc",
+    "test": "vitest run --exclude '**/*.integration.test.ts'",
+    "test:integration": "node --env-file-if-exists=.env node_modules/vitest/vitest.mjs run integration",
+    "eval": "node --env-file=.env --import tsx src/evals/cli.ts",
+    "learn": "node --env-file=.env --import tsx src/learning/cli.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "^4.0.0",
+    "@ai-sdk/openai-compatible": "^3.0.0",
+    "@hono/node-server": "^2.0.12",
+    "@kuralle-agents/core": "workspace:*",
+    "@kuralle-agents/postgres-store": "workspace:*",
+    "ai": "^7.0.0",
+    "hono": "^4.12.0",
+    "pg": "8.22.0",
+    "zod": "^4.1.8"
+  },
+  "devDependencies": {
+    "@ai-sdk/provider": "^4.0.43",
+    "@types/node": "^22.20.0",
+    "@types/pg": "^8.20.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vitest": "^4.1.10"
+  }
+}
