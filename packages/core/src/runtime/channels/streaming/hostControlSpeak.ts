@@ -88,7 +88,20 @@ export async function speakWithHostControl(args: {
     },
   };
 
-  const spoken = await speakGated({ ctx, mode, turnId, source: wrappedSource, runGate });
+  // A control tool discards the text beside it. In `turn` mode the whole text is gated after the
+  // tool ran, so there is nothing left to check: a guard that throws must not lose the handoff.
+  const gateSpokenText: typeof runGate =
+    mode === 'turn'
+      ? async (text, final) =>
+          getToolControl() ? { blocked: false, text: '' } : runGate(text, final)
+      : runGate;
+  const spoken = await speakGated({
+    ctx,
+    mode,
+    turnId,
+    source: wrappedSource,
+    runGate: gateSpokenText,
+  });
 
   toolControl = getToolControl();
   if (toolControl) {

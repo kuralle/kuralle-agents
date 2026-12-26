@@ -48,6 +48,8 @@ const logContact = defineTool({
 
 Your code sets the wake, not the model, so a tool can trust its payload.
 
+The wake is saved with the run. If the turn pauses for approval, fails, or loses its process, the call that continues it has the same `ctx.wake`, and the model sees the same wake note. It ends when the turn completes or when the user writes. The payload is saved as JSON, so use plain values.
+
 ## Wiring a tool to an agent
 
 Pass your effect tools as a single `tools` record on the agent. Kuralle shows them to the model and records each call in its journal.

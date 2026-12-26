@@ -31,6 +31,8 @@ export interface CloseRunOptions {
   hooks?: Hooks;
   ctx: RunContext;
   ended?: boolean;
+  /** The turn produced its reply. False when it threw or was cancelled. */
+  completed?: boolean;
   endReason?: string;
   extraction?: CloseRunExtractionOptions;
 }
@@ -39,6 +41,7 @@ export async function closeRun(options: CloseRunOptions): Promise<void> {
   const { session, runState, runStore, sessionStore, hooks, ctx } = options;
 
   consumeTurnNotes(runState);
+  if (options.completed && !runState.waitingFor) delete runState.wake;
   runState.updatedAt = Date.now();
   if (options.ended) {
     runState.status = 'finished';

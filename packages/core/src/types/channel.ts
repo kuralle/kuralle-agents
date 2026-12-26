@@ -5,6 +5,7 @@ import type { AnyTool } from './effectTool.js';
 import type { DispatchMode } from '../runtime/dispatchMode.js';
 import type { EscalationReason } from '../escalation/types.js';
 import type { TurnIncompletePayload } from './stream.js';
+import type { ToolCallRecord } from './session.js';
 import type { Instructions } from './agentConfig.js';
 
 export type DriverOutputCapability =
@@ -51,6 +52,8 @@ export interface TurnUsageSnapshot {
 export interface TurnResult {
   text: string;
   toolResults: ToolResultRecord[];
+  /** The same calls as `toolResults`, with their outcome. Output guards read them as evidence. */
+  toolCallsMade?: ToolCallRecord[];
   runId?: string;
   control?: TurnControl;
   interrupted?: boolean;

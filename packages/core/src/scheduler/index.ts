@@ -7,6 +7,7 @@ import {
   sweepDeadlines,
   type RecoverOrphanedRunsOptions,
   type SweepDeadlinesOptions,
+  type SweepRunHooks,
   type SweepRuntime,
 } from '../runtime/durable/sweep.js';
 
@@ -113,14 +114,16 @@ export function isSweepJob(job: ScheduledJob): boolean {
 
 /**
  * Registers both `recoverOrphanedRuns` and `sweepDeadlines` as the handler for
- * `kuralle.sweep` jobs.
+ * `kuralle.sweep` jobs. A failure in one does not skip the other: `onError` is
+ * called once per tick, with one `AggregateError` when both failed.
  *
  * Exactly one sweeper per RunStore. The run mutex is in-process only; two
- * schedulers against the same store race recoveries of the same orphan.
+ * schedulers against the same store race recoveries of the same orphan, unless
+ * `aroundRun` holds a lock they share.
  */
 export function createSweepJobRunner(
   runtime: SweepRuntime,
-  opts?: {
+  opts?: SweepRunHooks & {
     onError?: (error: unknown, job: ScheduledJob) => void;
     reschedule?: (job: ScheduledJob) => Promise<string>;
     /** Send the reply of a turn that was recovered after a crash. */
@@ -133,10 +136,16 @@ export function createSweepJobRunner(
     if (!isSweepJob(job)) {
       return;
     }
-    try {
-      await recoverOrphanedRuns(runtime, { onRecovered: opts?.onRecovered });
-      await sweepDeadlines(runtime, { onDelivered: opts?.onDelivered });
-    } catch (error) {
+    const { runOptions, aroundRun, onRecovered, onDelivered } = opts ?? {};
+    const failures: unknown[] = [];
+    const collect = (error: unknown) => void failures.push(error);
+    await recoverOrphanedRuns(runtime, { runOptions, aroundRun, onRecovered }).catch(collect);
+    await sweepDeadlines(runtime, { runOptions, aroundRun, onDelivered }).catch(collect);
+    if (failures.length > 0) {
+      const error =
+        failures.length === 1
+          ? failures[0]
+          : new AggregateError(failures, 'Run recovery and the deadline sweep both failed');
       if (opts?.onError) {
         opts.onError(error, job);
       } else {

@@ -212,9 +212,9 @@ in your database, and wake the agent:
 
 ```typescript
 export async function onPaymentConfirmed(sessionId: string, eventId: string, orderId: string) {
+  if (!(await claimEvent(eventId))) return; // Your own record of handled webhooks.
   const handle = runtime.run({
     sessionId,
-    idempotencyKey: eventId, // A repeated webhook is ignored.
     wake: { reason: 'payment confirmed', payload: { orderId } },
   });
   await handle;

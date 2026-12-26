@@ -1,4 +1,5 @@
 import type { ModelMessage, UserContent } from 'ai';
+import type { WakeOptions } from '../../scheduler/index.js';
 
 export type StepKind = 'tool' | 'approval' | 'signal' | 'now' | 'uuid';
 
@@ -80,6 +81,12 @@ export interface RunState {
    * a model error continues the turn instead of being mistaken for an answered duplicate.
    */
   pendingDelivery?: { key: string; requestHash: string };
+  /**
+   * The wake that started the current turn. It stays while the turn is paused or was interrupted,
+   * so the call that continues it still knows no user wrote. Cleared when the turn completes or a
+   * user message starts a new one.
+   */
+  wake?: WakeOptions;
   pendingInput?: UserContent[];
   lastExtractedMessageCount?: number;
   leaseHolder?: string;

@@ -54,6 +54,7 @@ export function createModelTurnLoopState(): ModelTurnLoopState {
 
 export function applyModelTurnLoopState(result: TurnResult, state: ModelTurnLoopState): void {
   result.toolResults = state.toolResults;
+  result.toolCallsMade = state.toolCallsMade;
   result.control ??= state.control;
   if (state.toolMessages.length > 0) result.toolMessages = state.toolMessages;
   if (state.usage && state.usage.totalTokens > 0) result.usage = state.usage;

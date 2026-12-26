@@ -1,8 +1,8 @@
 import { UncertainEffectError } from '../tools/effect/errors.js';
-import { admitInput, announceInputBlock } from './policies/agentTurn.js';
+import { admitInput, announceInputBlock, applyPostTurnPolicies } from './policies/agentTurn.js';
 import type { LanguageModel, ModelMessage, TelemetryOptions, TranscriptionModel } from 'ai';
 import type { UserInputContent } from './userInput.js';
-import type { Session } from '../types/session.js';
+import type { Session, ToolCallRecord } from '../types/session.js';
 import type { SessionEventLog } from '../events/SessionEventLog.js';
 import type { SessionStore } from '../session/SessionStore.js';
 import type { AuditListOptions, ConversationAuditEntry } from '../audit/types.js';
@@ -26,6 +26,7 @@ import { createNoSkillsGetSkill } from '../skills/skillHandle.js';
 import { restoreLiveSkillCatalog } from '../skills/liveSkillCatalog.js';
 import { readResolvedSkillsCache, mergeResolvedSkills } from '../skills/resolvedSkillsState.js';
 import { hostLoop, type HostLoopResult } from './hostLoop.js';
+import { isHandoffResult } from '../tools/handoff.js';
 import { isHandoffOscillating } from './handoffOscillation.js';
 import { applyHandoffContinuation } from './handoffContinuation.js';
 import { isDegradableRuntimeError, SAFE_DEGRADED_MESSAGE } from './degrade.js';
@@ -329,6 +330,8 @@ export class Runtime {
 
       const usageBaseline = readCumulativeUsage(freshRunState.state);
       resetTurnPeakPromptTokens(freshRunState.state);
+      // A turn that continues an interrupted wake has no `opts.wake`; the run remembers it.
+      const wake = opts.wake ?? freshRunState.wake;
       const heldForHuman = freshRunState.status === 'paused' && !freshRunState.waitingFor;
 
       const skillActivations: SkillActivation[] = [];
@@ -351,7 +354,7 @@ export class Runtime {
         emit,
         signalDelivery: opts.signalDelivery,
         telemetry: this.telemetry,
-        wake: opts.wake,
+        wake,
       });
       runCtx.retrievalCache = knowledgeProvider?.createSessionCache();
 
@@ -370,8 +373,8 @@ export class Runtime {
       }
       await runHookSafely('onStart', () => this.hooks?.onStart?.(runCtx));
 
-      if (opts.wake) {
-        emit({ channel: 'internal', type: 'wake', payload: { reason: opts.wake.reason } });
+      if (wake) {
+        emit({ channel: 'internal', type: 'wake', payload: { reason: wake.reason } });
       }
 
       const driver = opts.driver ?? this.config.driver ?? new TextDriver();
@@ -380,6 +383,7 @@ export class Runtime {
       let ended = false;
       let endReason: string | undefined;
       let overflowRetried = false;
+      let completed = false;
 
       try {
         if (opened.resumedDelivery) assertNoUncertainTool(steps, runCtx);
@@ -440,9 +444,15 @@ export class Runtime {
                   { reason: loopResult.reason ?? 'handoff_to_human', category: loopResult.category },
                   emit,
                 );
-                // A message written for this handoff is always sent. The configured text only
-                // fills silence, so it is skipped when the user already read something.
-                let message = loopResult.userMessage?.trim() || outcome?.userMessage?.trim();
+                // A message written for this handoff is always sent, once the output guards accept
+                // what the agent wrote. The configured text only fills silence, so it is skipped
+                // when the user already read something.
+                let message =
+                  (await guardHandoffMessage(
+                    runCtx,
+                    loopResult.userMessage,
+                    loopResult.toolCallsMade,
+                  )) || outcome?.userMessage?.trim();
                 if (!message && shownMessageIds.size === 0) {
                   message = await resolveEscalationMessage(
                     this.config.escalation?.handoffMessage,
@@ -550,7 +560,8 @@ export class Runtime {
 
         // Before compaction: the reply exists now, so a failure there must not make a retry
         // answer again. An input blocked at opening was never accepted as a delivery.
-        if (!opened.blocked && !abortController.signal.aborted) completeDelivery(runCtx.runState);
+        completed = !abortController.signal.aborted;
+        if (!opened.blocked && completed) completeDelivery(runCtx.runState);
         if (!blocked && !heldForHuman) {
           await this.applyCompaction(runCtx, activeAgent, emit, false);
         }
@@ -567,6 +578,7 @@ export class Runtime {
           ];
           completeDelivery(runCtx.runState);
           await runCtx.runStore.putRunState(runCtx.runState);
+          completed = true;
           ended = true;
           endReason = 'error_degraded';
           loopResult = { kind: 'ended', reason: 'error_degraded' };
@@ -589,6 +601,7 @@ export class Runtime {
           hooks: this.hooks,
           ctx: runCtx,
           ended,
+          completed,
           endReason,
           extraction:
             !abortController.signal.aborted &&
@@ -1163,6 +1176,34 @@ function assertNoUncertainTool(steps: readonly StepRecord[], ctx: RunContext): v
       ctx.toolExecutor.getTool?.(step.name)?.retryPending !== true,
   );
   if (uncertain) throw new UncertainEffectError(uncertain.name, uncertain.key);
+}
+
+/**
+ * Runs the agent's output guards on the handoff message it wrote. Returns `undefined` when they
+ * block it or fail, so the caller uses text the host wrote: a block message is about a normal
+ * reply and may quote the rejected text in its rationale, and it would not mention the handoff.
+ */
+async function guardHandoffMessage(
+  ctx: RunContext,
+  message: string | undefined,
+  toolCallsMade: ToolCallRecord[] = [],
+): Promise<string | undefined> {
+  const text = message?.trim();
+  if (!text) return undefined;
+  // The transfer call carries the message itself, so in full it would be evidence for its own claims.
+  const evidence = toolCallsMade.map((call) => {
+    if (!isHandoffResult(call.result)) return call;
+    const { targetAgentId } = call.result;
+    return { ...call, args: { targetAgentId }, result: { __handoff: true, targetAgentId } };
+  });
+  try {
+    const guarded = await applyPostTurnPolicies(ctx, text, evidence);
+    return guarded.proceed ? guarded.text.trim() : undefined;
+  } catch (error) {
+    if (ctx.abortSignal?.aborted) throw error;
+    console.warn('[Kuralle] output guard failed on a handoff message; not sending it:', error);
+    return undefined;
+  }
 }
 
 /** The user must hear something during a handoff, so a failing or empty message uses `fallback`. */

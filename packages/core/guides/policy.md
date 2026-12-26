@@ -193,6 +193,8 @@ const agent = defineAgent({
 });
 ```
 
+Output checks also cover the `userMessage` the agent writes when it [hands the conversation to a person](./engagement.md#tell-the-customer-about-a-handoff). A blocked message is replaced with your own handoff text.
+
 Neither kind replaces a policy or a [procedure guard](./procedures.md#how-an-action-is-checked). A rule that must hold belongs on the tool call.
 
 ## Policy and handoffs

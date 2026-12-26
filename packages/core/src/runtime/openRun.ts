@@ -10,8 +10,9 @@ import type { RunState, SignalDelivery } from './durable/types.js';
 import { SessionRunStore } from './durable/SessionRunStore.js';
 import { RunNotFoundError, type RunStore } from './durable/RunStore.js';
 import type { ResolvedSelection } from '../types/selection.js';
+import type { WakeOptions } from '../scheduler/index.js';
 import { resetTurnCount } from './policies/limits.js';
-import { addSystemNote } from './systemNotes.js';
+import { addSystemNote, removeSystemNote } from './systemNotes.js';
 import { rejectSystemRoleInCallerMessages } from './stripSystemRoleMessages.js';
 import { mutateSessionWithRetry } from '../session/utils.js';
 import { stripInternalKeys } from './internalRunState.js';
@@ -23,7 +24,7 @@ export interface OpenRunOptions {
   input?: UserInputContent;
   selection?: ResolvedSelection;
   /** Agent-initiated turn: no user input; a wake note is appended instead. */
-  wake?: { reason: string; payload?: Record<string, unknown> };
+  wake?: WakeOptions;
   agentId?: string;
   seedMessages?: ModelMessage[];
   historyDelta?: ModelMessage[];
@@ -242,13 +243,22 @@ export async function openRun(
     runState.messages = [...runState.messages, { role: 'user', content: effectiveInput }];
   }
 
-  if (options.wake && !hasInput) {
-    const payloadNote = options.wake.payload
-      ? ` Context: ${JSON.stringify(options.wake.payload)}.`
-      : '';
+  const userWrote =
+    hasInput || resumedDelivery || options.historyDelta?.at(-1)?.role === 'user';
+  if (options.wake) {
+    // Stores keep run state as JSON, so save the payload in the form a later process reads back.
+    runState.wake = JSON.parse(JSON.stringify(options.wake)) as WakeOptions;
+  } else if (userWrote) {
+    delete runState.wake;
+    removeSystemNote(runState, 'wake');
+  }
+  // Without new input, this call continues the turn that `runState.wake` started, if any.
+  if (runState.wake && !hasInput) {
+    const { reason, payload } = runState.wake;
+    const payloadNote = payload ? ` Context: ${JSON.stringify(payload)}.` : '';
     addSystemNote(
       runState,
-      `[Scheduled wake: ${options.wake.reason}]${payloadNote} ` +
+      `[Scheduled wake: ${reason}]${payloadNote} ` +
         'There is no new user message. Re-engage the user proactively per your instructions; ' +
         'if a task is in progress, follow up on it gently.',
       { lifetime: 'turn', tag: 'wake' },

@@ -317,15 +317,15 @@ To react to something outside the conversation, such as a payment confirmed by a
 
 ```typescript
 export async function onPaymentConfirmed(sessionId: string, eventId: string, orderId: string) {
+  if (!(await claimEvent(eventId))) return; // Already handled.
   await runtime.run({
     sessionId,
-    idempotencyKey: eventId, // A repeated webhook is ignored.
     wake: { reason: 'payment confirmed', payload: { orderId } },
   });
 }
 ```
 
-Verify the webhook before you call `runtime.run`. The agent speaks first in this turn, so send its reply through your channel. Give the agent a tool that reads the payment status, and do not treat the wake note as proof of payment.
+Verify the webhook before you call `runtime.run`. `idempotencyKey` covers user messages only, so record each event id yourself, as `claimEvent` does here, to ignore a repeated webhook. The agent speaks first in this turn, so send its reply through your channel. Give the agent a tool that reads the payment status, and do not treat the wake note as proof of payment.
 
 ## Recover conversations after a crash
 
@@ -360,7 +360,37 @@ If `onRecovered` throws, that run counts as a failure in the `AggregateError`. T
 
 On Cloudflare, `KuralleAgent` does this for you: `startRunSweeper()` saves each reply to the chat and sends it to connected clients. Override `onSweptReply` to send it through another channel.
 
-Run **exactly one sweeper per run store**. Run locks work only inside one process, so two sweepers can recover the same run at once.
+### Give a recovered run its instructions and lock
+
+The options you pass to `runtime.run` belong to the process that stopped. Kuralle saves the [wake](./tools.md#know-what-started-the-turn) and the last `callerInstructions` with the run, but it cannot refresh them. Use two optional hooks to treat a recovered run like any other turn. `recoverOrphanedRuns`, `sweepDeadlines`, and `createSweepJobRunner` all accept them:
+
+```typescript
+import { createSweepJobRunner } from '@kuralle-agents/core';
+
+const runSweep = createSweepJobRunner(runtime, {
+  runOptions: async (ref) => ({
+    callerInstructions: await loadInstructions(ref.sessionId),
+  }),
+  aroundRun: (ref, run) => withSessionLock(ref.sessionId, run),
+  onRecovered: async ({ ref, result }) => {
+    if (result.text) await sendToCustomer(ref.sessionId, result.text);
+  },
+});
+```
+
+| Hook | What it does |
+|---|---|
+| `runOptions(ref)` | Returns `callerInstructions`, `userId`, `deployment`, or `abortSignal` for this run. It is called inside `aroundRun`, just before the run continues |
+| `aroundRun(ref, run)` | Wraps the run and the delivery of its reply. Take your lock, then call `run()` |
+
+- **After the lock:** `run()` reads the run again. If another process finished it while you waited, nothing happens, and `recoverOrphanedRuns` counts it in `skippedLive`.
+- **Lock not available:** return without calling `run()`. The run stays as it is for a later sweep.
+- **Same lock in `onRecovered` or `onDelivered`:** do not take it again. These callbacks run while you hold it.
+- **Errors:** let errors from `run()` pass through, so the sweep can report them.
+
+`createSweepJobRunner` runs the deadline sweep and schedules the next tick even when a recovery fails. `onError` is called at most once per tick, with one `AggregateError` if both sweeps failed.
+
+Run **one sweeper per run store**, unless `aroundRun` holds a lock that all your processes use, including for normal turns. Kuralle's own run locks work only inside one process, so without a shared lock two sweepers can recover the same run at once.
 
 ## Choose storage and route sessions
 

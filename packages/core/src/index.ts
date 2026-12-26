@@ -357,6 +357,8 @@ export type {
   RecoverOrphanedRunsReport,
   RecoveredRunOutcome,
   SweepDeadlinesOptions,
+  SweepRunHooks,
+  SweepRunOptions,
 } from './runtime/durable/sweep.js';
 export {
   DEFAULT_RUN_LEASE_TTL_MS,

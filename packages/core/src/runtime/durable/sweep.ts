@@ -2,13 +2,13 @@ import type { TurnHandle } from '../../types/stream.js';
 import type { TurnResult } from '../../types/channel.js';
 import type { RunOptions } from '../Runtime.js';
 import type { RunStore } from './RunStore.js';
-import type { RunRef } from './types.js';
+import type { RunRef, RunState, SignalDelivery } from './types.js';
 import { deadlineExpiryDelivery } from './deadlineExpiry.js';
 import { isRunLeaseStale } from './runLease.js';
 
 export interface SweepRuntime {
   run(opts: RunOptions): TurnHandle;
-  getRunStore(): RunStore;
+  getRunStore(sessionId?: string): RunStore;
 }
 
 /** A run the sweep continued, with the reply it produced. */
@@ -17,7 +17,26 @@ export interface RecoveredRunOutcome {
   result: TurnResult;
 }
 
-export interface RecoverOrphanedRunsOptions {
+/** Options of `Runtime.run` that belong to the caller, which a sweep cannot supply itself. */
+export type SweepRunOptions = Partial<
+  Pick<RunOptions, 'callerInstructions' | 'userId' | 'deployment' | 'abortSignal'>
+>;
+
+/** Lets the host give each swept run what a normal turn of that conversation gets. */
+export interface SweepRunHooks {
+  /** Options for this run, read just before it continues. If it throws, the run is a failure. */
+  runOptions?: (
+    ref: RunRef,
+  ) => SweepRunOptions | undefined | Promise<SweepRunOptions | undefined>;
+  /**
+   * Wraps the run and the delivery of its reply, for example in a lock shared by your processes.
+   * Call `run` once you hold the lock: it checks the run again and does nothing if another process
+   * has moved it on. Return without calling `run` to leave the run for a later sweep.
+   */
+  aroundRun?: (ref: RunRef, run: () => Promise<void>) => Promise<void>;
+}
+
+export interface RecoverOrphanedRunsOptions extends SweepRunHooks {
   olderThan?: Date | number;
   /**
    * Called with each recovered run's reply, so the host can send it: the caller that started the
@@ -30,10 +49,11 @@ export interface RecoverOrphanedRunsReport {
   recovered: RunRef[];
   /** Same runs as `recovered`, with their replies. */
   outcomes: RecoveredRunOutcome[];
+  /** Runs left alone: another process holds them, or finished them before this sweep got there. */
   skippedLive: number;
 }
 
-export interface SweepDeadlinesOptions {
+export interface SweepDeadlinesOptions extends SweepRunHooks {
   now?: Date | number;
   /** Called with the reply each expired run produced. If it throws, the run is reported as a failure. */
   onDelivered?: (entry: RecoveredRunOutcome) => void | Promise<void>;
@@ -62,6 +82,34 @@ async function collectRefs(
   return refs;
 }
 
+/** Continues one run. Returns `undefined` when it no longer needs this sweep. */
+async function continueRun(args: {
+  runtime: SweepRuntime;
+  ref: RunRef;
+  sessionId: string;
+  hooks: SweepRunHooks;
+  stillDue: (state: RunState) => boolean;
+  signalDelivery?: SignalDelivery;
+  deliver?: (entry: RecoveredRunOutcome) => void | Promise<void>;
+}): Promise<RecoveredRunOutcome | undefined> {
+  const { runtime, ref, sessionId, hooks, signalDelivery, stillDue, deliver } = args;
+  let outcome: RecoveredRunOutcome | undefined;
+  const run = async (): Promise<void> => {
+    // The listing is old by now: earlier runs and the host's lock both take time.
+    const state = await runtime.getRunStore(sessionId).getRunState(ref.runId);
+    if (!state || !stillDue(state)) return;
+    const options = await hooks.runOptions?.(ref);
+    const result = await drainTurn(
+      runtime.run({ ...options, sessionId, runId: ref.runId, signalDelivery }),
+    );
+    const entry = { ref, result };
+    await deliver?.(entry);
+    outcome = entry;
+  };
+  await (hooks.aroundRun ? hooks.aroundRun(ref, run) : run());
+  return outcome;
+}
+
 /**
  * Re-enter `running` runs whose execution lease is stale (crashed replica).
  * Live leases are left alone. Re-entry is `Runtime.run({ sessionId, runId })`
@@ -88,10 +136,17 @@ export async function recoverOrphanedRuns(
       continue;
     }
     try {
-      const result = await drainTurn(runtime.run({ sessionId: ref.sessionId, runId: ref.runId }));
-      const outcome = { ref, result };
-      await options.onRecovered?.(outcome);
-      outcomes.push(outcome);
+      const outcome = await continueRun({
+        runtime,
+        ref,
+        sessionId: ref.sessionId,
+        hooks: options,
+        stillDue: (state) =>
+          state.status === 'running' && isRunLeaseStale(state.leaseExpiresAt, cutoff),
+        deliver: options.onRecovered,
+      });
+      if (outcome) outcomes.push(outcome);
+      else skippedLive += 1;
     } catch (error) {
       failures.push(error);
     }
@@ -128,15 +183,17 @@ export async function sweepDeadlines(
       continue;
     }
     try {
-      const result = await drainTurn(
-        runtime.run({
-          sessionId: ref.sessionId,
-          runId: ref.runId,
-          signalDelivery: deadlineExpiryDelivery(waitingFor),
-        }),
-      );
-      await options.onDelivered?.({ ref, result });
-      delivered.push(ref);
+      const outcome = await continueRun({
+        runtime,
+        ref,
+        sessionId: ref.sessionId,
+        hooks: options,
+        stillDue: (state) =>
+          state.status === 'paused' && state.waitingFor?.requestId === waitingFor.requestId,
+        signalDelivery: deadlineExpiryDelivery(waitingFor),
+        deliver: options.onDelivered,
+      });
+      if (outcome) delivered.push(ref);
     } catch (error) {
       failures.push(error);
     }

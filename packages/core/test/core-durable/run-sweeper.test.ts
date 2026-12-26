@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { defineAgent } from '../../src/types/agentConfig.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { SessionRunStore } from '../../src/runtime/durable/SessionRunStore.js';
-import { createRuntime } from '../../src/runtime/Runtime.js';
+import { createRuntime, type Runtime } from '../../src/runtime/Runtime.js';
 import { defineTool } from '../../src/tools/effect/defineTool.js';
 import { openRun } from '../../src/runtime/openRun.js';
 import { recordSignalDelivery } from '../../src/runtime/durable/replay.js';
@@ -28,6 +28,7 @@ import {
 import { SuspendError } from '../../src/runtime/durable/RunStore.js';
 import type { ChannelDriver } from '../../src/types/channel.js';
 import { buildCtx, makeTestSession, setupDurableHarness, stubModel } from './helpers.js';
+import { scriptedStreamModel } from '../helpers/scriptedStreamModel.js';
 import { mockV3StreamTextModel } from '../helpers/mockLanguageModelV3Results.js';
 
 const defaultAgentId = 'agent-1';
@@ -288,6 +289,150 @@ describe('deadline-expired signal path', () => {
       approved: false,
       reason: DEADLINE_EXPIRED_REASON,
     });
+  });
+});
+
+describe('host hooks of a sweep', () => {
+  const orphan = async (sessionStore: MemoryStore, sessionId: string, activeAgentId = defaultAgentId) => {
+    const now = Date.now();
+    await sessionStore.save(makeTestSession(sessionId));
+    await new SessionRunStore(sessionStore, sessionId).initRun({
+      runId: sessionId,
+      sessionId,
+      status: 'running',
+      activeAgentId,
+      state: {},
+      messages: [{ role: 'user', content: 'What do I owe?' }],
+      createdAt: now,
+      updatedAt: now,
+      leaseHolder: 'crashed-replica',
+      leaseExpiresAt: now - 1,
+    });
+  };
+  const waiting = (runtime: Runtime, sessionId: string) =>
+    runtime.run({
+      sessionId,
+      input: 'go',
+      driver: {
+        async runAgentTurn(_node, ctx) {
+          await ctx.signal('continue', { schema: z.object({}).strict(), deadline: Date.now() - 5_000 });
+          return { text: 'unreachable', toolResults: [] };
+        },
+        async awaitUser() {
+          return { type: 'message', input: '' };
+        },
+      },
+    });
+  /** A user message that arrives while the sweep waits for the lock. */
+  const answerUser = async (runtime: Runtime, sessionId: string) => {
+    await runtime.resumeFromEscalation(sessionId);
+    await runtime.run({ sessionId, input: 'Any news?' });
+  };
+  const setup = (...replies: string[]) => {
+    const sessionStore = new MemoryStore();
+    const { model, calls } = scriptedStreamModel(replies.map((text) => ({ text })));
+    const runtime = createRuntime({
+      agents: [defineAgent({ id: defaultAgentId, instructions: 'Help.', model })],
+      defaultAgentId,
+      sessionStore,
+    });
+    return { sessionStore, runtime, calls };
+  };
+
+  it('gives each run its own options and holds the lock until its reply is delivered', async () => {
+    const { sessionStore, runtime, calls } = setup('You owe 4200.', 'That request timed out.');
+    await orphan(sessionStore, 'orphan');
+    await waiting(runtime, 'expired');
+    const events: string[] = [];
+    const errors: unknown[] = [];
+
+    await createSweepJobRunner(runtime, {
+      onError: (error) => errors.push(error),
+      runOptions: async (ref) => ({ callerInstructions: `Borrower file of ${ref.sessionId}` }),
+      aroundRun: async (ref, run) => {
+        events.push(`lock ${ref.sessionId}`);
+        await run();
+        events.push(`unlock ${ref.sessionId}`);
+      },
+      onRecovered: ({ result }) => void events.push(result.text),
+      onDelivered: ({ result }) => void events.push(result.text),
+    })(sweepJob());
+
+    expect(errors).toEqual([]);
+    expect(events).toEqual([
+      'lock orphan', 'You owe 4200.', 'unlock orphan',
+      'lock expired', 'That request timed out.', 'unlock expired',
+    ]);
+    expect(calls[0]?.system).toContain('Borrower file of orphan');
+    expect(calls[1]?.system).toContain('Borrower file of expired');
+  });
+
+  it('leaves a run alone when another process finished it before the lock was free', async () => {
+    const { sessionStore, runtime, calls } = setup('You owe 4200.', 'That request timed out.');
+    await orphan(sessionStore, 'orphan');
+    await waiting(runtime, 'expired');
+    const report = await recoverOrphanedRuns(runtime, {
+      aroundRun: async (_ref, run) => {
+        await recoverOrphanedRuns(runtime);
+        await run();
+      },
+    });
+    const delivered = await sweepDeadlines(runtime, {
+      aroundRun: async (_ref, run) => {
+        await answerUser(runtime, 'expired');
+        await run();
+      },
+    });
+
+    expect(report).toEqual({ recovered: [], outcomes: [], skippedLive: 1 });
+    expect(delivered).toEqual([]);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('leaves a run for a later sweep when the host does not get the lock', async () => {
+    const { sessionStore, runtime } = setup('You owe 4200.');
+    await orphan(sessionStore, 'orphan');
+    expect((await recoverOrphanedRuns(runtime, { aroundRun: async () => {} })).skippedLive).toBe(1);
+    expect((await recoverOrphanedRuns(runtime)).recovered).toHaveLength(1);
+  });
+
+  it('still sweeps deadlines and reschedules when a run cannot be recovered', async () => {
+    const { sessionStore, runtime } = setup('That request timed out.');
+    await orphan(sessionStore, 'broken', 'removed-agent');
+    await waiting(runtime, 'expired');
+    const sent: string[] = [];
+    const errors: unknown[] = [];
+    let next = 0;
+
+    await createSweepJobRunner(runtime, {
+      onDelivered: ({ result }) => void sent.push(result.text),
+      onError: (error) => errors.push(error),
+      reschedule: async () => String(++next),
+    })(sweepJob());
+
+    expect(sent).toEqual(['That request timed out.']);
+    expect(String(errors)).toContain('recoverOrphanedRuns failed for 1 run(s)');
+    expect(next).toBe(1);
+  });
+
+  it('reports both failures as one error', async () => {
+    const { sessionStore, runtime } = setup('That request timed out.');
+    await orphan(sessionStore, 'broken', 'removed-agent');
+    await waiting(runtime, 'expired');
+    const errors: unknown[] = [];
+
+    await createSweepJobRunner(runtime, {
+      onDelivered: () => {
+        throw new Error('SMS gateway down');
+      },
+      onError: (error) => errors.push(error),
+    })(sweepJob());
+
+    expect(errors).toHaveLength(1);
+    expect((errors[0] as AggregateError).errors.map(String)).toEqual([
+      'AggregateError: recoverOrphanedRuns failed for 1 run(s)',
+      'AggregateError: sweepDeadlines failed for 1 run(s)',
+    ]);
   });
 });
 

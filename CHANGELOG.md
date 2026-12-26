@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.30.1 — Safer recovery and handoffs
+
+Fixes two faults and one gap that a lending team reported after moving to 0.30.0. No API changes are needed. Upgrade every Kuralle package together.
+
+### Added
+
+- **`runOptions` and `aroundRun`** on `recoverOrphanedRuns`, `sweepDeadlines`, and `createSweepJobRunner`. Use them to give each swept run its `callerInstructions`, `userId`, `deployment`, or `abortSignal`, and to hold a lock that your processes share. See [Durable Execution](https://agents.kuralle.com/guides/durable-execution/#give-a-recovered-run-its-instructions-and-lock).
+
+### Fixed
+
+- **Wake turns after a crash:** `ctx.wake` was lost when another process recovered the turn, so a due reminder could schedule itself again. The wake is now saved with the run. It also survives an approval pause and a failed turn, and it ends when the user writes.
+- **Handoff message:** the `userMessage` that the agent writes in `transfer_to_agent` was sent without the output guards. It now goes through `guardrails.output` and `validate`. If they block it or throw, the user reads the text from your escalation handler, `handoffMessage`, or the default instead.
+- **Guards on a transfer:** checks that read the whole reply also ran on the text discarded by a transfer. A check that threw there lost the handoff.
+- **Sweeps:** a run that could not be recovered made `createSweepJobRunner` skip the deadline sweep on that tick. Both now run.
+- **Sweeps:** a run is read again just before it continues, so one that was finished or answered in the meantime is left alone.
+
 ## 0.30.0 — Replies survive a crash
 
 Fixes twelve faults found while building the lending example, and delivers the replies of recovered turns on Cloudflare. One default changes: extracted memory is no longer written to disk.

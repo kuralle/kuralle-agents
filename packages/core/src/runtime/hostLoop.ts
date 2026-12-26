@@ -3,6 +3,7 @@ import type { EscalationReason } from '../escalation/types.js';
 import type { AgentConfig } from '../types/agentConfig.js';
 import type { ChannelDriver, TurnControl } from '../types/channel.js';
 import type { RunContext } from '../types/run-context.js';
+import type { ToolCallRecord } from '../types/session.js';
 import type { RunState } from './durable/types.js';
 import { SuspendError } from './durable/RunStore.js';
 import { prepareAgentTurnNode } from './agentReply.js';
@@ -29,6 +30,7 @@ export type HostLoopResult =
       reason?: string;
       category?: EscalationReason;
       userMessage?: string;
+      toolCallsMade?: ToolCallRecord[];
     }
   | { kind: 'ended'; reason: string }
   | { kind: 'paused' }
@@ -128,7 +130,7 @@ async function runAnsweringAgent(
     if (turn.control.type === 'end' && turn.text.trim()) {
       run.messages = [...run.messages, { role: 'assistant', content: turn.text }];
     }
-    return executeHostControl(ctx, turn.control);
+    return executeHostControl(ctx, turn.control, turn.toolCallsMade);
   }
 
   if (turn.text.trim()) {
@@ -186,6 +188,7 @@ function isValidControl(control: TurnControl, agent: AgentConfig): boolean {
 function executeHostControl(
   ctx: RunContext,
   control: TurnControl | undefined,
+  toolCallsMade?: ToolCallRecord[],
 ): HostLoopResult {
   if (!control) {
     ctx.emit({
@@ -207,6 +210,7 @@ function executeHostControl(
       to: control.target,
       reason: control.reason,
       userMessage: control.userMessage,
+      toolCallsMade,
     };
   }
 

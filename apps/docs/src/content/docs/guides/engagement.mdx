@@ -135,6 +135,16 @@ When the agent transfers a conversation to `'human'`, the customer reads the fir
 
 Options 3 and 4 are skipped when the customer already read a reply in that turn.
 
+Only option 1 is written by the model, so only option 1 goes through the agent's output checks, `guardrails.output` and `validate`, before it is sent and saved:
+
+| Check result | What the customer reads |
+|---|---|
+| Allowed | The agent's message |
+| Changed, such as a redacted phone number | The changed message |
+| Blocked, or the check throws | The next option in the list |
+
+The text a check supplies for a blocked reply, such as `userFacingMessage`, is not used here, because it does not tell the customer that a person is taking over. The handoff itself always goes ahead.
+
 While a person holds the conversation, each new message gets `escalation.heldForHumanMessage`, or a default English sentence. The agent does not run on these turns, so set this text if your customers do not read English:
 
 ```typescript
