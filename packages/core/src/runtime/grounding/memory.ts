@@ -2,6 +2,7 @@ import type { AgentConfig } from '../../types/agentConfig.js';
 import type { MemoryService, RunContext } from '../../types/run-context.js';
 import type { ExtractedValueStore } from '../../memory/extract/store.js';
 import { preloadMemoryContext } from '../../memory/preloadMemory.js';
+import { FACTS_EXTRACTOR_SLUG } from '../../memory/extract/builtin/factsExtractor.js';
 import { isValidOwner } from '../../memory/blocks/ownerKey.js';
 import { latestUserMessageText } from '../userInput.js';
 
@@ -37,6 +38,12 @@ export function buildMemoryService(
     return undefined;
   }
 
+  const extractorSlugs = (agent.memory.extract ?? [])
+    .filter((extractor) => extractor.scope === 'user' && extractor.persist)
+    .map((extractor) => extractor.slug);
+  // An agent that extracts nothing itself can still read the facts another agent saved.
+  const slugs = extractorSlugs.length > 0 ? extractorSlugs : [FACTS_EXTRACTOR_SLUG];
+
   return {
     preload: async (ctx, scope) => {
       if (!ctx.session.userId) {
@@ -55,7 +62,13 @@ export function buildMemoryService(
         return undefined;
       }
       const budget = scope?.memory?.tokenBudget ?? agent.memory?.preload?.tokenBudget ?? 500;
-      const block = await preloadMemoryContext(extractedValueStore, ctx.session, userInput, budget);
+      const block = await preloadMemoryContext(
+        extractedValueStore,
+        ctx.session,
+        userInput,
+        budget,
+        slugs,
+      );
       return block ? `\n\n${block}` : undefined;
     },
   };

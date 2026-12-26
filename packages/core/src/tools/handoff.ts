@@ -10,6 +10,8 @@ export interface HandoffResult {
   reason: string;
   summary?: string;
   message?: string;
+  /** Shown to the user, in their language, when the handoff ends at a human. */
+  userMessage?: string;
 }
 
 export function createHandoffTool(

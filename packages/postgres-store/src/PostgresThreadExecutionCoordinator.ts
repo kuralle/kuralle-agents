@@ -1,4 +1,5 @@
 import { DeploymentError } from '@kuralle-agents/deployment';
+import { runMigration, startMigration } from './migrate.js';
 
 interface QueryResultLike {
   rows: Array<Record<string, unknown>>;
@@ -24,7 +25,8 @@ export interface PostgresThreadExecutionLease {
 export class PostgresThreadExecutionCoordinator {
   private readonly client: PgClientLike;
   private readonly table: string;
-  private readonly ready: Promise<void>;
+  /** Settles when the tables exist. Await it at startup to fail before serving traffic. */
+  readonly ready: Promise<void>;
   private readonly now: () => number;
 
   constructor(options: PostgresThreadExecutionCoordinatorOptions) {
@@ -34,7 +36,7 @@ export class PostgresThreadExecutionCoordinator {
       throw new Error(`Invalid thread lease table: ${this.table}`);
     }
     this.now = options.now ?? Date.now;
-    this.ready = (options.autoMigrate ?? true) ? this.migrate() : Promise.resolve();
+    this.ready = startMigration(options.autoMigrate ?? true, () => this.migrate());
   }
 
   async acquire(options: {
@@ -80,30 +82,32 @@ export class PostgresThreadExecutionCoordinator {
     };
   }
 
-  private async migrate(): Promise<void> {
-    await this.client.query(
-      `CREATE TABLE IF NOT EXISTS ${this.table} (
-        tenant_id TEXT NOT NULL,
-        thread_id TEXT NOT NULL,
-        owner_id TEXT NOT NULL,
-        expires_at TIMESTAMPTZ NOT NULL,
-        PRIMARY KEY (tenant_id,thread_id)
-      )`,
-    );
-    await this.client.query(
-      `CREATE INDEX IF NOT EXISTS ${this.table.replace(/\./g, '_')}_expiry_idx
-       ON ${this.table}(expires_at)`,
-    );
-    // Leases predate tenant scoping, when the key was `thread_id` alone. The
-    // CREATE above is a no-op on such a database, leaving `ON CONFLICT
-    // (tenant_id,thread_id)` without a constraint to target. Drop-then-add
-    // reaches the composite key from either schema, so it is idempotent.
-    const bare = this.table.split('.').pop();
-    await this.client.query(
-      `ALTER TABLE ${this.table} DROP CONSTRAINT IF EXISTS ${bare}_pkey`,
-    );
-    await this.client.query(
-      `ALTER TABLE ${this.table} ADD PRIMARY KEY (tenant_id,thread_id)`,
-    );
+  private migrate(): Promise<void> {
+    return runMigration(this.client, [this.table], async (client) => {
+      await client.query(
+        `CREATE TABLE IF NOT EXISTS ${this.table} (
+          tenant_id TEXT NOT NULL,
+          thread_id TEXT NOT NULL,
+          owner_id TEXT NOT NULL,
+          expires_at TIMESTAMPTZ NOT NULL,
+          PRIMARY KEY (tenant_id,thread_id)
+        )`,
+      );
+      await client.query(
+        `CREATE INDEX IF NOT EXISTS ${this.table.replace(/\./g, '_')}_expiry_idx
+         ON ${this.table}(expires_at)`,
+      );
+      // Leases predate tenant scoping, when the key was `thread_id` alone. The
+      // CREATE above is a no-op on such a database, leaving `ON CONFLICT
+      // (tenant_id,thread_id)` without a constraint to target. Drop-then-add
+      // reaches the composite key from either schema, so it is idempotent.
+      const bare = this.table.split('.').pop();
+      await client.query(
+        `ALTER TABLE ${this.table} DROP CONSTRAINT IF EXISTS ${bare}_pkey`,
+      );
+      await client.query(
+        `ALTER TABLE ${this.table} ADD PRIMARY KEY (tenant_id,thread_id)`,
+      );
+    });
   }
 }

@@ -3,6 +3,7 @@ import { applyPromptCache } from '../promptCache.js';
 import { assertNoSystemRoleInModelMessages } from '../modelMessagesGuard.js';
 import { learnFromWarnings, supportedTemperature } from './generateStructured.js';
 import type { ModelStep } from './ConversationLoop.js';
+import { createTextBlockJoiner } from './textBlocks.js';
 
 /** One inference. Tools are declarations only. The conversation owns their execution. */
 export const aiSdkStep: ModelStep = async (request, emit) => {
@@ -24,9 +25,11 @@ export const aiSdkStep: ModelStep = async (request, emit) => {
     providerOptions: cached.providerOptions,
     telemetry,
   });
+  const text = createTextBlockJoiner(emit);
   for await (const part of result.stream) {
     abortSignal?.throwIfAborted();
-    if (part.type === 'text-delta') emit(part.text);
+    if (part.type === 'text-start') text.startBlock();
+    if (part.type === 'text-delta') text.push(part.text);
     if (part.type === 'error') throw part.error;
   }
   abortSignal?.throwIfAborted();

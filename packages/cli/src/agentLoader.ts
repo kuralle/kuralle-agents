@@ -10,6 +10,7 @@ import {
   type TraceStore,
 } from '@kuralle-agents/core';
 import type { AgentRuntime, BuildRuntime } from './agentRuntime.js';
+import { localExtractedValueStore } from './agentMemory.js';
 import { buildDemoRuntime } from './demoAgent.js';
 import { fileSessionStore } from './fileStore.js';
 import { fileSessionEventLog } from './fileEventLog.js';
@@ -161,6 +162,7 @@ function buildFromAgent(
       defaultModel: model,
       tracing: { store: stores.traceStore },
       eventLog: eventLog ?? stores.eventLog,
+      extractedValueStore: localExtractedValueStore(),
     });
     return assembleAgentRuntime(runtime, stores.sessionStore, sid, agent.id);
   };

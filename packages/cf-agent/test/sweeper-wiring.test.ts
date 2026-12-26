@@ -10,7 +10,7 @@ describe('KuralleAgent sweep wiring', () => {
     expect(source).toContain('isSweepJob');
     expect(source).toContain('startRunSweeper');
     const onScheduled = source.slice(source.indexOf('protected async onScheduledJob'));
-    expect(onScheduled).toContain('recoverOrphanedRuns(built.runtime)');
-    expect(onScheduled).toContain('sweepDeadlines(built.runtime)');
+    expect(onScheduled).toContain('recoverOrphanedRuns(built.runtime, { onRecovered: deliver })');
+    expect(onScheduled).toContain('sweepDeadlines(built.runtime, { onDelivered: deliver })');
   });
 });

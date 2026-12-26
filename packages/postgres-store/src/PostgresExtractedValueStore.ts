@@ -4,6 +4,7 @@ import type {
   MemoryBlockScope,
 } from '@kuralle-agents/core';
 import type { QueryResult } from 'pg';
+import { runMigration, startMigration } from './migrate.js';
 
 type PostgresClient = {
   query: (text: string, params?: unknown[]) => Promise<QueryResult>;
@@ -28,25 +29,28 @@ const normalizeTableName = (tableName?: string): string => {
 export class PostgresExtractedValueStore implements ExtractedValueStore {
   private client: PostgresClient;
   private table: string;
-  private ready: Promise<void>;
+  /** Settles when the tables exist. Await it at startup to fail before serving traffic. */
+  readonly ready: Promise<void>;
 
   constructor(options: PostgresExtractedValueStoreOptions) {
     this.client = options.client;
     this.table = normalizeTableName(options.tableName);
     const autoMigrate = options.autoMigrate ?? true;
-    this.ready = autoMigrate ? this.init() : Promise.resolve();
+    this.ready = startMigration(autoMigrate, () => this.migrate());
   }
 
-  private async init(): Promise<void> {
-    await this.client.query(
-      `CREATE TABLE IF NOT EXISTS ${this.table} (
-        scope TEXT NOT NULL,
-        owner TEXT NOT NULL,
-        slug TEXT NOT NULL,
-        value TEXT NOT NULL,
-        PRIMARY KEY (scope, owner, slug)
-      )`,
-    );
+  private migrate(): Promise<void> {
+    return runMigration(this.client, [this.table], async (client) => {
+      await client.query(
+        `CREATE TABLE IF NOT EXISTS ${this.table} (
+          scope TEXT NOT NULL,
+          owner TEXT NOT NULL,
+          slug TEXT NOT NULL,
+          value TEXT NOT NULL,
+          PRIMARY KEY (scope, owner, slug)
+        )`,
+      );
+    });
   }
 
   async load(

@@ -88,7 +88,7 @@ See `packages/messaging-meta/examples/whatsapp-server/README.md` and the [Engage
 
 These routes do not authenticate callers. Add your own middleware before you expose them.
 
-The `/api/chat`, `/api/chat/sse`, and `/api/chat/stream` routes read an `Idempotency-Key` header. Send the same key when you retry a message so it does not run twice. If the client disconnects, the turn is cancelled.
+The `/api/chat`, `/api/chat/sse`, and `/api/chat/stream` routes read an `Idempotency-Key` header. Send the same key when you retry a message. A message that was answered does not run again, and one that failed before its reply continues. See [Retry and correct user messages](./durable-execution.md#retry-and-correct-user-messages). If the client disconnects, the turn is cancelled.
 
 ## Cloudflare Workers
 
@@ -379,6 +379,23 @@ return new Response(handle.toResponseStream('sse'), {
 > **Note**
 >
 > In production, use a durable `SessionStore` and send each session to one process at a time. See [Choose storage and route sessions](./durable-execution.md#choose-storage-and-route-sessions).
+
+## Start several replicas on Postgres
+
+The Postgres stores create their tables when you construct them. Wait for them before you accept traffic, so a wrong connection string or a missing permission stops the start:
+
+```typescript
+import { awaitStoresReady, PostgresRunStore, PostgresSessionStore } from '@kuralle-agents/postgres-store';
+
+const sessionStore = new PostgresSessionStore({ client: pool });
+const runStore = new PostgresRunStore({ client: pool });
+
+await awaitStoresReady(sessionStore, runStore);
+```
+
+Replicas can start at the same time. With a `pg.Pool`, each store creates its tables in one transaction under an advisory lock, so the others wait. With a single `pg.Client`, a store that loses the race tries again.
+
+If your database role cannot create tables, set `autoMigrate: false` and create them in your own migration.
 
 ## Production references
 

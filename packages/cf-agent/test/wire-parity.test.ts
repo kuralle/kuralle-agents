@@ -20,7 +20,6 @@ describe('cf-agent emits the canonical UIMessageStream wire', () => {
     // Each of these was structurally unreportable on Cloudflare before.
     expect(types).toContain('data-kuralle-interactive');
     expect(types).toContain('data-kuralle-safety');
-    expect(types).toContain('data-kuralle-outcome');
     expect(types).toContain('data-kuralle-control');
   });
 

@@ -47,6 +47,8 @@ async function setupRouter(overrides?: {
   slowTurn?: boolean;
   withMemory?: boolean;
   artifactMemory?: boolean;
+  /** Leave `runtimeConfig.extractedValueStore` unset. */
+  defaultExtractedStore?: boolean;
   withTool?: boolean;
   eventLog?: MemorySessionEventLog;
   resolvePrincipal?: (c: { req: { header: (name: string) => string | undefined } }) => {
@@ -213,7 +215,7 @@ async function setupRouter(overrides?: {
     streamFilter: overrides?.streamFilter ?? 'all',
     runtimeConfig: {
       defaultWorkingMemoryStore: memoryStore,
-      extractedValueStore: extractedStore,
+      ...(overrides?.defaultExtractedStore ? {} : { extractedValueStore: extractedStore }),
       ...(overrides?.withTool ? { tools: { leak: leakTool } } : {}),
     },
     runtimeFactory: config => {
@@ -394,6 +396,21 @@ describe('deployment session routes', () => {
       { headers: { authorization: 'Bearer tenant-a' } },
     );
     expect(other.status).toBe(403);
+  });
+
+  it('reads back what a turn extracted when no store is configured', async () => {
+    const { app, getLatestRuntime, postMessage } = await setupRouter({
+      artifactMemory: true,
+      defaultExtractedStore: true,
+    });
+    await postMessage('default-store-thread', 'My favorite color is teal.', 'default-store-1');
+    await getLatestRuntime()?.settled();
+    const memory = await app.request(
+      'http://local/v1/agents/support/users/user-1/memory',
+      { headers: { authorization: 'Bearer tenant-a' } },
+    );
+    const body = await memory.json() as { extracted: unknown[] };
+    expect(body.extracted).toHaveLength(1);
   });
 
   it('carries artifact memory through a real turn and exposes the extracted value', async () => {

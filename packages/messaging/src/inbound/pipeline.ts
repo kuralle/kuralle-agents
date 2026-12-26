@@ -146,19 +146,28 @@ export function recordWindow(): InboundMiddleware {
   };
 }
 
-export function consentStop(): InboundMiddleware {
+export interface ConsentStopOptions {
+  /**
+   * Decides whether a message asks to stop receiving messages. Use a classifier here to recognise
+   * opt-outs in any language or wording. It runs on every other text message, but never on a
+   * literal `STOP`, which always opts out. If it throws, the message fails and is not answered by
+   * the agent.
+   */
+  isStop?: (text: string, ctx: InboundContext) => boolean | Promise<boolean>;
+}
+
+export function consentStop(options?: ConsentStopOptions): InboundMiddleware {
+  const asksToStop = async (text: string, ctx: InboundContext): Promise<boolean> =>
+    text.toUpperCase() === 'STOP' || (await options?.isStop?.(text, ctx)) === true;
+
   return {
     name: 'consent-stop',
     async handle(ctx, next) {
-      if (
-        ctx.event.kind === 'message' &&
-        ctx.rt.consent &&
-        ctx.event.data.text?.trim().toUpperCase() === 'STOP'
-      ) {
-        await ctx.rt.consent.optOut(ctx.event.data.customerId);
-        return { kind: 'short', by: 'consent-stop', reason: 'opted-out' };
-      }
-      return next();
+      if (ctx.event.kind !== 'message' || !ctx.rt.consent) return next();
+      const text = ctx.event.data.text?.trim();
+      if (!text || !(await asksToStop(text, ctx))) return next();
+      await ctx.rt.consent.optOut(ctx.event.data.customerId);
+      return { kind: 'short', by: 'consent-stop', reason: 'opted-out' };
     },
   };
 }

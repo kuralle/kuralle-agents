@@ -12,7 +12,7 @@ import type { ChannelDriver, TurnResult } from '../types/channel.js';
 import type { Hooks } from '../types/hooks.js';
 import type { AnyTool } from '../types/effectTool.js';
 import type { StreamPart, TurnHandle } from '../types/stream.js';
-import type { InterruptRequest, RunState, SignalDelivery } from './durable/types.js';
+import type { InterruptRequest, RunState, SignalDelivery, StepRecord } from './durable/types.js';
 import type { ResolvedSelection } from '../types/selection.js';
 import type { DeploymentTraceContext, AgentSpan, AgentTrace } from '../types/trace.js';
 import { MemoryStore } from '../session/stores/MemoryStore.js';
@@ -52,7 +52,6 @@ import { extractionSucceeded } from '../memory/extract/runExtraction.js';
 import { runExtractors } from '../memory/extract/runExtractors.js';
 import type { ExtractedValueStore } from '../memory/extract/store.js';
 import type { Extractor } from '../memory/extract/types.js';
-import { valueHash } from './durable/idempotency.js';
 import { TurnCoordinator } from './TurnCoordinator.js';
 import { compactMessages, type CompactionConfig } from './compaction.js';
 import {
@@ -63,7 +62,13 @@ import {
 } from './turnTokenUsage.js';
 import { isContextOverflowError, recoverFromContextOverflow } from './contextOverflow.js';
 import type { RunContext } from '../types/run-context.js';
-import type { EscalationConfig, EscalationOutcome, EscalationReason } from '../escalation/types.js';
+import type {
+  EscalationConfig,
+  EscalationMessage,
+  EscalationMessageContext,
+  EscalationOutcome,
+  EscalationReason,
+} from '../escalation/types.js';
 import { buildEscalationRequest, recordEscalationOutcome } from '../escalation/escalation.js';
 import type { WakeOptions } from '../scheduler/index.js';
 import type { HandoffInputFilter } from './handoffFilters.js';
@@ -83,11 +88,14 @@ import { needsApprovalPolicy, composePolicies, type Policy } from './policies/to
 import { skillRestrictionPolicy, type SkillActivation } from '../skills/skillActivation.js';
 import { withInternalState } from './internalRunState.js';
 
-/** Emitted when handing off to a human and no assistant text was already streamed. */
+/**
+ * Emitted when handing off to a human, no assistant text was already streamed, and neither the
+ * agent, the escalation handler, nor `escalation.handoffMessage` supplied a message.
+ */
 export const HANDOFF_TO_HUMAN_MESSAGE =
   "I'm bringing a colleague into this — they'll pick it up from here.";
 
-/** Emitted on any turn that arrives while a run is parked waiting for a human. */
+/** Default for `escalation.heldForHumanMessage`: sent on each turn while a human holds the run. */
 export const HELD_FOR_HUMAN_MESSAGE =
   "A colleague is already handling this — I'll pick it back up as soon as they're done.";
 
@@ -194,6 +202,12 @@ export class Runtime {
       ? [this.traceStore, ...configuredSinks.filter((sink) => sink !== this.traceStore)]
       : [];
     this.extractedValueStore = resolveExtractedValueStore(config.extractedValueStore);
+    if (!config.extractedValueStore && persistsExtractedValues(this.agentsById.values())) {
+      console.warn(
+        '[Kuralle] memory.extract is saving to InMemoryExtractedValueStore, so extracted memory is ' +
+          'lost when this process restarts. Pass `extractedValueStore` to createRuntime to keep it.',
+      );
+    }
     this.runStoreOverride = config.runStore;
     ensureAiSdkTelemetryRegistered(config.aiSdkTelemetry);
     this.telemetry = resolveAiSdkTelemetryOptions(config.aiSdkTelemetry, 'kuralle.run');
@@ -216,18 +230,6 @@ export class Runtime {
           onSpan: (span) => this.writeSpan(span),
         })
       : undefined;
-    const delivery =
-      opts.idempotencyKey && opts.input !== undefined && !opts.signalDelivery
-        ? {
-            key: opts.idempotencyKey,
-            requestHash: valueHash({
-              user: opts.userId,
-              agent: opts.agentId,
-              selection: opts.selection,
-              input: opts.input,
-            }),
-          }
-        : undefined;
 
     const bus = createEventBus();
     const abortController = new AbortController();
@@ -253,9 +255,23 @@ export class Runtime {
     });
     void runIdPromise.catch(() => undefined);
 
-    const execute = async (opened: OpenRunResult): Promise<TurnResult> => {
+    const addressedRunId = opts.signalDelivery?.runId ?? opts.runId;
+    /** Holds the conversation, so nothing else in this process changes it meanwhile. */
+    const withConversationLock = async <T>(work: () => Promise<T>): Promise<T> => {
+      const releaseSession = await this.coordinator.sessions.acquire(sessionId);
+      const releaseRun = await this.coordinator.runs.acquire(addressedRunId ?? sessionId);
+      try {
+        return await work();
+      } finally {
+        releaseRun();
+        releaseSession();
+      }
+    };
+
+    const execute = async (opened: OpenRunResult, unleasedStore: RunStore): Promise<TurnResult> => {
       let runCtx!: RunContext;
-      let sawUserText = false;
+      /** Messages the user can read. A cancelled message is taken back, so it does not count. */
+      const shownMessageIds = new Set<string>();
       const announcedHandoffs = new Set<string>();
       const announcedErrors = new Set<string>();
 
@@ -267,7 +283,8 @@ export class Runtime {
           if (announcedErrors.has(part.payload.error)) return;
           announcedErrors.add(part.payload.error);
         }
-        if (part.type === 'text-delta' && part.payload.delta) sawUserText = true;
+        if (part.type === 'text-delta' && part.payload.delta) shownMessageIds.add(part.payload.id);
+        if (part.type === 'text-cancel') shownMessageIds.delete(part.payload.id);
         if (part.type === 'handoff') announcedHandoffs.add(part.payload.targetAgent);
         recorder?.record(part);
         if (part.type === 'done') this.flushTraceSinks();
@@ -334,6 +351,7 @@ export class Runtime {
         emit,
         signalDelivery: opts.signalDelivery,
         telemetry: this.telemetry,
+        wake: opts.wake,
       });
       runCtx.retrievalCache = knowledgeProvider?.createSessionCache();
 
@@ -364,13 +382,19 @@ export class Runtime {
       let overflowRetried = false;
 
       try {
+        if (opened.resumedDelivery) assertNoUncertainTool(steps, runCtx);
         if (blocked) {
           announceInputBlock(runCtx, blocked);
         } else if (heldForHuman) {
-          emitTextMessage(emit, HELD_FOR_HUMAN_MESSAGE);
+          const message = await resolveEscalationMessage(
+            this.config.escalation?.heldForHumanMessage,
+            HELD_FOR_HUMAN_MESSAGE,
+            { session: runCtx.session, runState: runCtx.runState },
+          );
+          emitTextMessage(emit, message);
           runCtx.runState.messages = [
             ...runCtx.runState.messages,
-            { role: 'assistant', content: HELD_FOR_HUMAN_MESSAGE },
+            { role: 'assistant', content: message },
           ];
           await runCtx.runStore.putRunState(runCtx.runState);
           loopResult = { kind: 'ended', reason: 'held_for_human' };
@@ -409,20 +433,35 @@ export class Runtime {
                   timestamp: new Date(),
                 });
                 runCtx.runState.status = 'paused';
-                if (!sawUserText) {
-                  emitTextMessage(emit, HANDOFF_TO_HUMAN_MESSAGE);
-                  runCtx.runState.messages = [
-                    ...runCtx.runState.messages,
-                    { role: 'assistant', content: HANDOFF_TO_HUMAN_MESSAGE },
-                  ];
-                }
                 await runCtx.runStore.putRunState(runCtx.runState);
-                await this.dispatchEscalation(
+                const outcome = await this.dispatchEscalation(
                   runCtx,
                   activeAgent,
                   { reason: loopResult.reason ?? 'handoff_to_human', category: loopResult.category },
                   emit,
                 );
+                // A message written for this handoff is always sent. The configured text only
+                // fills silence, so it is skipped when the user already read something.
+                let message = loopResult.userMessage?.trim() || outcome?.userMessage?.trim();
+                if (!message && shownMessageIds.size === 0) {
+                  message = await resolveEscalationMessage(
+                    this.config.escalation?.handoffMessage,
+                    HANDOFF_TO_HUMAN_MESSAGE,
+                    {
+                      session: runCtx.session,
+                      runState: runCtx.runState,
+                      reason: loopResult.reason,
+                    },
+                  );
+                }
+                if (message) {
+                  emitTextMessage(emit, message);
+                  runCtx.runState.messages = [
+                    ...runCtx.runState.messages,
+                    { role: 'assistant', content: message },
+                  ];
+                  await runCtx.runStore.putRunState(runCtx.runState);
+                }
                 break;
               }
 
@@ -507,14 +546,13 @@ export class Runtime {
           }
 
           abortController.signal.throwIfAborted();
-          if (!blocked) await this.applyCompaction(runCtx, activeAgent, emit, false);
         }
 
-        if (delivery && !blocked && !abortController.signal.aborted) {
-          runCtx.runState.lastDelivery = {
-            ...delivery,
-            text: collectAssistantText(runCtx.runState.messages),
-          };
+        // Before compaction: the reply exists now, so a failure there must not make a retry
+        // answer again. An input blocked at opening was never accepted as a delivery.
+        if (!opened.blocked && !abortController.signal.aborted) completeDelivery(runCtx.runState);
+        if (!blocked && !heldForHuman) {
+          await this.applyCompaction(runCtx, activeAgent, emit, false);
         }
       } catch (error) {
         if (error instanceof UncertainEffectError) runCtx.runState.status = 'error';
@@ -527,6 +565,7 @@ export class Runtime {
             ...runCtx.runState.messages,
             { role: 'assistant', content: SAFE_DEGRADED_MESSAGE },
           ];
+          completeDelivery(runCtx.runState);
           await runCtx.runStore.putRunState(runCtx.runState);
           ended = true;
           endReason = 'error_degraded';
@@ -560,7 +599,9 @@ export class Runtime {
               ? {
                   config: extractionConfig,
                   turnMessageBaseline,
+                  runStore: unleasedStore,
                   trackBackground: (promise) => this.trackBackgroundExtraction(promise),
+                  betweenTurns: withConversationLock,
                   run: async () => {
                     const result = await runExtractors({
                       extractors: extractors as unknown as readonly Extractor[],
@@ -601,11 +642,7 @@ export class Runtime {
 
     const runTurn = async (): Promise<TurnResult> => {
       abortController.signal.throwIfAborted();
-      const addressedRunId = opts.signalDelivery?.runId ?? opts.runId;
-      const runLockId = addressedRunId ?? sessionId;
-      const releaseSession = await this.coordinator.sessions.acquire(sessionId);
-      const releaseRun = await this.coordinator.runs.acquire(runLockId);
-      try {
+      return withConversationLock(async () => {
         abortController.signal.throwIfAborted();
         const opened = await openRun(this.agentsById, {
           sessionId,
@@ -628,27 +665,22 @@ export class Runtime {
           leaseHolder: this.leaseHolder,
           abortSignal: abortController.signal,
         });
-        opened.runStore = wrapWithRunLease(opened.runStore, {
+        const unleasedStore = opened.runStore;
+        opened.runStore = wrapWithRunLease(unleasedStore, {
           holder: this.leaseHolder,
           ttlMs: DEFAULT_RUN_LEASE_TTL_MS,
         });
         settleRunId(opened.runState.runId);
         if (opened.duplicate) {
           const { runId, lastDelivery } = opened.runState;
-          const receipt = delivery && lastDelivery?.key === delivery.key ? lastDelivery : undefined;
-          if (receipt && receipt.requestHash !== delivery?.requestHash) {
-            throw new Error('Input ID already used for another request');
-          }
+          const text = lastDelivery?.key === opts.idempotencyKey ? (lastDelivery?.text ?? '') : '';
           const done: StreamPart = { channel: 'client', type: 'done', payload: { sessionId } };
           await this.config.eventLog?.append(sessionId, [done], runId);
           bus.emit(done);
-          return { text: receipt?.text ?? '', toolResults: [], runId };
+          return { text, toolResults: [], runId };
         }
-        return await execute(opened);
-      } finally {
-        releaseRun();
-        releaseSession();
-      }
+        return await execute(opened, unleasedStore);
+      });
     };
 
     return createTurnHandle({
@@ -1048,9 +1080,9 @@ export class Runtime {
     agent: AgentConfig,
     info: { reason: string; category?: EscalationReason },
     emit: (part: StreamPart) => void,
-  ): Promise<void> {
+  ): Promise<EscalationOutcome | undefined> {
     const config = this.config.escalation;
-    if (!config) return;
+    if (!config) return undefined;
 
     const model = config.model ?? agent.controlModel ?? agent.model ?? this.defaultModel;
     const request = await buildEscalationRequest({
@@ -1093,6 +1125,7 @@ export class Runtime {
         summary: request.summary,
       },
     });
+    return outcome;
   }
 }
 
@@ -1105,6 +1138,53 @@ function emitTextMessage(emit: (part: StreamPart) => void, text: string): void {
   emit({ channel: 'client', type: 'text-start', payload: { id } });
   emit({ channel: 'client', type: 'text-delta', payload: { id, delta: text } });
   emit({ channel: 'client', type: 'text-end', payload: { id } });
+}
+
+/** Turns the accepted delivery into the receipt that answers its retries. */
+function completeDelivery(runState: RunState): void {
+  if (!runState.pendingDelivery) return;
+  runState.lastDelivery = {
+    ...runState.pendingDelivery,
+    text: collectAssistantText(runState.messages),
+  };
+  delete runState.pendingDelivery;
+}
+
+/**
+ * A continued delivery replays finished tool calls. One that started and never finished has an
+ * unknown outcome, so it blocks the turn unless its tool declares that repeating it is safe.
+ */
+function assertNoUncertainTool(steps: readonly StepRecord[], ctx: RunContext): void {
+  const uncertain = steps.find(
+    (step) =>
+      step.kind === 'tool' &&
+      step.status === 'running' &&
+      step.name !== '__reserve' &&
+      ctx.toolExecutor.getTool?.(step.name)?.retryPending !== true,
+  );
+  if (uncertain) throw new UncertainEffectError(uncertain.name, uncertain.key);
+}
+
+/** The user must hear something during a handoff, so a failing or empty message uses `fallback`. */
+async function resolveEscalationMessage(
+  message: EscalationMessage | undefined,
+  fallback: string,
+  ctx: EscalationMessageContext,
+): Promise<string> {
+  try {
+    const text = typeof message === 'function' ? await message(ctx) : message;
+    return text?.trim() || fallback;
+  } catch (error) {
+    console.warn('[Kuralle] escalation message failed; sending the default:', error);
+    return fallback;
+  }
+}
+
+function persistsExtractedValues(agents: Iterable<AgentConfig>): boolean {
+  for (const agent of agents) {
+    if (agent.memory?.extract?.some((extractor) => extractor.persist)) return true;
+  }
+  return false;
 }
 
 function indexAgents(agents: AgentConfig[]): Map<string, AgentConfig> {

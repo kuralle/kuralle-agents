@@ -52,6 +52,10 @@ Without `inboundCoalescing`, each message is its own turn.
 
 The buffer is held in memory. If the process stops or a Durable Object is evicted before the buffer is flushed, those messages are lost.
 
+### Opt-outs
+
+With a `consent` store set, a message that is exactly `STOP` (any letter case) opts the customer out before the agent runs. Pass `consentStop: { isStop }` to `createMessagingRouter` to recognise other wordings and languages with a classifier. It runs on every text message except a literal `STOP`. See the [engagement guide](https://agents.kuralle.com/guides/engagement#opt-outs-in-any-language).
+
 ### Error classes
 
  `MessagingError`, `RateLimitError` (with `retryAfterMs`), `WindowClosedError` (with `suggestedTemplates`), `AuthenticationError`, `PermissionError`, `RecipientError`, `TemplateError`, `MediaError`, `WebhookVerificationError`.

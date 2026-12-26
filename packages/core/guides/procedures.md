@@ -99,6 +99,8 @@ Kuralle turns each procedure into tools with fixed names:
 | `<id>__update` | Save or correct fields. `null` clears a field. |
 | `<id>__<action>` | Run an action. It also accepts state fields, so the model can save the last detail and act in one call. |
 
+The system prompt lists every procedure from the first turn, with its `description` and its full `instructions`. It also tells the model to save details with `<id>__update` in the turn the user gives them, before it asks for confirmation. This part of the prompt does not change during a conversation, so providers can cache it.
+
 An invalid value is rejected with a reason, and the valid fields in the same call are kept. While a procedure is in progress, the prompt lists its state, its missing fields, and whether each action is ready or blocked.
 
 The procedure starts when the model first calls one of its tools. Several procedures can be in progress at once.
@@ -163,6 +165,8 @@ const agent = defineAgent({
   ],
 });
 ```
+
+Both validators ask a model, so they work in any language. See [Rule-based and model-based checks](./policy.md#rule-based-and-model-based-checks).
 
 - Show confirmations in your UI from the `tool-result` event, not from the reply text.
 - Test the conversation with a digression before the confirmation, using the model you will deploy.

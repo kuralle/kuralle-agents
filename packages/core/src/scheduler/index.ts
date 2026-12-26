@@ -5,6 +5,8 @@ import type { StreamPart, TurnHandle } from '../types/stream.js';
 import {
   recoverOrphanedRuns,
   sweepDeadlines,
+  type RecoverOrphanedRunsOptions,
+  type SweepDeadlinesOptions,
   type SweepRuntime,
 } from '../runtime/durable/sweep.js';
 
@@ -121,6 +123,10 @@ export function createSweepJobRunner(
   opts?: {
     onError?: (error: unknown, job: ScheduledJob) => void;
     reschedule?: (job: ScheduledJob) => Promise<string>;
+    /** Send the reply of a turn that was recovered after a crash. */
+    onRecovered?: RecoverOrphanedRunsOptions['onRecovered'];
+    /** Send the reply of a run whose wait passed its deadline. */
+    onDelivered?: SweepDeadlinesOptions['onDelivered'];
   },
 ): (job: ScheduledJob) => Promise<void> {
   return async (job) => {
@@ -128,8 +134,8 @@ export function createSweepJobRunner(
       return;
     }
     try {
-      await recoverOrphanedRuns(runtime);
-      await sweepDeadlines(runtime);
+      await recoverOrphanedRuns(runtime, { onRecovered: opts?.onRecovered });
+      await sweepDeadlines(runtime, { onDelivered: opts?.onDelivered });
     } catch (error) {
       if (opts?.onError) {
         opts.onError(error, job);

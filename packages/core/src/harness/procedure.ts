@@ -41,7 +41,7 @@ export interface ProcedureDefinition<TState extends Record<string, unknown> = Re
   stateSchema: z.ZodObject<z.ZodRawShape>;
   /** Explicit required field names (defaults to all non-optional keys of `stateSchema`). */
   required?: readonly string[];
-  /** Concise SOP instructions projected into the volatile tail ONLY while active. */
+  /** Concise SOP instructions, in the stable system head from the first turn. */
   instructions: string;
   /** Guarded business actions enforced deterministically at the tool boundary. */
   actions: Record<string, GuardedAction<TState>>;
@@ -121,8 +121,15 @@ export function stampProcedureSummariesShown(runState: Record<string, unknown>):
 /** Level-1 procedure catalog placed in the byte-stable system head (never mutates per turn). */
 export function renderProcedureCatalog(procedures: readonly ProcedureDefinition[]): string {
   if (!procedures.length) return '';
-  const lines = procedures.map((p) => `- ${p.id}: ${p.description}`);
-  return `Available procedures (call <id>__update or <id>__<action> when relevant):\n${lines.join('\n')}`;
+  const lines = procedures.map(
+    (p) => `- ${p.id}: ${p.description}\n  Instructions: ${p.instructions}`,
+  );
+  return [
+    'Available procedures (call <id>__update or <id>__<action> when relevant):',
+    ...lines,
+    'When the user supplies details for a procedure — especially before asking them to confirm — ' +
+      'call `<id>__update` (or `<id>__<action>`) in that same turn so state and confirmation are tracked.',
+  ].join('\n');
 }
 
 /** Compact volatile projection appended AFTER the prompt-cache breakpoint. */
@@ -173,7 +180,6 @@ export function projectProceduresPrompt(
     blocks.push(
       [
         `[Active Procedure: ${proc.id}]`,
-        `SOP: ${proc.instructions}`,
         `Validated State: ${JSON.stringify(rt.values)}`,
         `Missing Required Fields: ${JSON.stringify(missing)}`,
         `Executed Actions: ${JSON.stringify(rt.executedActions ?? [])}`,

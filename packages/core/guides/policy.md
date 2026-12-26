@@ -157,6 +157,44 @@ This applies to calls the model makes. When your own tool code calls `ctx.tool()
 
 `composePolicies` is constrained so composition can only ever be **more** restrictive: a `deny` from any policy wins, and no later policy can turn it back into an allow. That is the property that makes composing policies safe to reason about.
 
+## Rule-based and model-based checks
+
+A policy decides whether a tool may run. To check what the user writes or what the agent says, use `guardrails` and `validate`. Choose by how the check reads text:
+
+| Check | How it decides | Cost | Languages |
+|---|---|---|---|
+| `createPromptInjectionGuard()` | Fixed patterns | None | Mostly English wording |
+| `createPiiInputGuard()`, `createPiiOutputGuard()` | Fixed number and address formats | None | Any, for the formats it knows |
+| `createModerationGuard({ model })` | A model classifies the message | One model call per message | Any language the model knows |
+| `createGroundingValidator({ model })` | A model compares the reply with its sources and tool calls | One model call per reply | Any language the model knows |
+| `createProcedureClaimValidator({ model, procedures })` | A model looks for false claims that an action ran | A model call only while a procedure is waiting | Any language the model knows |
+
+Rule-based checks are fast and predictable, but they miss text they have no pattern for, such as an injection written in Hinglish. If your users write in several languages, add a model-based check. Do not extend a word list for each language.
+
+```typescript
+import {
+  createModerationGuard,
+  createPiiInputGuard,
+  createPromptInjectionGuard,
+  defineAgent,
+} from '@kuralle-agents/core';
+
+const agent = defineAgent({
+  id: 'support',
+  model,
+  instructions: 'Help the customer.',
+  guardrails: {
+    input: [
+      createPromptInjectionGuard(),
+      createPiiInputGuard(),
+      createModerationGuard({ model: smallModel }),
+    ],
+  },
+});
+```
+
+Neither kind replaces a policy or a [procedure guard](./procedures.md#how-an-action-is-checked). A rule that must hold belongs on the tool call.
+
 ## Policy and handoffs
 
 A policy is swapped when the run hands off to another agent, the same way the tool executor is. Without that, a delegated read-only worker would inherit the coordinator's write permission — which would defeat the point of giving it one.

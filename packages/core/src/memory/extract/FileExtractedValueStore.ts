@@ -1,5 +1,6 @@
 /**
- * File-backed `ExtractedValueStore` for Node.
+ * File-backed `ExtractedValueStore` for Node. Never a default: every process that uses the same
+ * `rootDir` shares its values, so pass it to `extractedValueStore` where that is what you want.
  *
  *   <root>/<scope>/<owner>/<slug>.json
  *
@@ -16,7 +17,6 @@ import os from 'node:os';
 import path from 'node:path';
 import type { MemoryBlockScope } from '../blocks/types.js';
 import type { ExtractedValue, ExtractedValueStore } from './store.js';
-import { registerNodeDefaultExtractedValueStore } from './resolveExtractedValueStore.js';
 
 export interface FileExtractedValueStoreOptions {
   /** Root directory. Defaults to `KURALLE_MEMORY_DIR`/extracted or `~/.kuralle/extracted`. */
@@ -93,7 +93,3 @@ export class FileExtractedValueStore implements ExtractedValueStore {
     }
   }
 }
-
-// Importing this module on Node makes it the default extracted-value store,
-// so a deployment that configures nothing still gets durable facts.
-registerNodeDefaultExtractedValueStore(() => new FileExtractedValueStore());

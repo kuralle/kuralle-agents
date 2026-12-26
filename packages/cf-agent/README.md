@@ -110,6 +110,19 @@ Use `procedures`, `routes`, and `agents` as you do on Node.js. `KuralleAgent` jo
 
 If the object restarts during a turn, Kuralle continues it when that is safe. When a tool call may already have run, it keeps the conversation and stops, so the call is not repeated. See [Recover an uncertain tool call](https://agents.kuralle.com/guides/durable-execution#recover-an-uncertain-tool-call). Call `startRunSweeper()` to check for interrupted runs on the object's alarm.
 
+The sweeper saves the reply of each run it finishes to the chat and sends it to connected clients. To send replies through another channel too, override `onSweptReply`:
+
+```ts
+import type { RecoveredRunOutcome } from '@kuralle-agents/core';
+
+protected override async onSweptReply(outcome: RecoveredRunOutcome) {
+  await super.onSweptReply(outcome); // Keep the chat copy.
+  await this.sendToCustomer(outcome.result.text);
+}
+```
+
+The hook runs once per reply. If it throws, the error is logged and the reply is not produced again, so retry inside your sender. A run that cannot be recovered is logged and does not stop later sweeps.
+
 ## Conversation ownership
 
 Chat, scheduled wakes and resumed approvals share the Kuralle runtime configuration. The Durable Object supplies storage, alarms and client connections. Install matching versions of `agents` (>=0.37.0 and <1.0.0) and `@cloudflare/ai-chat` (0.13.x).

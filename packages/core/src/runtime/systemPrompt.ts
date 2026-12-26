@@ -72,6 +72,7 @@ export function classifyControl(result: unknown): TurnControl | undefined {
       type: 'handoff',
       target: result.targetAgentId,
       reason: result.reason,
+      ...(result.userMessage ? { userMessage: result.userMessage } : {}),
     };
   }
   if (isFinalResult(result)) {

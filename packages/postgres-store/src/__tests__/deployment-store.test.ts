@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { newDb } from 'pg-mem';
+import { DataType, newDb, type IMemoryDb } from 'pg-mem';
 import {
   createArtifact,
   sha256,
@@ -11,6 +11,20 @@ import { postgresDeploymentMigrationSql } from '../PostgresDeploymentStore.js';
 import { PostgresThreadExecutionCoordinator } from '../PostgresThreadExecutionCoordinator.js';
 
 const AT = '2026-08-01T00:00:00.000Z';
+
+/** pg-mem has no advisory locks. It is one process, so there is nothing to wait for. */
+function memoryDb(options?: Parameters<typeof newDb>[0]): IMemoryDb {
+  const memory = newDb(options);
+  memory.public.registerFunction({
+    name: 'hashtext', args: [DataType.text], returns: DataType.integer,
+    implementation: (text: string) => text.length,
+  });
+  memory.public.registerFunction({
+    name: 'pg_advisory_xact_lock', args: [DataType.integer], returns: DataType.integer,
+    implementation: () => 0, impure: true,
+  });
+  return memory;
+}
 
 async function artifact(name: string, artifactId: string): Promise<AgentArtifact> {
   const instructions = 'You are concise.';
@@ -55,7 +69,7 @@ function release(id: string, versionId: string): AgentRelease {
 
 describe('PostgresDeploymentStore', () => {
   it('persists drafts, immutable releases, and sticky tenant-isolated thread pins', async () => {
-    const memory = newDb({ autoCreateForeignKeyIndices: true });
+    const memory = memoryDb({ autoCreateForeignKeyIndices: true });
     const pg = memory.adapters.createPg();
     const pool = new pg.Pool();
     const store = new PostgresDeploymentStore({ client: pool });
@@ -172,7 +186,7 @@ describe('PostgresDeploymentStore', () => {
   });
 
   it('uses renewable distributed leases instead of a process-local thread mutex', async () => {
-    const memory = newDb();
+    const memory = memoryDb();
     const pg = memory.adapters.createPg();
     const pool = new pg.Pool();
     let now = Date.parse(AT);
@@ -200,7 +214,7 @@ describe('PostgresDeploymentStore', () => {
   });
 
   it('does not let one tenant\'s live turn lock another tenant out of the same thread id', async () => {
-    const memory = newDb();
+    const memory = memoryDb();
     const pg = memory.adapters.createPg();
     const pool = new pg.Pool();
     const coordinator = new PostgresThreadExecutionCoordinator({

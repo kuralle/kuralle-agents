@@ -1,5 +1,8 @@
 import { systemNoteBlocks } from '../../src/runtime/systemNotes.js';
 import { describe, expect, it } from 'bun:test';
+import { z } from 'zod';
+import { defineTool } from '../../src/tools/effect/defineTool.js';
+import { scriptedStreamModel } from '../helpers/scriptedStreamModel.js';
 import { defineAgent } from '../../src/types/agentConfig.js';
 import { createRuntime } from '../../src/runtime/Runtime.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
@@ -33,6 +36,38 @@ function proactiveDriver(reply = 'Hi! Your cart is waiting — ready to check ou
 }
 
 describe('wake turns', () => {
+  it('tells a tool which wake started the turn, and nothing on a user turn', async () => {
+    const seen: Array<ToolContext['wake']> = [];
+    const { model } = scriptedStreamModel([
+      { tools: [{ name: 'log_contact', input: {} }] },
+      { text: 'Your EMI is due today.' },
+      { tools: [{ name: 'log_contact', input: {} }] },
+      { text: 'Noted.' },
+    ]);
+    const logContact = defineTool({
+      name: 'log_contact',
+      description: 'Log this contact',
+      input: z.object({}),
+      execute: async (_args, ctx) => {
+        seen.push(ctx?.wake);
+        return { ok: true };
+      },
+    });
+    const runtime = createRuntime({
+      agents: [defineAgent({ id: 'a', instructions: 'Collect.', model, tools: { log_contact: logContact } })],
+      defaultAgentId: 'a',
+      sessionStore: new MemoryStore(),
+    });
+
+    await runtime.run({
+      sessionId: 'wake-tool',
+      wake: { reason: 'due_reminder', payload: { loanId: 'L1' } },
+    });
+    await runtime.run({ sessionId: 'wake-tool', input: 'ok' });
+
+    expect(seen).toEqual([{ reason: 'due_reminder', payload: { loanId: 'L1' } }, undefined]);
+  });
+
   it('runs an agent-initiated turn: wake note in the system prompt, wake part emitted, reply recorded', async () => {
     const sessionStore = new MemoryStore();
     const { driver } = proactiveDriver();

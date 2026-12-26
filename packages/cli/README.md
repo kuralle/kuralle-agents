@@ -85,7 +85,7 @@ kuralle memory --user mithushan --agent ./agent.ts
 
 Extraction defaults to `{ tokens: 2000 }`, so a short turn can correctly produce
 `{"blocks":[],"extracted":[]}`. Set `memory: { extraction: { trigger: 'each-turn' } }` to extract
-after every turn. Node’s default file store writes extracted values under
+after every turn. The CLI writes extracted values under
 `~/.kuralle/extracted/user/<id>/<slug>.json`.
 
 ```bash

@@ -155,8 +155,14 @@ runtime.run({
 });
 ```
 
-- **Redelivery.** An accepted message does not run twice. For the most recent completed message, `await handle` returns the original text again without streaming it. Reusing that key for different content throws.
+- **Redelivery after a reply.** The message does not run again. For the most recent completed message, `await handle` returns the original text without streaming it.
+- **Redelivery without a reply.** If the first attempt failed or its process stopped, the same key continues that turn and returns the reply. The user message is not added again, and tool calls that finished are replayed, not repeated. A tool call that [may or may not have finished](#recover-an-uncertain-tool-call) still stops the turn with `UncertainEffectError`.
+- **Different content.** Reusing the key of the latest message for another request throws.
 - **Correction.** `supersedes` stops the pending turn with that key in the same session and for the same user. It needs a new `idempotencyKey` and applies to user messages, not to approval decisions.
+
+A newer message, or a [wake turn](./tools.md#know-what-started-the-turn), replaces an older message that never got a reply. The agent then answers the whole conversation in the new turn.
+
+Retry a message on the process that owns its session. A retry on a second process, while the first is still working, starts the turn twice. See [Choose storage and route sessions](#choose-storage-and-route-sessions).
 
 A correction cannot undo a remote write that has already happened. Set `interruptible: false` on a write that should finish even when the user changes their mind. Its `timeoutMs` still applies.
 
@@ -327,9 +333,32 @@ An open run holds an **execution lease** that lasts 30 seconds by default. Kural
 
 | Function | What it does |
 |---|---|
-| `recoverOrphanedRuns(runtime)` | Re-enters `running` runs whose lease has expired; skips live leases. Throws an `AggregateError` if any run fails, including runs with an [uncertain tool call](#recover-an-uncertain-tool-call) |
-| `sweepDeadlines(runtime)` | Denies `paused` runs whose `waitingFor.deadline` has passed. Approvals have no deadline, so it skips them |
-| `startRunSweeper(scheduler, opts?)` | Enqueues the recurring sweep job; pair it with `createSweepJobRunner(runtime)` as that scheduler's executor, which runs both sweeps on each tick |
+| `recoverOrphanedRuns(runtime, opts?)` | Re-enters `running` runs whose lease has expired, and returns their replies; skips live leases. Throws an `AggregateError` if any run fails, including runs with an [uncertain tool call](#recover-an-uncertain-tool-call) |
+| `sweepDeadlines(runtime, opts?)` | Denies `paused` runs whose `waitingFor.deadline` has passed. Approvals have no deadline, so it skips them |
+| `startRunSweeper(scheduler, opts?)` | Enqueues the recurring sweep job; pair it with `createSweepJobRunner(runtime, opts?)` as that scheduler's executor, which runs both sweeps on each tick |
+
+### Send the recovered reply
+
+A recovered turn has no caller waiting for it, so you must send its reply. Pass `onRecovered`, which runs once for each recovered run:
+
+```typescript
+import { recoverOrphanedRuns } from '@kuralle-agents/core';
+
+const report = await recoverOrphanedRuns(runtime, {
+  onRecovered: async ({ ref, result }) => {
+    if (result.text) await sendToCustomer(ref.sessionId, result.text);
+  },
+});
+
+report.outcomes; // The same { ref, result } entries.
+report.recovered; // Only the run references.
+```
+
+If `onRecovered` throws, that run counts as a failure in the `AggregateError`. The reply is already saved in the conversation, so a later sweep does not produce it again. Make your sender retry.
+
+`sweepDeadlines` takes `onDelivered` with the same entry. `createSweepJobRunner(runtime, { onRecovered, onDelivered })` passes both to the scheduled sweep.
+
+On Cloudflare, `KuralleAgent` does this for you: `startRunSweeper()` saves each reply to the chat and sends it to connected clients. Override `onSweptReply` to send it through another channel.
 
 Run **exactly one sweeper per run store**. Run locks work only inside one process, so two sweepers can recover the same run at once.
 

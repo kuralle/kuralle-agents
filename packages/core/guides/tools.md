@@ -26,6 +26,24 @@ const echo = defineTool({
 
 `execute` receives the validated input and returns any value. The return value is serialized and passed back to the model as the tool result.
 
+### Know what started the turn
+
+A turn starts with a user message or with a wake, such as a scheduled reminder. `ctx.wake` holds the wake's `reason` and `payload`, and is `undefined` when a user wrote. Use it for a tool that behaves differently when nobody asked:
+
+```typescript
+const logContact = defineTool({
+  name: 'log_contact',
+  description: 'Record this contact with the customer',
+  input: z.object({ note: z.string() }),
+  execute: async ({ note }, ctx) => {
+    const direction = ctx?.wake ? 'outbound' : 'inbound';
+    return contacts.insert({ note, direction, loanId: ctx?.wake?.payload?.loanId });
+  },
+});
+```
+
+Your code sets the wake, not the model, so a tool can trust its payload.
+
 ## Wiring a tool to an agent
 
 Pass your effect tools as a single `tools` record on the agent. Kuralle shows them to the model and records each call in its journal.

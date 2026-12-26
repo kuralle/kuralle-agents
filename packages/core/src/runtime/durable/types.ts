@@ -72,7 +72,14 @@ export interface RunState {
   updatedAt: number;
   runEpoch?: number;
   processedInboundKeys?: string[];
+  /** Receipt for the last completed delivery: a retry of `key` gets `text` back without a model call. */
   lastDelivery?: { key: string; requestHash: string; text: string };
+  /**
+   * The accepted `idempotencyKey` whose reply has not been produced yet. It is written with the
+   * user message and becomes `lastDelivery` when the turn completes, so a retry after a crash or
+   * a model error continues the turn instead of being mistaken for an answered duplicate.
+   */
+  pendingDelivery?: { key: string; requestHash: string };
   pendingInput?: UserContent[];
   lastExtractedMessageCount?: number;
   leaseHolder?: string;

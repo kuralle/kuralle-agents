@@ -104,4 +104,44 @@ describe('consent STOP inbound', () => {
     await handler(makeMessage({ id: 'msg-2', text: 'hello' }), {});
     expect(runCount).toBe(1);
   });
+
+  it('asks isStop only when the text is not a literal STOP', async () => {
+    const platform = createMockPlatform();
+    const consent = trackingConsent();
+    const asked: string[] = [];
+    let runCount = 0;
+
+    createMessagingRouter({
+      runtime: createMockRuntime(textStream('ok'), {
+        onRun: () => {
+          runCount++;
+        },
+      }),
+      platforms: { mock: platform },
+      consent,
+      consentStop: {
+        isStop: async (text) => {
+          asked.push(text);
+          return text === 'band karo messages';
+        },
+      },
+    });
+    const handler = platform._messageHandlers[0]!;
+
+    await handler(makeMessage({ customerId: 'cust-literal', text: 'STOP' }), {});
+    expect(consent.optedOut).toEqual(['cust-literal']);
+    expect(asked).toEqual([]);
+
+    await handler(makeMessage({ id: 'msg-2', customerId: 'cust-hinglish', text: 'EMI kab hai?' }), {});
+    expect(consent.optedOut).toEqual(['cust-literal']);
+    expect(runCount).toBe(1);
+
+    await handler(
+      makeMessage({ id: 'msg-3', customerId: 'cust-hinglish', text: 'band karo messages' }),
+      {},
+    );
+    expect(consent.optedOut).toEqual(['cust-literal', 'cust-hinglish']);
+    expect(runCount).toBe(1);
+    expect(asked).toEqual(['EMI kab hai?', 'band karo messages']);
+  });
 });

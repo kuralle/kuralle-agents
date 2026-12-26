@@ -114,6 +114,7 @@ export {
   coalesceMessages,
   runTurn,
 } from './inbound/pipeline.js';
+export type { ConsentStopOptions } from './inbound/pipeline.js';
 export { RuntimeTurnRunner } from './inbound/RuntimeTurnRunner.js';
 export type { CoalescedPipelineItem } from './inbound/pipeline.js';
 export {

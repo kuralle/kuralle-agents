@@ -51,19 +51,28 @@ function createTransferToAgentTool(targets: TransferTarget[]): AnyTool {
     description:
       'Transfer the conversation to a specialized agent when the user needs a specialist. ' +
       'Call this INSTEAD of answering in prose or saying a filler/acknowledgement like "Sure" or "One moment"; ' +
-      'do not announce the transfer to the user.\n\n' +
+      'do not announce a transfer between agents to the user. ' +
+      'When the target is a human, put what the user should read in `userMessage`.\n\n' +
       `Available targets:\n${lines}`,
     input: z.object({
       targetAgentId: z.enum(ids).describe('Target agent id'),
       reason: z.string().describe('Why this transfer — include relevant context'),
       summary: z.string().optional().describe('Optional summary of progress so far'),
+      userMessage: z
+        .string()
+        .optional()
+        .describe(
+          'Optional brief message for the user in their exact language and script when handing off ' +
+            'to a human (omit for silent transfers between internal agents).',
+        ),
     }),
-    execute: async ({ targetAgentId, reason, summary }) => ({
+    execute: async ({ targetAgentId, reason, summary, userMessage }) => ({
       __handoff: true,
       targetAgentId,
       targetAgent: targetAgentId,
       reason,
       summary,
+      userMessage,
     }),
   });
 }

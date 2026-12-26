@@ -71,7 +71,7 @@ export interface ToolResultRecord {
 }
 
 export type TurnControl =
-  | { type: 'handoff'; target: string; reason?: string }
+  | { type: 'handoff'; target: string; reason?: string; userMessage?: string }
   | { type: 'end'; reason: string }
   | { type: 'escalate'; reason: string; category?: EscalationReason }
   | { type: 'recover'; reason?: string };

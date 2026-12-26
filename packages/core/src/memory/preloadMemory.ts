@@ -1,5 +1,6 @@
 import type { Session } from '../types/index.js';
-import type { ExtractedValueStore } from './extract/store.js';
+import type { ExtractedValue, ExtractedValueStore } from './extract/store.js';
+import { flattenExtractedValue } from './extract/flattenExtractedValue.js';
 import { FACTS_EXTRACTOR_SLUG } from './extract/builtin/factsExtractor.js';
 import { lexicalScore } from './lexicalScore.js';
 
@@ -12,13 +13,26 @@ function estimateTokenCount(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
+interface MemoryEntry {
+  text: string;
+  date: string;
+}
+
+/** Facts are whole sentences, so they are shown without the `facts:` field name. */
+function memoryEntries(row: ExtractedValue): MemoryEntry[] {
+  const facts =
+    row.slug === FACTS_EXTRACTOR_SLUG ? (row.value as { facts?: unknown } | null)?.facts : undefined;
+  const date = (row.updatedAt ? new Date(row.updatedAt) : new Date()).toISOString().split('T')[0]!;
+  return flattenExtractedValue(facts ?? row.value).map((text) => ({ text, date }));
+}
+
 /**
- * Preloads relevant extracted facts into the system prompt before each LLM call.
+ * Preloads relevant extracted values into the system prompt before each LLM call.
  *
  * This is NOT a tool the LLM calls. It is a Runtime-level middleware that:
  * 1. Takes the user's latest message as a search query
- * 2. Loads cross-session facts from `ExtractedValueStore` (slug `facts`)
- * 3. Formats matching facts as a markdown section
+ * 2. Loads the user's cross-session values for `slugs` from `ExtractedValueStore`
+ * 3. Formats matching entries as a markdown section
  * 4. Truncates the output to fit within the allocated token budget
  *
  * The maxTokens parameter is mandatory. If the formatted output exceeds
@@ -30,26 +44,24 @@ export async function preloadMemoryContext(
   session: Session,
   userInput: string,
   maxTokens: number,
+  slugs: readonly string[] = [FACTS_EXTRACTOR_SLUG],
 ): Promise<string | null> {
-  if (!session.userId) return null;
+  const { userId } = session;
+  if (!userId) return null;
   if (maxTokens <= 0) return null;
 
-  const loaded = await store.load('user', session.userId, FACTS_EXTRACTOR_SLUG);
-  if (!loaded) return null;
+  const rows = await Promise.all(slugs.map((slug) => store.load('user', userId, slug)));
+  const entries = rows.flatMap((row) => (row ? memoryEntries(row) : []));
+  if (entries.length === 0) return null;
 
-  const facts = (loaded.value as { facts?: string[] }).facts ?? [];
-  if (facts.length === 0) return null;
-
-  const createdAt = loaded.updatedAt ? new Date(loaded.updatedAt) : new Date();
   const limit = 10;
 
-  const scored = facts.map((fact, index) => ({
-    fact,
-    index,
-    score: lexicalScore(userInput, fact),
+  const scored = entries.map((entry) => ({
+    ...entry,
+    score: lexicalScore(userInput, entry.text),
   }));
   const relevant = scored.filter((entry) => entry.score > 0);
-  // Facts are few and curated: when nothing matches lexically, return them
+  // Entries are few and curated: when nothing matches lexically, return them
   // all (up to limit) — continuity beats false-negative emptiness.
   const selected = (relevant.length > 0 ? relevant.sort((a, b) => b.score - a.score) : scored).slice(
     0,
@@ -69,8 +81,7 @@ export async function preloadMemoryContext(
   const includedLines: string[] = [];
 
   for (const entry of selected) {
-    const date = createdAt ? `[${createdAt.toISOString().split('T')[0]}] ` : '';
-    const line = `${date}memory: ${entry.fact}`;
+    const line = `[${entry.date}] memory: ${entry.text}`;
     const lineTokens = estimateTokenCount(line);
 
     if (estimatedTokens + lineTokens > maxTokens) {

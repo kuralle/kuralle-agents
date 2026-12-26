@@ -1,8 +1,12 @@
-import { describe, it, expect } from 'bun:test';
+import { afterEach, describe, it, expect, setSystemTime } from 'bun:test';
 import { createRedisWindowStore } from '../src/adapter/redis-window-store.js';
 import { createFakeRedis } from './fake-redis.js';
 
 describe('redis_window_store_fail_closed_and_open', () => {
+  afterEach(() => {
+    setSystemTime();
+  });
+
   it('unknown thread is fail-closed', async () => {
     const store = createRedisWindowStore(createFakeRedis());
     const state = await store.get('unknown-thread');
@@ -22,6 +26,8 @@ describe('redis_window_store_fail_closed_and_open', () => {
   });
 
   it('past expiry is closed with expiresAt set', async () => {
+    // The key lives for 1 ms, so the clock must not move between the write and the read.
+    setSystemTime(new Date());
     const store = createRedisWindowStore(createFakeRedis());
     const thread = 'thread-1';
     const pastDate = new Date(Date.now() - 60 * 60 * 1000);

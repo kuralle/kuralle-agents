@@ -3,12 +3,13 @@ import { ConversationLoop, TextDriver, TurnCoordinator } from '@kuralle-agents/c
 import { createDurableRuntime } from '../src/createDurableRuntime.js';
 
 import { DurableObject } from 'cloudflare:workers';
-import type { ChannelDriver, HarnessConfig, ScheduledJob } from '@kuralle-agents/core';
+import type { ChannelDriver, HarnessConfig, RecoveredRunOutcome, ScheduledJob } from '@kuralle-agents/core';
 import {
   LogConflictError,
   RunNotTerminalError,
   StaleWriteError,
   defineAgent,
+  sweepJob,
   type DeleteRunOptions,
   type RunFilter,
   type RunState,
@@ -27,6 +28,7 @@ import { DoEffectLedger } from '../src/DoEffectLedger.js';
 import { OtelTraceSink } from '@kuralle-agents/core';
 import type { BoundAgentRevision, ThreadAssignmentRequest, ThreadPin } from '@kuralle-agents/deployment';
 import type { LanguageModel } from 'ai';
+import { z } from 'zod';
 
 type RunStoreOp =
   | { op: 'appendStep'; runId: string; record: StepRecord }
@@ -272,6 +274,79 @@ export class TestApprovalAgent extends KuralleAgent {
 
   protected getRuntimeConfig(): Partial<HarnessConfig> {
     return { driver: approvalDriver() };
+  }
+}
+
+/** Waits past its deadline when asked to wait; otherwise replies. */
+const sweepDriver = (): ChannelDriver => ({
+  async runAgentTurn(_node, ctx) {
+    const last = ctx.runState.messages.at(-1)?.content;
+    if (last === 'fail') throw new Error('this run cannot be recovered');
+    if (last === 'blank') return { text: '  ', toolResults: [] };
+    if (last !== 'wait') return { text: 'You owe 4200.', toolResults: [] };
+    await ctx.signal('continue', { schema: z.object({}).strict(), deadline: Date.now() - 1_000 });
+    return { text: 'That request timed out.', toolResults: [] };
+  },
+  async awaitUser() {
+    return { type: 'message' as const, input: '' };
+  },
+});
+
+/** Fixture for the run sweeper: seeds a crashed run, then lets the real sweep job finish it. */
+export class TestSweepAgent extends KuralleAgent {
+  private swept: string[] = [];
+
+  protected getAgents(): HarnessConfig['agents'] {
+    return [{ id: 'desk', instructions: 'Help.', model: {} as LanguageModel }];
+  }
+
+  protected getDefaultAgentId(): string {
+    return 'desk';
+  }
+
+  protected getRuntimeConfig(): Partial<HarnessConfig> {
+    return { driver: sweepDriver() };
+  }
+
+  protected override async onSweptReply(outcome: RecoveredRunOutcome): Promise<void> {
+    this.swept.push(outcome.result.text);
+    await super.onSweptReply(outcome);
+  }
+
+  override async onRequest(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === '/crash') {
+      const { input, sessionId = this.getDurableObjectId() } = (await request.json()) as {
+        input: string;
+        sessionId?: string;
+      };
+      const now = Date.now();
+      await new SqlRunStore(this.getSqlExecutor()).initRun({
+        runId: sessionId,
+        sessionId,
+        status: 'running',
+        activeAgentId: 'desk',
+        state: {},
+        messages: [{ role: 'user', content: input }],
+        createdAt: now,
+        updatedAt: now,
+        leaseHolder: 'crashed-isolate',
+        leaseExpiresAt: now - 1,
+      });
+      return Response.json({ ok: true });
+    }
+    if (url.pathname === '/sweep') {
+      await this.runScheduledKuralleJob(sweepJob({ intervalMs: 60_000 }));
+      return Response.json({ swept: this.swept, scheduled: this.getSchedules().length });
+    }
+    if (url.pathname === '/replies') {
+      return Response.json(
+        this.messages
+          .filter((message) => message.role === 'assistant')
+          .map((message) => message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('')),
+      );
+    }
+    return super.onRequest(request);
   }
 }
 

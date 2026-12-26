@@ -6,6 +6,7 @@ import {
   type SessionStore,
 } from '@kuralle-agents/core';
 import type { QueryResult } from 'pg';
+import { runMigration, startMigration } from './migrate.js';
 
 type PostgresClient = {
   query: (text: string, params?: unknown[]) => Promise<QueryResult>;
@@ -66,50 +67,53 @@ export class PostgresSessionStore implements SessionStore {
   private client: PostgresClient;
   private table: string;
   private auditTable: string;
-  private ready: Promise<void>;
+  /** Settles when the tables exist. Await it at startup to fail before serving traffic. */
+  readonly ready: Promise<void>;
 
   constructor(options: PostgresStoreOptions) {
     this.client = options.client;
     this.table = normalizeTableName(options.tableName);
     this.auditTable = normalizeTableName(options.auditTableName ?? defaultAuditTable);
     const autoMigrate = options.autoMigrate ?? true;
-    this.ready = autoMigrate ? this.init() : Promise.resolve();
+    this.ready = startMigration(autoMigrate, () => this.migrate());
   }
 
-  private async init(): Promise<void> {
-    await this.client.query(
-      `CREATE TABLE IF NOT EXISTS ${this.table} (
-        id TEXT PRIMARY KEY,
-        user_id TEXT,
-        conversation_id TEXT NOT NULL DEFAULT '',
-        channel_id TEXT NOT NULL DEFAULT 'web',
-        data JSONB NOT NULL,
-        version INTEGER NOT NULL DEFAULT 0,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )`
-    );
-    await this.client.query(`ALTER TABLE ${this.table} ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 0`);
-    await this.client.query(`ALTER TABLE ${this.table} ADD COLUMN IF NOT EXISTS conversation_id TEXT NOT NULL DEFAULT ''`);
-    await this.client.query(`ALTER TABLE ${this.table} ADD COLUMN IF NOT EXISTS channel_id TEXT NOT NULL DEFAULT 'web'`);
-    await this.client.query(`UPDATE ${this.table} SET conversation_id = id WHERE conversation_id = ''`);
-    await this.client.query(
-      `CREATE INDEX IF NOT EXISTS ${this.table.replace(/\./g, '_')}_conversation_idx ON ${this.table} (user_id, channel_id, conversation_id)`
-    );
-    await this.client.query(
-      `CREATE TABLE IF NOT EXISTS ${this.auditTable} (
-        id BIGSERIAL PRIMARY KEY,
-        session_id TEXT NOT NULL REFERENCES ${this.table}(id) ON DELETE CASCADE,
-        at TIMESTAMPTZ NOT NULL,
-        type TEXT NOT NULL,
-        payload JSONB NOT NULL
-      )`
-    );
-    await this.client.query(
-      `CREATE INDEX IF NOT EXISTS ${this.auditTable.replace(/\./g, '_')}_session_at_idx ON ${this.auditTable} (session_id, at)`
-    );
-    await this.client.query(
-      `CREATE INDEX IF NOT EXISTS ${this.auditTable.replace(/\./g, '_')}_session_type_idx ON ${this.auditTable} (session_id, type)`
-    );
+  private migrate(): Promise<void> {
+    return runMigration(this.client, [this.table, this.auditTable], async (client) => {
+      await client.query(
+        `CREATE TABLE IF NOT EXISTS ${this.table} (
+          id TEXT PRIMARY KEY,
+          user_id TEXT,
+          conversation_id TEXT NOT NULL DEFAULT '',
+          channel_id TEXT NOT NULL DEFAULT 'web',
+          data JSONB NOT NULL,
+          version INTEGER NOT NULL DEFAULT 0,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )`
+      );
+      await client.query(`ALTER TABLE ${this.table} ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 0`);
+      await client.query(`ALTER TABLE ${this.table} ADD COLUMN IF NOT EXISTS conversation_id TEXT NOT NULL DEFAULT ''`);
+      await client.query(`ALTER TABLE ${this.table} ADD COLUMN IF NOT EXISTS channel_id TEXT NOT NULL DEFAULT 'web'`);
+      await client.query(`UPDATE ${this.table} SET conversation_id = id WHERE conversation_id = ''`);
+      await client.query(
+        `CREATE INDEX IF NOT EXISTS ${this.table.replace(/\./g, '_')}_conversation_idx ON ${this.table} (user_id, channel_id, conversation_id)`
+      );
+      await client.query(
+        `CREATE TABLE IF NOT EXISTS ${this.auditTable} (
+          id BIGSERIAL PRIMARY KEY,
+          session_id TEXT NOT NULL REFERENCES ${this.table}(id) ON DELETE CASCADE,
+          at TIMESTAMPTZ NOT NULL,
+          type TEXT NOT NULL,
+          payload JSONB NOT NULL
+        )`
+      );
+      await client.query(
+        `CREATE INDEX IF NOT EXISTS ${this.auditTable.replace(/\./g, '_')}_session_at_idx ON ${this.auditTable} (session_id, at)`
+      );
+      await client.query(
+        `CREATE INDEX IF NOT EXISTS ${this.auditTable.replace(/\./g, '_')}_session_type_idx ON ${this.auditTable} (session_id, type)`
+      );
+    });
   }
 
   async get(id: string): Promise<Session | null> {

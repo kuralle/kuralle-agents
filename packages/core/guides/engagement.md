@@ -89,9 +89,67 @@ Tell the agent in its instructions when to show the menu and not to repeat the o
 
 ## Consent, handoff, broadcasts
 
-- **`sessionConsentStore`** + **`consentGate`** — opt-in and opt-out. While a customer is not opted in, the gate defers **every** outbound message, replies included. Customers start opted out, so call `consent.optIn(customerId)` when they agree, or pass `{ defaultOptedIn: true }`. An inbound `STOP` opts the customer out.
+- **`sessionConsentStore`** + **`consentGate`** — opt-in and opt-out. While a customer is not opted in, the gate defers **every** outbound message, replies included. Customers start opted out, so call `consent.optIn(customerId)` when they agree, or pass `{ defaultOptedIn: true }`. An inbound `STOP` opts the customer out. To recognise other wordings, see [Opt-outs in any language](#opt-outs-in-any-language).
 - **`sessionOwnershipStore`** + **`ownershipGate`** — while `owner(thread) === 'human'`, the bot does not send and inbound messages do not start a turn.
 - **`broadcasts`** — pass **`broadcastPipeline`** into `engagement()` to enable `broadcasts.send()`; policies do not expose clients, so you construct the pipeline for the target platform explicitly.
+
+### Opt-outs in any language
+
+The router opts a customer out when the message is exactly `STOP`, in any letter case. Customers also write "band karo messages" or "please don't text me". Pass `isStop` to recognise those with a classifier:
+
+```typescript
+import { generateText, Output } from 'ai';
+import { z } from 'zod';
+
+createMessagingRouter({
+  runtime,
+  platforms: { whatsapp },
+  ...bridge,
+  consentStop: {
+    isStop: async (text) => {
+      const { output } = await generateText({
+        model: smallModel,
+        output: Output.object({ schema: z.object({ optOut: z.boolean() }) }),
+        system: 'Decide whether the customer asks to stop receiving messages from this business.',
+        prompt: text,
+      });
+      return output.optOut;
+    },
+  },
+});
+```
+
+A literal `STOP` never waits for `isStop`. Every other text message does, so use a fast model. If `isStop` throws, the message fails and the agent does not answer it, so catch errors yourself when you prefer to continue. If you build your own inbound pipeline, call `consentStop({ isStop })`.
+
+### Tell the customer about a handoff
+
+When the agent transfers a conversation to `'human'`, the customer reads the first of these that is set:
+
+1. `userMessage`, which the agent writes in the `transfer_to_agent` call, in the customer's language and script.
+2. `userMessage` in the outcome your `escalation.handler` returns, for example with a ticket number.
+3. `escalation.handoffMessage`.
+4. A default English sentence.
+
+Options 3 and 4 are skipped when the customer already read a reply in that turn.
+
+While a person holds the conversation, each new message gets `escalation.heldForHumanMessage`, or a default English sentence. The agent does not run on these turns, so set this text if your customers do not read English:
+
+```typescript
+const runtime = createRuntime({
+  agents: [agent],
+  defaultAgentId: 'support',
+  escalation: {
+    handler: async (request) => {
+      const ticket = await openTicket(request);
+      return { status: 'queued', queueId: ticket.id };
+    },
+    handoffMessage: ({ session }) => texts[languageOf(session)].handoff,
+    heldForHumanMessage: ({ session }) => texts[languageOf(session)].held,
+  },
+});
+```
+
+Both accept a string or a function, which can be async. The function receives `session` and `runState`, and `handoffMessage` also receives the `reason`. If it throws or returns an empty string, the default is sent.
 
 ## Examples
 

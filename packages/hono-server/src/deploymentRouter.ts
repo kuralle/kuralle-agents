@@ -12,6 +12,7 @@ import {
   resolveExtractedValueStore,
   resolveWorkingMemoryStore,
   sanitizePart,
+  type AgentConfig,
   type Extractor,
   type ExtractedValueStore,
   type HarnessConfig,
@@ -279,6 +280,17 @@ export function createDeploymentRouter(options: DeploymentRouterOptions): Hono {
   const environment = options.environment ?? 'production';
   const eventLog = resolveEventLog(options);
   const activeTurns = new Map<string, AbortController>();
+  // One store for the router: each turn builds a new runtime, and the memory route reads what they save.
+  const extractedStore = resolveExtractedValueStore(options.runtimeConfig?.extractedValueStore);
+  let checkedExtractedStore = options.runtimeConfig?.extractedValueStore !== undefined;
+  const warnIfExtractedMemoryIsVolatile = (agent: AgentConfig): void => {
+    if (checkedExtractedStore || !agent.memory?.extract?.some((extractor) => extractor.persist)) return;
+    checkedExtractedStore = true;
+    console.warn(
+      '[Kuralle] memory.extract is saving to InMemoryExtractedValueStore, so extracted memory is lost ' +
+        'when this process restarts. Set `runtimeConfig.extractedValueStore` to keep it.',
+    );
+  };
 
   const resolveBoundAgent = async (
     principal: DeploymentPrincipal,
@@ -423,7 +435,6 @@ export function createDeploymentRouter(options: DeploymentRouterOptions): Hono {
         ?? (workingMemory
           ? resolveWorkingMemoryStore(workingMemory, options.runtimeConfig?.defaultWorkingMemoryStore)
           : undefined);
-      const extractedStore = resolveExtractedValueStore(options.runtimeConfig?.extractedValueStore);
 
       const deps: SessionRouteDeps = {
         eventLog: eventLog!,
@@ -484,7 +495,7 @@ export function createDeploymentRouter(options: DeploymentRouterOptions): Hono {
       // generator declared below.
       const heldLease = lease;
       const baseMemoryStore = options.runtimeConfig?.defaultWorkingMemoryStore;
-      const baseExtractedStore = resolveExtractedValueStore(options.runtimeConfig?.extractedValueStore);
+      warnIfExtractedMemoryIsVolatile(bound.agent);
       const runtime = (options.runtimeFactory ?? createRuntime)({
         ...options.runtimeConfig,
         agents: [bound.agent],
@@ -494,7 +505,7 @@ export function createDeploymentRouter(options: DeploymentRouterOptions): Hono {
         ...(baseMemoryStore
           ? { defaultWorkingMemoryStore: tenantScopeMemoryStore(baseMemoryStore, principal.tenantId) }
           : {}),
-        extractedValueStore: tenantScopeExtractedStore(baseExtractedStore, principal.tenantId),
+        extractedValueStore: tenantScopeExtractedStore(extractedStore, principal.tenantId),
       });
 
       const abort = new AbortController();

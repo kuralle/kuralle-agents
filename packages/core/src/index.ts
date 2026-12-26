@@ -242,6 +242,8 @@ export type {
   EscalationRequest,
   EscalationHandler,
   EscalationConfig,
+  EscalationMessage,
+  EscalationMessageContext,
 } from './escalation/types.js';
 export { buildEscalationRequest, ensureSessionMetadata } from './escalation/escalation.js';
 
@@ -353,6 +355,7 @@ export type {
   SweepRuntime,
   RecoverOrphanedRunsOptions,
   RecoverOrphanedRunsReport,
+  RecoveredRunOutcome,
   SweepDeadlinesOptions,
 } from './runtime/durable/sweep.js';
 export {

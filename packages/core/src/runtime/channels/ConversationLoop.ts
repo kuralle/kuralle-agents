@@ -2,6 +2,7 @@ import type { FinishReason, LanguageModelUsage, ModelMessage, TelemetryOptions }
 import type { TurnIncompletePayload } from '../../types/stream.js';
 import { isControlFlowSignal } from '../controlFlowSignal.js';
 import { aiSdkStep } from './aiSdkStep.js';
+import { createTextBlockJoiner } from './textBlocks.js';
 import { dispatchModelToolCalls, toolResultMessage, type ModelToolCall } from './executeModelTool.js';
 import type { ModelTurnLoop, ModelTurnLoopInput, ModelTurnLoopState } from './ModelTurnLoop.js';
 import { addTurnUsage, languageModelId } from './turnUsage.js';
@@ -40,6 +41,8 @@ export class ConversationLoop implements ModelTurnLoop {
     const budget = ctx.limits?.maxToolCalls ?? Infinity;
     const localTools = { ...ctx.globalTools, ...ctx.workingMemoryTools, ...ctx.procedureTools, ...input.node.localTools };
 
+    const text = createTextBlockJoiner(emit);
+
     // Only a speaking turn that used up its planning steps gets a final tool-free answer.
     for (let step = 0; step <= maxSteps; step++) {
       const finalAnswer = step === maxSteps;
@@ -48,6 +51,7 @@ export class ConversationLoop implements ModelTurnLoop {
       const tools = finalAnswer ? undefined : input.tools;
       const callId = globalThis.crypto.randomUUID();
       ctx.emit({ channel: 'internal', type: 'model-call-start', payload: { callId, modelId: languageModelId(model), step } });
+      text.startBlock();
       let hadText = false;
       let result: StepResult | undefined;
       try {
@@ -57,7 +61,7 @@ export class ConversationLoop implements ModelTurnLoop {
         }, delta => {
           if (abortSignal?.aborted || !delta) return;
           hadText = true;
-          if (purpose === 'speaking') emit(delta);
+          if (purpose === 'speaking') text.push(delta);
         });
       } catch (error) {
         if (!abortSignal?.aborted && !isControlFlowSignal(error)) {

@@ -34,6 +34,7 @@ import { findStepByKey, recordSignalDelivery } from './durable/replay.js';
 import { ToolApprovalDeniedError } from '../tools/effect/errors.js';
 import { needsApprovalPolicy, type Policy } from './policies/toolPolicy.js';
 import type { StandardSchemaV1 } from '../types/standard-schema.js';
+import type { WakeOptions } from '../scheduler/index.js';
 import type { HitlInterrupt } from '../types/stream.js';
 import { appendConversationAudit } from '../audit/record.js';
 import { toolDeniedResult, toolErrorResult } from '../tools/controlResults.js';
@@ -100,6 +101,7 @@ export interface CtxDeps {
   skillActivations?: SkillActivation[];
   skillCatalog?: LiveSkillCatalog;
   telemetry?: TelemetryOptions;
+  wake?: WakeOptions;
 }
 
 function publicInterrupt(request: InterruptRequest): HitlInterrupt {
@@ -522,6 +524,7 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
     fs: context.fs,
     getSkill: context.getSkill,
     abortSignal: deps.bargeIn ?? deps.abortSignal,
+    wake: deps.wake,
     ...overrides,
     effectKey,
   });
@@ -579,6 +582,7 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
     bargeIn: deps.bargeIn,
     abortSignal: deps.abortSignal,
     telemetry: deps.telemetry,
+    wake: deps.wake,
     reserveCallsites: (count: number) => {
       const sites: string[] = [];
       for (let i = 0; i < count; i++) {

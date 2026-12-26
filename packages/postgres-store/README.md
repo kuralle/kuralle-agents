@@ -23,6 +23,25 @@ All stores can share one connection pool.
 - **`PostgresPersistentMemoryStore`** — `PersistentMemoryStore` for durable USER/MEMORY markdown blocks.
 - **`PostgresDeploymentStore`** — immutable agent versions, releases, and sticky thread pins.
 
+## Start-up and migrations
+
+Each store has a public `ready` promise. It resolves when the store's tables exist, and rejects if they could not be created. Await it before you accept traffic:
+
+```ts
+import { awaitStoresReady } from '@kuralle-agents/postgres-store';
+
+await awaitStoresReady(sessionStore, runStore, extractedValueStore);
+```
+
+`awaitStoresReady` rejects with the first error. A failed migration that you have not awaited yet does not raise an unhandled rejection. Every store method also waits for `ready`, so it rejects with the same error.
+
+Several replicas can start at once:
+
+- **With a `Pool`** — a store creates its tables in one transaction and holds `pg_advisory_xact_lock` for each table, so other replicas wait.
+- **With a single `Client`** — the store does not open a transaction on your connection. If another replica creates the same object first, it tries again.
+
+`PostgresDeploymentStore` creates tables only with `autoMigrate: true` or when you call `migrate()`. The other stores do so unless you set `autoMigrate: false`.
+
 ## Deployment store
 
 The deployment store never changes an application database merely because it was constructed.
@@ -88,7 +107,7 @@ const runtime = createRuntime({
 
 Tables: `kuralle_run_state` (PK `run_id`, index on `(status, kind)`) and `kuralle_run_steps` (PK `(run_id, index)`). `autoMigrate` defaults to `true`. Override `stateTableName` / `stepsTableName` for tests.
 
-`recoverOrphanedRuns` and `startRunSweeper` read this store to find interrupted runs.
+`recoverOrphanedRuns` and `startRunSweeper` read this store to find interrupted runs. Pass `onRecovered` to [send the recovered reply](https://agents.kuralle.com/guides/durable-execution#send-the-recovered-reply).
 
 ## Trace store
 
@@ -108,7 +127,7 @@ Spans live in the separate `kuralle_trace_spans` table. Set `tableName` to overr
 ## Session store options
 
 - `tableName` (default: `'kuralle_sessions'`) — table to store sessions.
-- `autoMigrate` (default: `true`) — create the table on first use.
+- `autoMigrate` (default: `true`) — create the table when the store is constructed. See [Start-up and migrations](#start-up-and-migrations).
 
 ## Long-term memory
 
@@ -136,6 +155,8 @@ const runtime = createRuntime({
   extractedValueStore: new PostgresExtractedValueStore({ client: pool }),
 });
 ```
+
+Without `extractedValueStore`, the runtime keeps extracted values in memory and loses them on restart. `preload` reads every `user`-scoped extractor on the agent.
 
 Pass a `userId` on every run — `runtime.run({ input, sessionId, userId })`. Memory is
 owner-scoped, and a session without a `userId` gets no user-scoped memory at all rather

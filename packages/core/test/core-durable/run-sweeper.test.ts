@@ -7,7 +7,11 @@ import { createRuntime } from '../../src/runtime/Runtime.js';
 import { defineTool } from '../../src/tools/effect/defineTool.js';
 import { openRun } from '../../src/runtime/openRun.js';
 import { recordSignalDelivery } from '../../src/runtime/durable/replay.js';
-import { recoverOrphanedRuns, sweepDeadlines } from '../../src/runtime/durable/sweep.js';
+import {
+  recoverOrphanedRuns,
+  sweepDeadlines,
+  type RecoveredRunOutcome,
+} from '../../src/runtime/durable/sweep.js';
 import { isRunLeaseStale } from '../../src/runtime/durable/runLease.js';
 import {
   DEADLINE_EXPIRED_REASON,
@@ -113,6 +117,81 @@ describe('crash recovery scan', () => {
     expect(report.skippedLive).toBe(1);
     expect(report.recovered).toEqual([]);
     expect((await journal.getRunState(sessionId))?.status).toBe('running');
+  });
+});
+
+describe('replies produced by a sweep', () => {
+  it('returns the reply of a recovered run and passes it to onRecovered', async () => {
+    const sessionId = 'orphan-sess';
+    const sessionStore = new MemoryStore();
+    await sessionStore.save(makeTestSession(sessionId));
+    const now = Date.now();
+    await new SessionRunStore(sessionStore, sessionId).initRun({
+      runId: sessionId,
+      sessionId,
+      status: 'running',
+      activeAgentId: defaultAgentId,
+      state: {},
+      messages: [{ role: 'user', content: 'What do I owe?' }],
+      createdAt: now,
+      updatedAt: now,
+      leaseHolder: 'crashed-replica',
+      leaseExpiresAt: now - 1,
+    });
+    const runtime = createRuntime({
+      agents: [
+        defineAgent({
+          id: defaultAgentId,
+          instructions: 'Help.',
+          model: mockV3StreamTextModel('You owe 4200.'),
+        }),
+      ],
+      defaultAgentId,
+      sessionStore,
+    });
+
+    const sent: RecoveredRunOutcome[] = [];
+    const report = await recoverOrphanedRuns(runtime, {
+      onRecovered: (outcome) => {
+        sent.push(outcome);
+      },
+    });
+
+    expect(report.outcomes[0]?.result.text).toBe('You owe 4200.');
+    expect(report.recovered.map((ref) => ref.runId)).toEqual([sessionId]);
+    expect(sent.map(({ ref, result }) => [ref.runId, result.text])).toEqual([
+      [sessionId, 'You owe 4200.'],
+    ]);
+  });
+
+  it('passes the reply to an expired wait to onDelivered', async () => {
+    const sessionStore = new MemoryStore();
+    const runtime = createRuntime({
+      agents: [defineAgent({ id: defaultAgentId, instructions: 'Help.', model: mockV3StreamTextModel('That request timed out.') })],
+      defaultAgentId,
+      sessionStore,
+    });
+    await runtime.run({
+      sessionId: 'expired-sess',
+      input: 'go',
+      driver: {
+        async runAgentTurn(_node, ctx) {
+          await ctx.signal('continue', { schema: z.object({}).strict(), deadline: Date.now() - 5_000 });
+          return { text: 'unreachable', toolResults: [] };
+        },
+        async awaitUser() {
+          return { type: 'message', input: '' };
+        },
+      },
+    });
+
+    const sent: Array<[string, string]> = [];
+    await sweepDeadlines(runtime, {
+      onDelivered: ({ ref, result }) => {
+        sent.push([ref.runId, result.text]);
+      },
+    });
+    expect(sent).toEqual([['expired-sess', 'That request timed out.']]);
   });
 });
 

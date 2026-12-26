@@ -109,6 +109,7 @@ export function mockV3ReplyModel(text = 'ok', promptTokens = 1): MockLanguageMod
   });
 }
 
+/** Streams one text block; an array is the deltas inside it. */
 export function mockV3StreamTextModel(text: string | readonly string[], promptTokens = 1): MockLanguageModelV3 {
   const chunks = Array.isArray(text) ? [...text] : [text];
   const usage = mockUsage(promptTokens);
@@ -116,11 +117,9 @@ export function mockV3StreamTextModel(text: string | readonly string[], promptTo
     doStream: async () => ({
       stream: simulateReadableStream({
         chunks: [
-          ...chunks.flatMap((chunk, index) => [
-            { type: 'text-start' as const, id: `t${index}` },
-            { type: 'text-delta' as const, id: `t${index}`, delta: chunk },
-            { type: 'text-end' as const, id: `t${index}` },
-          ]),
+          { type: 'text-start' as const, id: 't0' },
+          ...chunks.map((delta) => ({ type: 'text-delta' as const, id: 't0', delta })),
+          { type: 'text-end' as const, id: 't0' },
           { type: 'finish' as const, finishReason: mockFinishReason, usage },
         ],
       }),

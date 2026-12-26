@@ -23,7 +23,13 @@ import { recordTurnUsageInMemory } from './turnTokenUsage.js';
 import { incrementHarnessTurn, stampProcedureSummariesShown } from '../harness/procedure.js';
 
 export type HostLoopResult =
-  | { kind: 'handoff'; to: string; reason?: string; category?: EscalationReason }
+  | {
+      kind: 'handoff';
+      to: string;
+      reason?: string;
+      category?: EscalationReason;
+      userMessage?: string;
+    }
   | { kind: 'ended'; reason: string }
   | { kind: 'paused' }
   | { kind: 'turnComplete' };
@@ -196,7 +202,12 @@ function executeHostControl(
       type: 'handoff',
       payload: { targetAgent: control.target, reason: control.reason },
     });
-    return { kind: 'handoff', to: control.target, reason: control.reason };
+    return {
+      kind: 'handoff',
+      to: control.target,
+      reason: control.reason,
+      userMessage: control.userMessage,
+    };
   }
 
   if (control.type === 'end') {

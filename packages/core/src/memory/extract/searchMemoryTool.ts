@@ -1,8 +1,8 @@
 /**
  * The LLM-facing `search_memory` tool — the explicit-query half of the memory
- * read surface. `preloadMemoryContext` is the other half: automatic,
- * facts-only, injected every turn. This tool is model-initiated and reaches
- * every extractor the agent declares, not just `facts`.
+ * read surface. `preloadMemoryContext` is the other half: automatic, injected
+ * every turn, and limited to the agent's persisted user-scoped extractors. This
+ * tool is model-initiated and reaches every extractor the agent declares.
  *
  * Mirrors `memoryBlockTool.ts`'s addressing pattern exactly: the model's
  * `slug` argument is a `z.enum` built from the extractors the agent declares,
@@ -16,6 +16,7 @@ import { z } from 'zod';
 import { tool } from 'ai';
 import type { AiSdkTool } from '../../tools/Tool.js';
 import { lexicalScore } from '../lexicalScore.js';
+import { flattenExtractedValue } from './flattenExtractedValue.js';
 import type { MemoryBlockScope } from '../blocks/types.js';
 import type { ExtractedValueStore } from './store.js';
 import type { AnyResolvedExtractor } from './types.js';
@@ -33,51 +34,6 @@ export interface SearchMemoryToolOptions {
 }
 
 const DEFAULT_LIMIT = 10;
-
-/**
- * Reduces a stored extracted value to the lexically-scorable strings inside it.
- *
- * - **Bare string array** → its items verbatim.
- * - **Object** → one entry per top-level key. A string-array field spreads to
- *   one `key: item` entry per item, not one combined blob.
- * - **Bare scalar** (string, number, boolean) → one entry. A schema of
- *   `z.string()` is legal for an extractor, and without this it flattened to
- *   nothing — stored, and permanently unsearchable.
- * - Anything else under a key → one `key: JSON.stringify(value)` line.
- *
- * The key prefix earns its place beyond labelling: a field like
- * `allergies: string[]` may hold bare allergen names ("shellfish") with no word
- * relating them to "allergy" at all, so the field name is often the only text
- * in the corpus a query about the concept can match.
- *
- * Note the built-in facts extractor stores `{ facts: string[] }` — an object,
- * not a bare array — so it takes the object branch and search sees
- * `facts: <item>` where preload sees `<item>`. Same items, same order, one
- * extra prefix on the search side; the scores can therefore differ slightly
- * between the two paths on the same slug.
- */
-function flattenExtractedValue(value: unknown): string[] {
-  if (Array.isArray(value)) {
-    return value.filter((item): item is string => typeof item === 'string');
-  }
-  if (value && typeof value === 'object') {
-    const entries: string[] = [];
-    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-      if (Array.isArray(val) && val.every((item) => typeof item === 'string')) {
-        for (const item of val as string[]) {
-          entries.push(`${key}: ${item}`);
-        }
-      } else {
-        entries.push(`${key}: ${JSON.stringify(val)}`);
-      }
-    }
-    return entries;
-  }
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-    return [String(value)];
-  }
-  return [];
-}
 
 function buildInputSchema(slugs: [string, ...string[]]) {
   return z.object({

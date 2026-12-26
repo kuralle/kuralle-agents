@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.30.0 — Replies survive a crash
+
+Fixes twelve faults found while building the lending example, and delivers the replies of recovered turns on Cloudflare. One default changes: extracted memory is no longer written to disk.
+
+### Breaking
+
+- **Extracted memory stays in the process unless you choose a store.** On Node, `createRuntime` used to save extracted values under `~/.kuralle/extracted`, a folder shared by every program of the same OS user. Without `extractedValueStore`, it now keeps them in memory, prints one warning, and loses them on restart. The `kuralle` CLI still uses the folder.
+
+### Upgrading from 0.29
+
+If you use `memory.extract`, set a store. Use `PostgresExtractedValueStore` in production, or keep your existing files:
+
+```diff
++import { FileExtractedValueStore } from '@kuralle-agents/core';
+
+ createRuntime({
+   agents,
+   defaultAgentId,
++  extractedValueStore: new FileExtractedValueStore(),
+ });
+```
+
+Then upgrade every Kuralle package together.
+
+### Added
+
+- **`onRecovered` and `onDelivered`** on `recoverOrphanedRuns`, `sweepDeadlines`, and `createSweepJobRunner` receive the reply of each turn a sweep finishes. `recoverOrphanedRuns` also returns `outcomes`.
+- **`onSweptReply`** on `KuralleAgent`: override it to send those replies through another channel.
+- **`ctx.wake`** gives a tool the `reason` and `payload` of the wake that started the turn. It is `undefined` when a user wrote.
+- **Handoff messages in the customer's language:** `userMessage` on `transfer_to_agent` and on the escalation outcome, plus `handoffMessage` and `heldForHumanMessage` on `escalation`.
+- **`consentStop: { isStop }`** on `createMessagingRouter` recognises opt-outs other than a literal `STOP`.
+- **`ready`** on every Postgres store, and `awaitStoresReady(...stores)` to wait for their tables before you accept traffic.
+
+### Fixed
+
+- **Retries:** sending a message again with the same idempotency key after a failed or killed turn returned an empty reply. It now continues that turn, and finished tool calls are not repeated.
+- **Recovery:** replies produced by `recoverOrphanedRuns` and `sweepDeadlines` were thrown away.
+- **Cloudflare sweeper:** `KuralleAgent` now saves the replies of recovered and expired runs to the chat and broadcasts them. One run that could not be recovered also stopped every later sweep; it is now logged and the sweeper goes on.
+- **Text:** replies from separate model steps or text blocks were joined without a space. A blank line now separates them.
+- **Procedures:** a procedure's instructions reached the model only after its first saved detail. They are in the prompt from the first turn, with the rule to save details before asking for confirmation.
+- **Background extraction** could overwrite or fail the next turn. It now writes only its own counter, between turns.
+- **Memory preload** read only the `facts` extractor. It now reads every saved `user`-scoped extractor.
+- **Postgres:** replicas that start together no longer fail while creating tables, and tool calls no longer log a duplicate-key error on the server.
+
 ## 0.29.1 — Guard procedure completion claims
 
 Prevents models from claiming a waiting Guarded Procedure was recorded, booked, or submitted after skipping the action tool call on the confirmation turn.

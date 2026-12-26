@@ -6,7 +6,7 @@
     "url": "git+https://github.com/kuralle/kuralle-agents.git",
     "directory": "packages/messaging-meta"
   },
-  "version": "0.29.1",
+  "version": "0.30.0",
   "description": "Meta platform clients (WhatsApp, Messenger, Instagram) for Kuralle messaging",
   "type": "module",
   "main": "dist/index.js",

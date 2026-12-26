@@ -1,3 +1,4 @@
+export { awaitStoresReady } from './migrate.js';
 export { PostgresSessionStore } from './PostgresSessionStore.js';
 export type { PostgresStoreOptions } from './PostgresSessionStore.js';
 export { PostgresRunStore } from './PostgresRunStore.js';

@@ -1,6 +1,7 @@
 import type { AgentSpan, AgentTrace, TraceListWindow, TraceStore } from '@kuralle-agents/core';
 import { traceFromSpans } from '@kuralle-agents/core/tracing';
 import type { QueryResult } from 'pg';
+import { runMigration, startMigration } from './migrate.js';
 
 type PostgresClient = { query: (text: string, params?: unknown[]) => Promise<QueryResult> };
 
@@ -13,11 +14,12 @@ export interface PostgresTraceStoreOptions {
 
 export class PostgresTraceStore implements TraceStore {
   private readonly table: string;
-  private readonly ready: Promise<void>;
+  /** Settles when the tables exist. Await it at startup to fail before serving traffic. */
+  readonly ready: Promise<void>;
 
   constructor(private readonly options: PostgresTraceStoreOptions) {
     this.table = normalizeTableName(options.tableName ?? 'kuralle_trace_spans');
-    this.ready = options.autoMigrate === false ? Promise.resolve() : this.init();
+    this.ready = startMigration(options.autoMigrate !== false, () => this.migrate());
   }
 
   write(span: AgentSpan): Promise<void> { return this.putSpan(span); }
@@ -69,18 +71,20 @@ export class PostgresTraceStore implements TraceStore {
     return result.rowCount ?? 0;
   }
 
-  private async init(): Promise<void> {
-    await this.options.client.query(
-      `CREATE TABLE IF NOT EXISTS ${this.table} (
-        trace_id TEXT NOT NULL, span_id TEXT NOT NULL, session_id TEXT NOT NULL,
-        started_at TIMESTAMPTZ NOT NULL, payload JSONB NOT NULL,
-        PRIMARY KEY (trace_id, span_id)
-      )`,
-    );
-    await this.options.client.query(
-      `CREATE INDEX IF NOT EXISTS ${this.table.replace(/\./g, '_')}_session_started_idx
-       ON ${this.table} (session_id, started_at DESC)`,
-    );
+  private migrate(): Promise<void> {
+    return runMigration(this.options.client, [this.table], async (client) => {
+      await client.query(
+        `CREATE TABLE IF NOT EXISTS ${this.table} (
+          trace_id TEXT NOT NULL, span_id TEXT NOT NULL, session_id TEXT NOT NULL,
+          started_at TIMESTAMPTZ NOT NULL, payload JSONB NOT NULL,
+          PRIMARY KEY (trace_id, span_id)
+        )`,
+      );
+      await client.query(
+        `CREATE INDEX IF NOT EXISTS ${this.table.replace(/\./g, '_')}_session_started_idx
+         ON ${this.table} (session_id, started_at DESC)`,
+      );
+    });
   }
 }
 

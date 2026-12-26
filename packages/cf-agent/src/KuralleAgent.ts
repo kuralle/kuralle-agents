@@ -31,6 +31,7 @@ import {
   type DeploymentTraceContext,
   type FiberCheckpoint,
   type HarnessConfig,
+  type RecoveredRunOutcome,
   type Runtime,
 } from '@kuralle-agents/core';
 import type {
@@ -65,6 +66,11 @@ export interface ResolvedRuntimeDefinition {
   defaultAgentId: string;
   config?: Partial<HarnessConfig>;
   deployment?: DeploymentTraceContext;
+}
+
+function reportSweepFailure(error: unknown): void {
+  const failures = error instanceof AggregateError ? error.errors : [error];
+  for (const failure of failures) console.error('[KuralleAgent] Run sweep failed:', failure);
 }
 
 /**
@@ -500,15 +506,19 @@ export abstract class KuralleAgent<
     if (!text.trim()) text = result.text;
     this.clearHttpInterrupt();
 
-    if (text.trim()) {
-      const assistantMessage: UIMessage = {
-        id: crypto.randomUUID(),
-        role: 'assistant',
-        parts: [{ type: 'text', text }],
-      };
-      await this.persistMessages([...this.messages, assistantMessage]);
-    }
+    await this.deliverAssistantText(text);
     return { text };
+  }
+
+  /** Persist and broadcast a reply produced outside a chat request. Blank text is not a message. */
+  private async deliverAssistantText(text: string): Promise<void> {
+    if (!text.trim()) return;
+    const assistantMessage: UIMessage = {
+      id: crypto.randomUUID(),
+      role: 'assistant',
+      parts: [{ type: 'text', text }],
+    };
+    await this.persistMessages([...this.messages, assistantMessage]);
   }
 
   /**
@@ -597,14 +607,7 @@ export abstract class KuralleAgent<
     const result = await handle;
     if (!text.trim()) text = result.text;
 
-    if (text.trim()) {
-      const assistantMessage: UIMessage = {
-        id: crypto.randomUUID(),
-        role: 'assistant',
-        parts: [{ type: 'text', text }],
-      };
-      await this.persistMessages([...this.messages, assistantMessage]);
-    }
+    await this.deliverAssistantText(text);
   }
 
   /**
@@ -617,15 +620,18 @@ export abstract class KuralleAgent<
 
   /**
    * Override to handle non-wake scheduled jobs (engagement drips, cleanup…).
-   * Sweep jobs run both `recoverOrphanedRuns` and `sweepDeadlines`, then
-   * re-enqueue at the job's interval. Default for other kinds: no-op with a
-   * warning, so a mis-routed job is visible.
+   * Sweep jobs run both `recoverOrphanedRuns` and `sweepDeadlines`, hand each
+   * reply to `onSweptReply`, then re-enqueue at the job's interval. Default for
+   * other kinds: no-op with a warning, so a mis-routed job is visible.
    */
   protected async onScheduledJob(job: ScheduledJob): Promise<void> {
     if (isSweepJob(job)) {
       const built = await this.buildRuntime();
-      await recoverOrphanedRuns(built.runtime);
-      await sweepDeadlines(built.runtime);
+      const deliver = (outcome: RecoveredRunOutcome) => this.onSweptReply(outcome);
+      // A run that cannot be recovered fails on every tick. Throwing here would make the alarm
+      // drop the job after its retries, and no later tick would run, so report it and go on.
+      await recoverOrphanedRuns(built.runtime, { onRecovered: deliver }).catch(reportSweepFailure);
+      await sweepDeadlines(built.runtime, { onDelivered: deliver }).catch(reportSweepFailure);
       const intervalMs =
         typeof job.payload.intervalMs === 'number' && job.payload.intervalMs > 0
           ? job.payload.intervalMs
@@ -634,6 +640,26 @@ export abstract class KuralleAgent<
       return;
     }
     console.warn(`[KuralleAgent] Unhandled scheduled job kind: ${job.kind}`);
+  }
+
+  /**
+   * Deliver the reply of a turn the sweeper finished: one recovered after a
+   * crash, or one whose wait passed its deadline. The default persists it and
+   * broadcasts it to connected clients. Override to send it through another
+   * channel; call `super.onSweptReply(outcome)` to keep the chat copy.
+   *
+   * It runs once per reply. A failure is logged, and later sweeps do not
+   * produce the reply again, so an override that sends over a network should retry.
+   */
+  protected async onSweptReply({ ref, result }: RecoveredRunOutcome): Promise<void> {
+    if (ref.sessionId !== this.getSessionId()) {
+      // Possible only with a shared `runStore`: this object's chat is another conversation.
+      console.warn(
+        `[KuralleAgent] Run ${ref.runId} belongs to another session; override onSweptReply to deliver its reply`,
+      );
+      return;
+    }
+    await this.deliverAssistantText(result.text);
   }
 
   /**

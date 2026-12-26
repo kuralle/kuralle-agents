@@ -16,6 +16,9 @@ export interface CloseRunExtractionOptions {
   turnMessageBaseline: number;
   run: () => Promise<boolean>;
   trackBackground: (promise: Promise<void>) => void;
+  /** The store without this turn's lease: extraction may finish after the lease is released. */
+  runStore?: RunStore;
+  betweenTurns?: (write: () => Promise<void>) => Promise<void>;
 }
 
 export interface CloseRunOptions {

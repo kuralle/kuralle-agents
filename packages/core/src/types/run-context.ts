@@ -17,6 +17,7 @@ import type { SkillActivation } from '../skills/skillActivation.js';
 import type { LiveSkillCatalog } from '../skills/liveSkillCatalog.js';
 import type { SkillLike } from './skills.js';
 import type { ProcedureDefinition } from '../harness/procedure.js';
+import type { WakeOptions } from '../scheduler/index.js';
 
 export interface ResumedToolOutcome {
   requestId: string;
@@ -77,6 +78,8 @@ export interface RunContext {
   bargeIn?: AbortSignal;
   abortSignal?: AbortSignal;
   telemetry?: TelemetryOptions;
+  /** Set when a wake, not a user message, started this turn. */
+  readonly wake?: WakeOptions;
   lastRetrievalCitations?: SourceRef[];
   retrievalCache?: RetrievalCacheAdapter;
   baseInstructions?: Instructions;
@@ -135,7 +138,7 @@ export type ActionContext = Pick<
 
 export type ToolContext = Pick<
   RunContext,
-  'session' | 'runState' | 'tool' | 'now' | 'uuid' | 'emit' | 'fs' | 'abortSignal' | 'getSkill'
+  'session' | 'runState' | 'tool' | 'now' | 'uuid' | 'emit' | 'fs' | 'abortSignal' | 'getSkill' | 'wake'
 > & { readonly effectKey?: string };
 
 export type { ModelMessage };

@@ -136,7 +136,7 @@ export function createMessagingRouter(config: MessagingRouterConfig): Hono {
         },
       }),
       recordWindow(),
-      consentStop(),
+      consentStop(config.consentStop),
       ownershipGate({
         resolveSession: (message) => sessionResolver.resolve(message),
         recordHumanOwned: (message, sessionId, userId) =>

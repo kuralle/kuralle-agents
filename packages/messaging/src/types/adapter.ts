@@ -16,6 +16,7 @@ import type { InboundMessage, InteractiveMessage, MediaPayload, StatusUpdate } f
 import type { SendResult } from './responses.js';
 import type { PlatformClient, StatusHandler } from './client.js';
 import type { Clock, CoalesceScheduler } from '../inbound/types.js';
+import type { ConsentStopOptions } from '../inbound/pipeline.js';
 import type { InboundLedger } from '../inbound/ledger.js';
 
 /**
@@ -76,6 +77,8 @@ export interface MessagingRouterConfig {
   ownership?: OwnershipStore;
   /** When set, STOP inbound opts the customer out; outbound uses `consentGate` (REQ-11). */
   consent?: ConsentStore;
+  /** Recognises opt-out requests other than a literal `STOP`. Needs `consent`. */
+  consentStop?: ConsentStopOptions;
   /**
    * Per-thread inbound debounce/coalesce before `runtime.run`. Default off (each
    * message is its own turn). See README for `debounceMs`, `maxWaitMs`, DO note.

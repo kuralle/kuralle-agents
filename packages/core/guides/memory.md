@@ -5,7 +5,7 @@ Give agents durable working memory that persists across sessions, plus semantic 
 Kuralle agents have two complementary memory axes:
 
 - **Working memory** — small, durable, human-readable **blocks** (e.g. a `USER` profile) that the agent maintains with a tool and that are injected into the system prompt every turn. Persists across sessions. This is the right tool for "remember this caller's name / preferences / account".
-- **Semantic recall** — cross-session facts extracted via `memory.extract` (e.g. `factsExtractor()`), read two ways: `memory.preload` injects the `facts` slug automatically every turn, and a `search_memory` tool lets the model query any declared extractor on demand. Best for "remember durable facts about this user across sessions".
+- **Semantic recall** — cross-session facts extracted via `memory.extract` (e.g. `factsExtractor()`), read two ways: `memory.preload` puts them in the prompt automatically every turn, and a `search_memory` tool lets the model query any declared extractor on demand. Best for "remember durable facts about this user across sessions".
 
 This guide focuses on **working memory**.
 
@@ -146,12 +146,41 @@ const agent = defineAgent({
 });
 ```
 
+`memory.preload` loads what every `user`-scoped extractor on the agent has saved, unless the extractor sets `persist: false`. Entries that share words with the user's message come first, and `tokenBudget` limits how many fit.
+
+### Choose where extracted values are saved
+
+Set `extractedValueStore` on the runtime. Without it, extracted values stay in the memory of that runtime. They are lost when the process restarts and are not shared with other processes, and `createRuntime` prints a warning.
+
+```typescript
+import { createRuntime } from '@kuralle-agents/core';
+import { PostgresExtractedValueStore } from '@kuralle-agents/postgres-store';
+
+const runtime = createRuntime({
+  agents: [agent],
+  defaultAgentId: 'support',
+  extractedValueStore: new PostgresExtractedValueStore({ client: pool }),
+});
+```
+
+| Store | Package | Use it for |
+| --- | --- | --- |
+| `InMemoryExtractedValueStore` (default) | `@kuralle-agents/core` | Tests and trials |
+| `FileExtractedValueStore` | `@kuralle-agents/core` | One process on one machine. Pass `rootDir`; the default folder is shared by every program that this OS user runs |
+| `PostgresExtractedValueStore` | `@kuralle-agents/postgres-store` | Production |
+
+> **Changed: the file store is no longer the default**
+>
+> Earlier versions saved extracted values under `~/.kuralle/extracted` on Node when no store was set. To keep using those files, pass `extractedValueStore: new FileExtractedValueStore()`. The `kuralle` CLI still uses that folder.
+
+Extraction can run after the reply is sent, while the user is already writing again. It does not change the messages or the state of the later turn.
+
 Working memory and extracted facts are independent — use both: working memory for the always-in-context profile, extracted facts for LLM-merged cross-session recall keyed by `userId`.
 
 ### Searching extracted memory on demand
 
-`memory.preload` only loads the `facts` slug. Values from your other extractors are saved when
-extraction runs, but reach the prompt only when the agent asks for them. By default, extraction
+`memory.preload` fits only the most relevant entries into its token budget. The agent can look up the
+rest when it needs them. By default, extraction
 runs after about 2,000 tokens of new history. Set `memory.extraction.trigger` to `'each-turn'`
 to run it every turn.
 

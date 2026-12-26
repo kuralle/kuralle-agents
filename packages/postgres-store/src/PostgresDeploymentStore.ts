@@ -17,6 +17,7 @@ import {
   type ThreadAssignmentRequest,
   type ThreadPin,
 } from '@kuralle-agents/deployment';
+import { isPool, runMigration, startMigration } from './migrate.js';
 
 interface QueryResultLike {
   rows: Array<Record<string, unknown>>;
@@ -235,14 +236,15 @@ export class PostgresDeploymentStore implements DeploymentStore {
   private readonly tablePrefix: string;
   private readonly schema?: string;
   private readonly table: PostgresDeploymentTables;
-  private readonly ready: Promise<void>;
+  /** Settles when the tables exist. Await it at startup to fail before serving traffic. */
+  readonly ready: Promise<void>;
 
   constructor(options: PostgresDeploymentStoreOptions) {
     this.client = options.client;
     this.tablePrefix = options.tablePrefix ?? 'kuralle_deploy';
     this.schema = options.schema;
     this.table = postgresDeploymentTables({ tablePrefix: this.tablePrefix, schema: this.schema });
-    this.ready = options.autoMigrate ? this.migrate() : Promise.resolve();
+    this.ready = startMigration(options.autoMigrate === true, () => this.migrate());
   }
 
   async createEntity(entity: AgentEntity): Promise<void> {
@@ -560,7 +562,7 @@ export class PostgresDeploymentStore implements DeploymentStore {
   }
 
   private async transaction<T>(operation: (client: PgClientLike) => Promise<T>): Promise<T> {
-    const client = this.client.connect ? await this.client.connect() : this.client;
+    const client: PgClientLike = isPool(this.client) ? await this.client.connect() : this.client;
     await client.query('BEGIN');
     try {
       const result = await operation(client);
@@ -575,13 +577,15 @@ export class PostgresDeploymentStore implements DeploymentStore {
   }
 
   async migrate(): Promise<void> {
-    await this.transaction(async client => {
+    const apply = async (client: PgClientLike): Promise<void> => {
       for (const statement of postgresDeploymentMigrationStatements({
         tablePrefix: this.tablePrefix,
         schema: this.schema,
       })) {
         await client.query(statement);
       }
-    });
+    };
+    await runMigration<PgClientLike>(this.client, Object.values(this.table), client =>
+      isPool(this.client) ? apply(client) : this.transaction(apply));
   }
 }

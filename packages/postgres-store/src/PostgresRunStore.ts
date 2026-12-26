@@ -15,16 +15,10 @@ import {
   type StepRecord,
 } from '@kuralle-agents/core';
 import type { QueryResult } from 'pg';
+import { isPool, runMigration, startMigration } from './migrate.js';
 
 type PostgresClient = {
   query: (text: string, params?: unknown[]) => Promise<QueryResult>;
-};
-
-type PoolClient = PostgresClient & { release: () => void };
-
-type PoolLike = PostgresClient & {
-  connect: () => Promise<PoolClient>;
-  totalCount: number;
 };
 
 export type PostgresRunStoreOptions = {
@@ -101,11 +95,8 @@ function withVersion(state: RunState, version: number): RunState {
   return clone;
 }
 
-function isPool(client: PostgresClient): client is PoolLike {
-  return typeof (client as PoolLike).connect === 'function' && typeof (client as PoolLike).totalCount === 'number';
-}
-
 export class PostgresRunStore implements RunStore {
+  /** Settles when the tables exist. Await it at startup to fail before serving traffic. */
   readonly ready: Promise<void>;
   private readonly client: PostgresClient;
   private readonly stateTable: string;
@@ -115,46 +106,42 @@ export class PostgresRunStore implements RunStore {
     this.client = options.client;
     this.stateTable = normalizeTableName(options.stateTableName ?? defaultStateTable, 'state table name');
     this.stepsTable = normalizeTableName(options.stepsTableName ?? defaultStepsTable, 'steps table name');
-    this.ready = options.autoMigrate === false ? Promise.resolve() : this.init();
+    this.ready = startMigration(options.autoMigrate !== false, () => this.migrate());
   }
 
   async appendStep(runId: string, record: StepRecord): Promise<void> {
     await this.ready;
-    const params = this.stepParams(runId, record);
     try {
-      await this.client.query(
+      // A slot from `reserveSteps` is filled in place. Any other occupied slot returns no row.
+      const written = await this.client.query(
         `INSERT INTO ${this.stepsTable} (
            run_id, index, key, kind, name, status, result, error,
            started_at, finished_at, epoch, signal_id, interrupt_decision
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11, $12, $13::jsonb)`,
-        params,
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11, $12, $13::jsonb)
+         ON CONFLICT (run_id, index) DO UPDATE SET
+           key = EXCLUDED.key,
+           kind = EXCLUDED.kind,
+           name = EXCLUDED.name,
+           status = EXCLUDED.status,
+           result = EXCLUDED.result,
+           error = EXCLUDED.error,
+           started_at = EXCLUDED.started_at,
+           finished_at = EXCLUDED.finished_at,
+           epoch = EXCLUDED.epoch,
+           signal_id = EXCLUDED.signal_id,
+           interrupt_decision = EXCLUDED.interrupt_decision
+         WHERE ${this.stepsTable}.name = '__reserve'
+         RETURNING index`,
+        this.stepParams(runId, record),
       );
+      if ((written.rowCount ?? 0) > 0) return;
     } catch (error) {
       const code = pgCode(error);
-      if (code === '23503') {
-        throw new RunNotFoundError(runId);
-      }
-      if (code !== '23505') {
-        throw error;
-      }
-      try {
-        const replaced = await this.client.query(
-          `UPDATE ${this.stepsTable}
-           SET key = $3, kind = $4, name = $5, status = $6, result = $7::jsonb, error = $8::jsonb,
-               started_at = $9, finished_at = $10, epoch = $11, signal_id = $12, interrupt_decision = $13::jsonb
-           WHERE run_id = $1 AND index = $2 AND name = '__reserve'`,
-          params,
-        );
-        if ((replaced.rowCount ?? 0) > 0) {
-          return;
-        }
-      } catch (updateError) {
-        if (pgCode(updateError) !== '23505') {
-          throw updateError;
-        }
-      }
-      throw new LogConflictError(runId, record.index, await this.stepCount(runId));
+      if (code === '23503') throw new RunNotFoundError(runId);
+      // The slot was free, but another step of this run already has the key.
+      if (code !== '23505') throw error;
     }
+    throw new LogConflictError(runId, record.index, await this.stepCount(runId));
   }
 
   async finalizeStep(runId: string, key: string, patch: StepFinalizePatch): Promise<void> {
@@ -391,45 +378,47 @@ export class PostgresRunStore implements RunStore {
     });
   }
 
-  private async init(): Promise<void> {
-    await this.client.query(
-      `CREATE TABLE IF NOT EXISTS ${this.stateTable} (
-         run_id TEXT PRIMARY KEY,
-         session_id TEXT NOT NULL,
-         kind TEXT,
-         status TEXT NOT NULL,
-         flow_name TEXT,
-         state JSONB NOT NULL,
-         version INT NOT NULL DEFAULT 1,
-         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-       )`,
-    );
-    await this.client.query(
-      `CREATE INDEX IF NOT EXISTS ${indexName(this.stateTable, 'status_kind_idx')}
-       ON ${this.stateTable} (status, kind)`,
-    );
-    await this.client.query(
-      `CREATE TABLE IF NOT EXISTS ${this.stepsTable} (
-         run_id TEXT NOT NULL REFERENCES ${this.stateTable} (run_id) ON DELETE CASCADE,
-         index INT NOT NULL,
-         key TEXT NOT NULL,
-         kind TEXT NOT NULL,
-         name TEXT NOT NULL,
-         status TEXT,
-         result JSONB,
-         error JSONB,
-         started_at BIGINT NOT NULL,
-         finished_at BIGINT,
-         epoch INT,
-         signal_id TEXT,
-         interrupt_decision JSONB,
-         PRIMARY KEY (run_id, index)
-       )`,
-    );
-    await this.client.query(
-      `CREATE UNIQUE INDEX IF NOT EXISTS ${indexName(this.stepsTable, 'run_key_idx')}
-       ON ${this.stepsTable} (run_id, key)`,
-    );
+  private migrate(): Promise<void> {
+    return runMigration(this.client, [this.stateTable, this.stepsTable], async (client) => {
+      await client.query(
+        `CREATE TABLE IF NOT EXISTS ${this.stateTable} (
+           run_id TEXT PRIMARY KEY,
+           session_id TEXT NOT NULL,
+           kind TEXT,
+           status TEXT NOT NULL,
+           flow_name TEXT,
+           state JSONB NOT NULL,
+           version INT NOT NULL DEFAULT 1,
+           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+         )`,
+      );
+      await client.query(
+        `CREATE INDEX IF NOT EXISTS ${indexName(this.stateTable, 'status_kind_idx')}
+         ON ${this.stateTable} (status, kind)`,
+      );
+      await client.query(
+        `CREATE TABLE IF NOT EXISTS ${this.stepsTable} (
+           run_id TEXT NOT NULL REFERENCES ${this.stateTable} (run_id) ON DELETE CASCADE,
+           index INT NOT NULL,
+           key TEXT NOT NULL,
+           kind TEXT NOT NULL,
+           name TEXT NOT NULL,
+           status TEXT,
+           result JSONB,
+           error JSONB,
+           started_at BIGINT NOT NULL,
+           finished_at BIGINT,
+           epoch INT,
+           signal_id TEXT,
+           interrupt_decision JSONB,
+           PRIMARY KEY (run_id, index)
+         )`,
+      );
+      await client.query(
+        `CREATE UNIQUE INDEX IF NOT EXISTS ${indexName(this.stepsTable, 'run_key_idx')}
+         ON ${this.stepsTable} (run_id, key)`,
+      );
+    });
   }
 
   private async withTransaction<T>(fn: (client: PostgresClient) => Promise<T>): Promise<T> {

@@ -1,9 +1,9 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  FileExtractedValueStore,
   MemorySessionEventLog,
   readMemory,
-  resolveExtractedValueStore,
   resolveWorkingMemoryStore,
   type AgentConfig,
   type ExtractedValueStore,
@@ -31,6 +31,14 @@ function isExtractedValueStore(value: unknown): value is ExtractedValueStore {
   );
 }
 
+/**
+ * Each CLI command is its own process, so `kuralle memory` can only read what `kuralle send` saved
+ * on disk. This is the developer's own machine, which is why a shared directory is right here.
+ */
+export function localExtractedValueStore(): ExtractedValueStore {
+  return new FileExtractedValueStore();
+}
+
 export interface AgentMemoryContext {
   agent: AgentConfig;
   extractedValueStore: ExtractedValueStore;
@@ -49,7 +57,7 @@ export async function resolveAgentMemoryContext(agentPath: string): Promise<Agen
 
   const extractedValueStore = ('extractedValueStore' in mod && isExtractedValueStore(mod.extractedValueStore))
     ? mod.extractedValueStore
-    : resolveExtractedValueStore(undefined);
+    : localExtractedValueStore();
   const defaultWorkingMemoryStore = ('defaultWorkingMemoryStore' in mod
     && typeof mod.defaultWorkingMemoryStore === 'object'
     && mod.defaultWorkingMemoryStore !== null

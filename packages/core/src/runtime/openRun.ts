@@ -1,4 +1,5 @@
 import { UncertainEffectError } from '../tools/effect/errors.js';
+import { valueHash } from './durable/idempotency.js';
 import { admitInput, type InputBlock } from './policies/agentTurn.js';
 import type { ModelMessage, TelemetryOptions, TranscriptionModel } from 'ai';
 import { transcribeAudioParts, type UserInputContent } from './userInput.js';
@@ -14,7 +15,7 @@ import { addSystemNote } from './systemNotes.js';
 import { rejectSystemRoleInCallerMessages } from './stripSystemRoleMessages.js';
 import { mutateSessionWithRetry } from '../session/utils.js';
 import { stripInternalKeys } from './internalRunState.js';
-import { DEFAULT_RUN_LEASE_TTL_MS, takeRunLease } from './durable/runLease.js';
+import { clearRunLease, DEFAULT_RUN_LEASE_TTL_MS, takeRunLease } from './durable/runLease.js';
 
 export interface OpenRunOptions {
   sessionId: string;
@@ -56,12 +57,42 @@ export interface OpenRunResult {
   hasInput: boolean;
   newRun?: boolean;
   duplicate?: boolean;
+  /** This call continues a delivery whose earlier attempt stopped before it replied. */
+  resumedDelivery?: boolean;
   blocked?: InputBlock;
   acceptedInput?: UserInputContent;
 }
 
 export function mintRunId(uuid: () => string = () => globalThis.crypto.randomUUID()): string {
   return uuid();
+}
+
+/** Identifies what one `idempotencyKey` was used for, so reuse for another request is rejected. */
+function deliveryHash(options: OpenRunOptions): string {
+  return valueHash({
+    user: options.userId,
+    agent: options.agentId,
+    selection: options.selection,
+    input: options.input,
+  });
+}
+
+/**
+ * The delivery `key` still owes a reply for, or `undefined` when it was already answered.
+ *
+ * Runs saved before `pendingDelivery` existed recorded only the key. For those, the newest key is
+ * unanswered when no receipt names it and the run stopped mid-turn or still ends with the user.
+ */
+function findUnansweredDelivery(
+  runState: RunState,
+  key: string,
+  requestHash: string,
+): RunState['pendingDelivery'] {
+  const { pendingDelivery, lastDelivery, processedInboundKeys, status, messages } = runState;
+  if (pendingDelivery) return pendingDelivery.key === key ? pendingDelivery : undefined;
+  if (lastDelivery?.key === key || processedInboundKeys?.at(-1) !== key) return undefined;
+  const stoppedMidTurn = status === 'running' || status === 'error';
+  return stoppedMidTurn || messages.at(-1)?.role === 'user' ? { key, requestHash } : undefined;
 }
 
 type AgentLookup = Pick<ReadonlyMap<string, AgentConfig>, 'get'>;
@@ -112,11 +143,39 @@ export async function openRun(
   const agent = agentsById.get(runState.activeAgentId);
   if (!agent) throw new Error(`Unknown activeAgentId "${runState.activeAgentId}"`);
 
-  if (options.idempotencyKey && runState.processedInboundKeys?.includes(options.idempotencyKey)) {
-    return { session, runState, runStore, agent, hasInput: false, duplicate: true };
+  const requestHash = options.idempotencyKey ? deliveryHash(options) : undefined;
+  let resumedDelivery = false;
+  if (
+    options.idempotencyKey &&
+    requestHash &&
+    runState.processedInboundKeys?.includes(options.idempotencyKey)
+  ) {
+    const unanswered = findUnansweredDelivery(runState, options.idempotencyKey, requestHash);
+    const recorded =
+      unanswered ??
+      (runState.lastDelivery?.key === options.idempotencyKey ? runState.lastDelivery : undefined);
+    if (recorded && recorded.requestHash !== requestHash) {
+      throw new Error('Input ID already used for another request');
+    }
+    if (!unanswered) {
+      return { session, runState, runStore, agent, hasInput: false, duplicate: true };
+    }
+    const reply = runState.messages.at(-1);
+    if (runState.leaseHolder && reply?.role === 'assistant' && typeof reply.content === 'string') {
+      // The earlier attempt saved its reply but never closed the turn: it still holds the lease.
+      // Close it now, because running the model again would answer the same message twice.
+      runState.lastDelivery = { ...unanswered, text: reply.content };
+      delete runState.pendingDelivery;
+      if (runState.status === 'running') runState.status = 'idle';
+      clearRunLease(runState);
+      await runStore.putRunState(runState);
+      return { session, runState, runStore, agent, hasInput: false, duplicate: true };
+    }
+    runState.pendingDelivery = unanswered;
+    resumedDelivery = true;
   }
 
-  if (options.historyDelta?.length) {
+  if (!resumedDelivery && options.historyDelta?.length) {
     runState.messages = [...runState.messages, ...options.historyDelta];
   }
 
@@ -127,7 +186,8 @@ export async function openRun(
     });
   }
 
-  const rawInput = options.selection?.id ?? options.input;
+  // A continued delivery already has its message in the transcript.
+  const rawInput = resumedDelivery ? undefined : (options.selection?.id ?? options.input);
   let effectiveInput =
     rawInput === undefined
       ? undefined
@@ -144,12 +204,13 @@ export async function openRun(
     const accepted = draft.at(-1);
     effectiveInput = !blocked && accepted?.role === 'user' ? accepted.content : undefined;
   } else if (
-    (options.historyDelta?.length || (mintedThisCall && options.seedMessages?.length)) &&
+    (resumedDelivery ||
+      options.historyDelta?.length || (mintedThisCall && options.seedMessages?.length)) &&
     runState.messages.at(-1)?.role === 'user'
   ) {
     blocked = await admitInput(agent, session, runState.messages, options.abortSignal, options.telemetry);
   }
-  if (!blocked && options.selection?.formData) {
+  if (!blocked && !resumedDelivery && options.selection?.formData) {
     runState.state = { ...runState.state, ...stripInternalKeys(options.selection.formData) };
   }
 
@@ -164,12 +225,19 @@ export async function openRun(
   if (advanceEpoch) {
     runState.runEpoch = (runState.runEpoch ?? 0) + 1;
     resetTurnCount(runState);
+    // A new turn answers the whole transcript, so an older unanswered delivery ends here.
+    delete runState.pendingDelivery;
+  } else if (resumedDelivery) {
+    // Same `runEpoch`: tool calls the earlier attempt finished replay from the effect log.
+    if (runState.status === 'error') runState.status = 'running';
+    resetTurnCount(runState);
   }
 
   if (hasInput && effectiveInput !== undefined) {
-    if (options.idempotencyKey) {
+    if (options.idempotencyKey && requestHash) {
       const processed = runState.processedInboundKeys ?? [];
       runState.processedInboundKeys = [...processed, options.idempotencyKey];
+      runState.pendingDelivery = { key: options.idempotencyKey, requestHash };
     }
     runState.messages = [...runState.messages, { role: 'user', content: effectiveInput }];
   }
@@ -212,15 +280,17 @@ export async function openRun(
     }
     openedSession = await mutateSessionWithRetry(options.sessionStore, session.id, mirror);
   }
+  const accepted = resumedDelivery && !blocked ? runState.messages.at(-1) : undefined;
   return {
     session: openedSession,
     runState,
     runStore,
     agent,
-    hasInput,
+    hasInput: hasInput || resumedDelivery,
     newRun: mintedThisCall,
+    resumedDelivery,
     blocked,
-    acceptedInput: effectiveInput,
+    acceptedInput: accepted?.role === 'user' ? accepted.content : effectiveInput,
   };
 }
 
