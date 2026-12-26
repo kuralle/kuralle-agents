@@ -145,6 +145,8 @@ Only option 1 is written by the model, so only option 1 goes through the agent's
 
 The text a check supplies for a blocked reply, such as `userFacingMessage`, is not used here, because it does not tell the customer that a person is taking over. The handoff itself always goes ahead.
 
+A `validate` check can also start the handoff itself, by returning `decision: 'escalate'` for a normal reply. The customer then reads the check's `userFacingMessage` instead of that reply, followed by option 2 if your handler returns one. Both are saved in the conversation and returned in `result.text`. If the check gives no `userFacingMessage`, options 2 to 4 apply. The check's `rationale` goes to your escalation handler as the reason. It is not sent as a message.
+
 While a person holds the conversation, each new message gets `escalation.heldForHumanMessage`, or a default English sentence. The agent does not run on these turns, so set this text if your customers do not read English:
 
 ```typescript

@@ -1,10 +1,15 @@
 import { Database } from 'bun:sqlite';
 import { beforeEach, describe, expect, test } from 'bun:test';
+import type { LanguageModel } from 'ai';
 import {
   DURABLE_RUNS_KEY,
   LogConflictError,
+  MemoryStore,
   RunNotFoundError,
   StaleWriteError,
+  createRuntime,
+  defineAgent,
+  recoverOrphanedRuns,
   type RunState,
   type SessionDurableRuns,
   type StepRecord,
@@ -217,4 +222,31 @@ describe('BridgeSessionStore durableRuns migration', () => {
     expect(runs?.['thread-1']?.runState.runId).toBe('thread-1');
     expect(runs?.['thread-1']?.steps.map((step) => step.key)).toEqual(['k0']);
   });
+});
+
+test('a turn slower than its lease keeps it and still saves', async () => {
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const runStore = new SqlRunStore(bunSql());
+  const agents = [defineAgent({ id: 'desk', instructions: 'Help.', model: {} as LanguageModel })];
+  const createProcess = () =>
+    createRuntime({
+      agents,
+      defaultAgentId: 'desk',
+      sessionStore,
+      runStore,
+      runLeaseTtlMs: 90,
+      driver: {
+        runAgentTurn: async () => {
+          await sleep(400);
+          return { text: 'Done.', toolResults: [] };
+        },
+        awaitUser: async () => ({ type: 'message', input: '' }),
+      },
+    });
+  const sessionStore = new MemoryStore();
+  const turn = createProcess().run({ sessionId: 'slow', input: 'Go' });
+  await sleep(250);
+  expect(await recoverOrphanedRuns(createProcess())).toMatchObject({ skippedLive: 1, recovered: [] });
+  expect((await turn).text).toBe('Done.');
+  expect(await runStore.getRunState('slow')).toMatchObject({ status: 'idle' });
 });

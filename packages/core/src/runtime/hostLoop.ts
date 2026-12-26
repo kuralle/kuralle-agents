@@ -30,6 +30,8 @@ export type HostLoopResult =
       reason?: string;
       category?: EscalationReason;
       userMessage?: string;
+      /** Text the user already read in this turn. It is the last message of the run. */
+      spokenText?: string;
       toolCallsMade?: ToolCallRecord[];
     }
   | { kind: 'ended'; reason: string }
@@ -132,10 +134,13 @@ async function runAnsweringAgent(
       ctx.emit({ channel: 'client', type: 'error', payload: { error: error.message } });
       throw error;
     }
-    if (turn.control.type === 'end' && turn.text.trim()) {
-      run.messages = [...run.messages, { role: 'assistant', content: turn.text }];
+    // A transfer discards the text beside it. Every other control comes with text the driver sent.
+    const spokenText =
+      turn.control.type !== 'handoff' && turn.text.trim() ? turn.text : undefined;
+    if (spokenText) {
+      run.messages = [...run.messages, { role: 'assistant', content: spokenText }];
     }
-    return executeHostControl(ctx, turn.control, turn.toolCallsMade);
+    return executeHostControl(ctx, turn.control, turn.toolCallsMade, spokenText);
   }
 
   if (turn.text.trim()) {
@@ -190,6 +195,7 @@ function executeHostControl(
   ctx: RunContext,
   control: TurnControl | undefined,
   toolCallsMade?: ToolCallRecord[],
+  spokenText?: string,
 ): HostLoopResult {
   if (!control) {
     ctx.emit({
@@ -220,7 +226,13 @@ function executeHostControl(
   }
 
   if (control.type === 'escalate') {
-    return { kind: 'handoff', to: 'human', reason: control.reason, category: control.category };
+    return {
+      kind: 'handoff',
+      to: 'human',
+      reason: control.reason,
+      category: control.category,
+      spokenText,
+    };
   }
 
   if (control.type === 'recover') {

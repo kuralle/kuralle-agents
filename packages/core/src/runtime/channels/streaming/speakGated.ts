@@ -1,6 +1,7 @@
 import type { TurnControl } from '../../../types/channel.js';
 import { isControlFlowSignal } from '../../controlFlowSignal.js';
 import type { RunContext } from '../../../types/run-context.js';
+import { emitTextMessage } from '../textBlocks.js';
 import { SentenceAggregator } from './SentenceAggregator.js';
 import type { StreamMode } from './mode.js';
 
@@ -16,12 +17,6 @@ export interface GateOutcome {
   confidence?: number;
 }
 
-function emitMessage(ctx: RunContext, id: string, text: string): void {
-  ctx.emit({ channel: 'client', type: 'text-start', payload: { id } });
-  ctx.emit({ channel: 'client', type: 'text-delta', payload: { id, delta: text } });
-  ctx.emit({ channel: 'client', type: 'text-end', payload: { id } });
-}
-
 async function emitBlockedSafeMessage(
   ctx: RunContext,
   turnId: string,
@@ -35,8 +30,7 @@ async function emitBlockedSafeMessage(
       payload: { id: turnId, reason: outcome.reason ?? 'blocked' },
     });
   }
-  const safeId = globalThis.crypto.randomUUID();
-  emitMessage(ctx, safeId, outcome.text);
+  emitTextMessage(ctx.emit, outcome.text);
   return {
     text: outcome.text,
     control: outcome.control,
@@ -70,7 +64,7 @@ export async function speakGated(args: {
       throw err instanceof Error ? err : new Error(message);
     }
     const decision = await runGate(full, true);
-    emitMessage(ctx, turnId, decision.text);
+    emitTextMessage(ctx.emit, decision.text, turnId);
     return {
       text: decision.text,
       control: decision.control,
@@ -81,22 +75,21 @@ export async function speakGated(args: {
   const agg = new SentenceAggregator();
   let started = false;
   let emitted = '';
+  let leadingSpace = '';
 
-  const openOnce = () => {
+  /** The message opens with its first visible text, so a step that only calls a tool sends none. */
+  const emitCleared = (chunk: string) => {
+    let delta = chunk;
     if (!started) {
+      leadingSpace += chunk;
+      if (!leadingSpace.trim()) return;
+      delta = leadingSpace;
       ctx.emit({ channel: 'client', type: 'text-start', payload: { id: turnId } });
       started = true;
     }
-  };
-
-  const emitCleared = (chunk: string) => {
-    openOnce();
-    ctx.emit({
-      channel: 'client',
-      type: 'text-delta',
-      payload: { id: turnId, delta: chunk },
-    });
-    emitted += chunk;
+    if (!delta) return;
+    ctx.emit({ channel: 'client', type: 'text-delta', payload: { id: turnId, delta } });
+    emitted += delta;
   };
 
   const gateSentence = async (
@@ -114,13 +107,7 @@ export async function speakGated(args: {
   try {
     for await (const { delta } of source) {
       if (mode === 'token') {
-        openOnce();
-        ctx.emit({
-          channel: 'client',
-          type: 'text-delta',
-          payload: { id: turnId, delta },
-        });
-        emitted += delta;
+        emitCleared(delta);
         continue;
       }
 

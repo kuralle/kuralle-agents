@@ -7,6 +7,7 @@ import type { SourceRef } from '../../types/knowledge.js';
 import type { RunContext } from '../../types/run-context.js';
 import type { ValidateDecision } from '../../capabilities/ValidationCapability.js';
 import { appendConversationAudit } from '../../audit/record.js';
+import { emitTextMessage } from '../channels/textBlocks.js';
 import { SAFE_DEGRADED_MESSAGE } from '../degrade.js';
 import { runInputProcessors, runOutputProcessors } from '../../processors/ProcessorRunner.js';
 
@@ -109,7 +110,7 @@ function recordValidationDecision(ctx: RunContext, policyName: string, decision:
   });
 }
 
-function safeBlockedText(decision: Extract<ValidateDecision, { decision: 'block' | 'escalate' }>): string {
+function safeBlockedText(decision: Extract<ValidateDecision, { decision: 'block' }>): string {
   return decision.userFacingMessage?.trim() || decision.rationale?.trim() || SAFE_DEGRADED_MESSAGE;
 }
 
@@ -160,7 +161,9 @@ async function runValidationPolicies(
     }
 
     if (decision.decision === 'escalate') {
-      const safe = safeBlockedText(decision);
+      // `rationale` is for the person who takes over. Without a message for the customer, the text
+      // stays empty and the runtime sends the handoff text the host configured.
+      const safe = decision.userFacingMessage?.trim() ?? '';
       return {
         proceed: false,
         text: safe,
@@ -225,12 +228,9 @@ export async function admitInput(
 }
 
 export function announceInputBlock(ctx: RunContext, block: InputBlock): void {
-  const id = crypto.randomUUID();
   const text = block.userFacingMessage;
   ctx.emit({ channel: 'internal', type: 'safety-blocked', payload: block });
-  ctx.emit({ channel: 'client', type: 'text-start', payload: { id } });
-  ctx.emit({ channel: 'client', type: 'text-delta', payload: { id, delta: text } });
-  ctx.emit({ channel: 'client', type: 'text-end', payload: { id } });
+  emitTextMessage(ctx.emit, text);
   ctx.emit({ channel: 'internal', type: 'turn-end', payload: {} });
   ctx.runState.messages.push({ role: 'assistant', content: text });
 }

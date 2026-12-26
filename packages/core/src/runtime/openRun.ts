@@ -12,7 +12,7 @@ import { RunNotFoundError, type RunStore } from './durable/RunStore.js';
 import type { ResolvedSelection } from '../types/selection.js';
 import type { WakeOptions } from '../scheduler/index.js';
 import { resetTurnCount } from './policies/limits.js';
-import { addSystemNote, removeSystemNote } from './systemNotes.js';
+import { addSystemNote, consumeTurnNotes, removeSystemNote } from './systemNotes.js';
 import { rejectSystemRoleInCallerMessages } from './stripSystemRoleMessages.js';
 import { mutateSessionWithRetry } from '../session/utils.js';
 import { stripInternalKeys } from './internalRunState.js';
@@ -75,6 +75,7 @@ function deliveryHash(options: OpenRunOptions): string {
     agent: options.agentId,
     selection: options.selection,
     input: options.input,
+    wake: options.wake,
   });
 }
 
@@ -83,17 +84,27 @@ function deliveryHash(options: OpenRunOptions): string {
  *
  * Runs saved before `pendingDelivery` existed recorded only the key. For those, the newest key is
  * unanswered when no receipt names it and the run stopped mid-turn or still ends with the user.
+ * Wakes have recorded `pendingDelivery` from the start, so a wake without one is never unanswered.
  */
 function findUnansweredDelivery(
   runState: RunState,
   key: string,
   requestHash: string,
+  isWake: boolean,
 ): RunState['pendingDelivery'] {
   const { pendingDelivery, lastDelivery, processedInboundKeys, status, messages } = runState;
   if (pendingDelivery) return pendingDelivery.key === key ? pendingDelivery : undefined;
-  if (lastDelivery?.key === key || processedInboundKeys?.at(-1) !== key) return undefined;
+  if (isWake || lastDelivery?.key === key || processedInboundKeys?.at(-1) !== key) return undefined;
   const stoppedMidTurn = status === 'running' || status === 'error';
   return stoppedMidTurn || messages.at(-1)?.role === 'user' ? { key, requestHash } : undefined;
+}
+
+/** Turns the accepted delivery into the receipt that answers its retries. */
+export function completeDelivery(runState: RunState, text: string): void {
+  if (!runState.pendingDelivery) return;
+  const { key, requestHash } = runState.pendingDelivery;
+  runState.lastDelivery = { key, requestHash, text };
+  delete runState.pendingDelivery;
 }
 
 type AgentLookup = Pick<ReadonlyMap<string, AgentConfig>, 'get'>;
@@ -151,7 +162,12 @@ export async function openRun(
     requestHash &&
     runState.processedInboundKeys?.includes(options.idempotencyKey)
   ) {
-    const unanswered = findUnansweredDelivery(runState, options.idempotencyKey, requestHash);
+    const unanswered = findUnansweredDelivery(
+      runState,
+      options.idempotencyKey,
+      requestHash,
+      !!options.wake,
+    );
     const recorded =
       unanswered ??
       (runState.lastDelivery?.key === options.idempotencyKey ? runState.lastDelivery : undefined);
@@ -161,20 +177,31 @@ export async function openRun(
     if (!unanswered) {
       return { session, runState, runStore, agent, hasInput: false, duplicate: true };
     }
+    runState.pendingDelivery = unanswered;
     const reply = runState.messages.at(-1);
-    if (runState.leaseHolder && reply?.role === 'assistant' && typeof reply.content === 'string') {
+    const { messageCount } = unanswered;
+    const repliedSinceOpen = messageCount === undefined || runState.messages.length > messageCount;
+    if (
+      runState.leaseHolder &&
+      repliedSinceOpen &&
+      reply?.role === 'assistant' &&
+      typeof reply.content === 'string'
+    ) {
       // The earlier attempt saved its reply but never closed the turn: it still holds the lease.
-      // Close it now, because running the model again would answer the same message twice.
-      runState.lastDelivery = { ...unanswered, text: reply.content };
-      delete runState.pendingDelivery;
+      // Close it now, because running the model again would answer the same request twice.
+      completeDelivery(runState, reply.content);
+      consumeTurnNotes(runState);
+      if (!runState.waitingFor) delete runState.wake;
       if (runState.status === 'running') runState.status = 'idle';
       clearRunLease(runState);
       await runStore.putRunState(runState);
       return { session, runState, runStore, agent, hasInput: false, duplicate: true };
     }
-    runState.pendingDelivery = unanswered;
     resumedDelivery = true;
   }
+
+  /** This call continues a user message, which is already in the transcript. A wake adds none. */
+  const resumedInput = resumedDelivery && !options.wake;
 
   if (!resumedDelivery && options.historyDelta?.length) {
     runState.messages = [...runState.messages, ...options.historyDelta];
@@ -205,7 +232,7 @@ export async function openRun(
     const accepted = draft.at(-1);
     effectiveInput = !blocked && accepted?.role === 'user' ? accepted.content : undefined;
   } else if (
-    (resumedDelivery ||
+    (resumedInput ||
       options.historyDelta?.length || (mintedThisCall && options.seedMessages?.length)) &&
     runState.messages.at(-1)?.role === 'user'
   ) {
@@ -215,7 +242,8 @@ export async function openRun(
     runState.state = { ...runState.state, ...stripInternalKeys(options.selection.formData) };
   }
 
-  const advanceEpoch = !blocked && (hasInput || !!options.wake) && !options.signalDelivery;
+  const advanceEpoch =
+    !blocked && !resumedDelivery && (hasInput || !!options.wake) && !options.signalDelivery;
   if (advanceEpoch && (runState.leaseHolder || runState.status === 'error')) {
     const pending = (await runStore.getSteps(runId)).find(
       (step) => step.kind === 'tool' && step.status === 'running' && step.name !== '__reserve',
@@ -234,17 +262,22 @@ export async function openRun(
     resetTurnCount(runState);
   }
 
-  if (hasInput && effectiveInput !== undefined) {
-    if (options.idempotencyKey && requestHash) {
-      const processed = runState.processedInboundKeys ?? [];
-      runState.processedInboundKeys = [...processed, options.idempotencyKey];
-      runState.pendingDelivery = { key: options.idempotencyKey, requestHash };
-    }
-    runState.messages = [...runState.messages, { role: 'user', content: effectiveInput }];
+  const acceptsInput = hasInput && effectiveInput !== undefined;
+  if (acceptsInput) {
+    runState.messages = [...runState.messages, { role: 'user', content: effectiveInput! }];
+  }
+  if (options.idempotencyKey && requestHash && (acceptsInput || (options.wake && advanceEpoch))) {
+    const processed = runState.processedInboundKeys ?? [];
+    runState.processedInboundKeys = [...processed, options.idempotencyKey];
+    runState.pendingDelivery = {
+      key: options.idempotencyKey,
+      requestHash,
+      messageCount: runState.messages.length,
+    };
   }
 
   const userWrote =
-    hasInput || resumedDelivery || options.historyDelta?.at(-1)?.role === 'user';
+    hasInput || resumedInput || options.historyDelta?.at(-1)?.role === 'user';
   if (options.wake) {
     // Stores keep run state as JSON, so save the payload in the form a later process reads back.
     runState.wake = JSON.parse(JSON.stringify(options.wake)) as WakeOptions;
@@ -290,13 +323,13 @@ export async function openRun(
     }
     openedSession = await mutateSessionWithRetry(options.sessionStore, session.id, mirror);
   }
-  const accepted = resumedDelivery && !blocked ? runState.messages.at(-1) : undefined;
+  const accepted = resumedInput && !blocked ? runState.messages.at(-1) : undefined;
   return {
     session: openedSession,
     runState,
     runStore,
     agent,
-    hasInput: hasInput || resumedDelivery,
+    hasInput: hasInput || resumedInput,
     newRun: mintedThisCall,
     resumedDelivery,
     blocked,

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.30.3 — Saved escalation replies, lease renewal, and wake idempotency
+
+Fixes three faults and one gap reported on 0.30.2. No API changes are needed. Upgrade every Kuralle package together.
+
+### Added
+
+- **`runLeaseTtlMs`** on `createRuntime` (default 30 seconds). While a turn runs, its lease is renewed on a timer every third of that time so a slow model or tool call is not taken by `recoverOrphanedRuns`. Renewals and the turn's own saves are serialized so a renewal never makes its own save stale.
+- **`idempotencyKey` on wake turns:** retrying a completed wake with the same key returns its saved reply without running the model or tools again; retrying an interrupted wake continues in the same `runEpoch` with `ctx.wake` intact.
+- **`RunStore.renewLease`** optional method for stores whose `putRunState` does not reject stale writes (implemented by `SessionRunStore`).
+
+### Fixed
+
+- **Validator `escalate` and `block` messages:** when a validator escalated or blocked with `userFacingMessage`, the message was streamed to the customer but never saved in `runState.messages` or returned in `result.text`, leaving the customer's request unanswered after `resumeFromEscalation`. It is now saved and returned (without sending it twice). When `escalate` omits `userFacingMessage`, the customer reads the escalation handler's text, `handoffMessage`, or the default instead of the internal `rationale`.
+- **Empty text events:** whole-turn, sentence, and token streaming no longer emit `text-start` / `text-delta: ""` / `text-end` when a turn or handoff step writes no visible text, and blank deltas no longer count as text the customer read.
+- **Silent turn `result.text`:** a turn that writes no new assistant reply now returns `""` instead of the previous turn's reply.
+
 ## 0.30.2 — Custom handoff tools
 
 Fixes two faults that a lending team reported when they replaced `transfer_to_agent` with their own tool. Upgrade every Kuralle package together.

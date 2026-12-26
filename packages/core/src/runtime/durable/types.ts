@@ -77,10 +77,12 @@ export interface RunState {
   lastDelivery?: { key: string; requestHash: string; text: string };
   /**
    * The accepted `idempotencyKey` whose reply has not been produced yet. It is written with the
-   * user message and becomes `lastDelivery` when the turn completes, so a retry after a crash or
-   * a model error continues the turn instead of being mistaken for an answered duplicate.
+   * user message or the wake and becomes `lastDelivery` when the turn completes, so a retry after
+   * a crash or a model error continues the turn instead of being mistaken for an answered duplicate.
+   * `messageCount` is the length of `messages` when the turn opened, so an assistant message after
+   * it is this delivery's reply and not an older one.
    */
-  pendingDelivery?: { key: string; requestHash: string };
+  pendingDelivery?: { key: string; requestHash: string; messageCount?: number };
   /**
    * The wake that started the current turn. It stays while the turn is paused or was interrupted,
    * so the call that continues it still knows no user wrote. Cleared when the turn completes or a

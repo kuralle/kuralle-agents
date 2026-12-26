@@ -17,6 +17,7 @@ import type { ResolvedSelection } from '../types/selection.js';
 import type { DeploymentTraceContext, AgentSpan, AgentTrace } from '../types/trace.js';
 import { MemoryStore } from '../session/stores/MemoryStore.js';
 import { TextDriver } from './channels/TextDriver.js';
+import { emitTextMessage } from './channels/textBlocks.js';
 import { contextFromSnapshot } from './ctx.js';
 import { createEventBus, createTurnHandle } from '../events/TurnHandle.js';
 import { scrubSecrets } from '../events/scrubSecrets.js';
@@ -31,7 +32,7 @@ import { isHandoffOscillating } from './handoffOscillation.js';
 import { applyHandoffContinuation } from './handoffContinuation.js';
 import { isDegradableRuntimeError, SAFE_DEGRADED_MESSAGE } from './degrade.js';
 import type { classifyHostTarget } from './select.js';
-import { openRun, resolveRunStore, type OpenRunResult } from './openRun.js';
+import { completeDelivery, openRun, resolveRunStore, type OpenRunResult } from './openRun.js';
 import { buildProcedureTools, renderProcedureCatalog } from '../harness/procedure.js';
 import { closeRun } from './closeRun.js';
 import type { RunStore } from './durable/RunStore.js';
@@ -133,6 +134,12 @@ export interface HarnessConfig {
   tracing?: TracingConfig;
   aiSdkTelemetry?: AiSdkTelemetryConfig | boolean;
   runStore?: RunStore;
+  /**
+   * How long a run stays claimed by this process after its last renewal (default 30 seconds). The
+   * lease is renewed about every third of this time while a turn runs, so `recoverOrphanedRuns`
+   * only takes a run whose process stopped.
+   */
+  runLeaseTtlMs?: number;
   eventLog?: SessionEventLog;
 }
 
@@ -181,6 +188,7 @@ export class Runtime {
   private readonly extractedValueStore: ExtractedValueStore;
   private readonly runStoreOverride?: RunStore;
   private readonly leaseHolder = globalThis.crypto.randomUUID();
+  private readonly leaseTtlMs: number;
 
   constructor(private readonly config: HarnessConfig) {
     this.coordinator = config.coordinator ?? new TurnCoordinator();
@@ -210,6 +218,10 @@ export class Runtime {
       );
     }
     this.runStoreOverride = config.runStore;
+    this.leaseTtlMs = config.runLeaseTtlMs ?? DEFAULT_RUN_LEASE_TTL_MS;
+    if (!Number.isFinite(this.leaseTtlMs) || this.leaseTtlMs <= 0) {
+      throw new Error(`runLeaseTtlMs must be a positive number, got ${config.runLeaseTtlMs}`);
+    }
     ensureAiSdkTelemetryRegistered(config.aiSdkTelemetry);
     this.telemetry = resolveAiSdkTelemetryOptions(config.aiSdkTelemetry, 'kuralle.run');
   }
@@ -284,7 +296,7 @@ export class Runtime {
           if (announcedErrors.has(part.payload.error)) return;
           announcedErrors.add(part.payload.error);
         }
-        if (part.type === 'text-delta' && part.payload.delta) shownMessageIds.add(part.payload.id);
+        if (part.type === 'text-delta' && part.payload.delta.trim()) shownMessageIds.add(part.payload.id);
         if (part.type === 'text-cancel') shownMessageIds.delete(part.payload.id);
         if (part.type === 'handoff') announcedHandoffs.add(part.payload.targetAgent);
         recorder?.record(part);
@@ -300,6 +312,18 @@ export class Runtime {
       };
 
       const turnMessageBaseline = opened.runState.messages.length;
+      /** The last message from before this turn's reply. A wake adds none, so it may be an old reply. */
+      let messageBeforeReply = opened.runState.messages.at(-1);
+      const replyText = () =>
+        runCtx.runState.messages.at(-1) === messageBeforeReply
+          ? ''
+          : collectAssistantText(runCtx.runState.messages);
+      /** Call after the transcript is rewritten in the middle of a turn, before its reply. */
+      const transcriptRewritten = () => {
+        const { messages, pendingDelivery } = runCtx.runState;
+        messageBeforeReply = messages.at(-1);
+        if (pendingDelivery) pendingDelivery.messageCount = messages.length;
+      };
       const auditBaseline = opened.session.metadata?.audit?.length ?? 0;
       recorder?.setInitiatingAgent(opened.agent.id, opened.acceptedInput);
 
@@ -416,6 +440,7 @@ export class Runtime {
               if (!overflowRetried && this.config.compaction && isContextOverflowError(error)) {
                 overflowRetried = true;
                 await this.recoverFromOverflow(runCtx, activeAgent, emit);
+                transcriptRewritten();
                 continue turnLoop;
               }
               throw error;
@@ -466,9 +491,15 @@ export class Runtime {
                 }
                 if (message) {
                   emitTextMessage(emit, message);
+                  // One reply, even when a validator spoke first: `result.text` returns all of it.
+                  const { spokenText } = loopResult;
+                  const { messages } = runCtx.runState;
                   runCtx.runState.messages = [
-                    ...runCtx.runState.messages,
-                    { role: 'assistant', content: message },
+                    ...(spokenText ? messages.slice(0, -1) : messages),
+                    {
+                      role: 'assistant',
+                      content: spokenText ? `${spokenText}\n\n${message}` : message,
+                    },
                   ];
                   await runCtx.runStore.putRunState(runCtx.runState);
                 }
@@ -519,6 +550,7 @@ export class Runtime {
                 });
                 runCtx.runState.messages = filtered.messages;
                 runCtx.session.workingMemory = filtered.workingMemory;
+                transcriptRewritten();
               }
 
               runCtx.runState.activeAgentId = loopResult.to;
@@ -561,7 +593,7 @@ export class Runtime {
         // Before compaction: the reply exists now, so a failure there must not make a retry
         // answer again. An input blocked at opening was never accepted as a delivery.
         completed = !abortController.signal.aborted;
-        if (!opened.blocked && completed) completeDelivery(runCtx.runState);
+        if (!opened.blocked && completed) completeDelivery(runCtx.runState, replyText());
         if (!blocked && !heldForHuman) {
           await this.applyCompaction(runCtx, activeAgent, emit, false);
         }
@@ -576,7 +608,7 @@ export class Runtime {
             ...runCtx.runState.messages,
             { role: 'assistant', content: SAFE_DEGRADED_MESSAGE },
           ];
-          completeDelivery(runCtx.runState);
+          completeDelivery(runCtx.runState, SAFE_DEGRADED_MESSAGE);
           await runCtx.runStore.putRunState(runCtx.runState);
           completed = true;
           ended = true;
@@ -647,7 +679,7 @@ export class Runtime {
       }
 
       return {
-        text: collectAssistantText(runCtx.runState.messages),
+        text: replyText(),
         toolResults: [],
         runId: opened.runState.runId,
       };
@@ -676,12 +708,8 @@ export class Runtime {
           runStore: this.runStoreOverride,
           runId: addressedRunId,
           leaseHolder: this.leaseHolder,
+          leaseTtlMs: this.leaseTtlMs,
           abortSignal: abortController.signal,
-        });
-        const unleasedStore = opened.runStore;
-        opened.runStore = wrapWithRunLease(unleasedStore, {
-          holder: this.leaseHolder,
-          ttlMs: DEFAULT_RUN_LEASE_TTL_MS,
         });
         settleRunId(opened.runState.runId);
         if (opened.duplicate) {
@@ -692,7 +720,18 @@ export class Runtime {
           bus.emit(done);
           return { text, toolResults: [], runId };
         }
-        return await execute(opened, unleasedStore);
+        const unleasedStore = opened.runStore;
+        const leasedStore = wrapWithRunLease(unleasedStore, {
+          holder: this.leaseHolder,
+          ttlMs: this.leaseTtlMs,
+          state: opened.runState,
+        });
+        opened.runStore = leasedStore;
+        try {
+          return await execute(opened, unleasedStore);
+        } finally {
+          await leasedStore.stopRenewing();
+        }
       });
     };
 
@@ -1144,23 +1183,6 @@ export class Runtime {
 
 export function createRuntime(config: HarnessConfig): Runtime {
   return new Runtime(config);
-}
-
-function emitTextMessage(emit: (part: StreamPart) => void, text: string): void {
-  const id = globalThis.crypto.randomUUID();
-  emit({ channel: 'client', type: 'text-start', payload: { id } });
-  emit({ channel: 'client', type: 'text-delta', payload: { id, delta: text } });
-  emit({ channel: 'client', type: 'text-end', payload: { id } });
-}
-
-/** Turns the accepted delivery into the receipt that answers its retries. */
-function completeDelivery(runState: RunState): void {
-  if (!runState.pendingDelivery) return;
-  runState.lastDelivery = {
-    ...runState.pendingDelivery,
-    text: collectAssistantText(runState.messages),
-  };
-  delete runState.pendingDelivery;
 }
 
 /**

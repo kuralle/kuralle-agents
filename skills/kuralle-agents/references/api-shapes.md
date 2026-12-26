@@ -181,6 +181,7 @@ createRuntime({
   tracing?: TracingConfig,               // read-only observability, independent of session state
   aiSdkTelemetry?: AiSdkTelemetryConfig | boolean,   // opt-in @ai-sdk/otel spans
   runStore?: RunStore,                   // defaults to the session store
+  runLeaseTtlMs?: number,                // default 30_000; renewed on a timer while a turn runs
   eventLog?: SessionEventLog,
 })
 ```
@@ -242,7 +243,7 @@ runtime.run({
   userId?: string,
   agentId?: string,
   runId?: string,             // re-enter an interrupted run; equals the sessionId
-  idempotencyKey?: string,    // the same key never runs twice
+  idempotencyKey?: string,    // the same key never runs twice (covers both `input` and `wake` turns)
   signalDelivery?: SignalDelivery,   // an approval decision
   wake?: WakeOptions,         // proactive turn — mutually exclusive with `input`
   callerInstructions?: string,

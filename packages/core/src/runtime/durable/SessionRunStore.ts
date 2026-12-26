@@ -2,6 +2,7 @@ import type { Session } from '../../types/session.js';
 import { commitSessionMutation, mutateSessionWithRetry } from '../../session/utils.js';
 import type { SessionStore } from '../../session/SessionStore.js';
 import type { RunState, StepRecord, PersistedRun, SessionDurableRuns, RunFilter, RunRef } from './types.js';
+import { holdsRunLease } from './runLease.js';
 import { DURABLE_RUNS_KEY, readSessionDurableRuns, runMatchesFilter, toRunRef } from './types.js';
 import {
   LogConflictError,
@@ -190,6 +191,22 @@ export class SessionRunStore implements RunStore {
       };
       writeRuns(session, runs);
     });
+  }
+
+  async renewLease(runId: string, holder: string, leaseExpiresAt: number): Promise<boolean> {
+    const lost = new Error(`Lease of run ${runId} is held elsewhere`);
+    try {
+      await this.mutateSession((session) => {
+        const state = getPersistedRun(session, runId)?.runState;
+        // Throwing skips the save, so the new holder's session is not touched.
+        if (!holdsRunLease(state, holder)) throw lost;
+        state.leaseExpiresAt = leaseExpiresAt;
+      });
+      return true;
+    } catch (error) {
+      if (error === lost) return false;
+      throw error;
+    }
   }
 
   async initRun(state: RunState): Promise<void> {

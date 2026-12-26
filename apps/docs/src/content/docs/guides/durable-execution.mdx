@@ -168,7 +168,19 @@ runtime.run({
 - **Different content.** Reusing the key of the latest message for another request throws.
 - **Correction.** `supersedes` stops the pending turn with that key in the same session and for the same user. It needs a new `idempotencyKey` and applies to user messages, not to approval decisions.
 
-A newer message, or a [wake turn](/guides/tools#know-what-started-the-turn), replaces an older message that never got a reply. The agent then answers the whole conversation in the new turn.
+A [wake turn](/guides/tools#know-what-started-the-turn) takes an `idempotencyKey` too, such as the id of the scheduled reminder or webhook event, and the same rules apply. A retry must send the same `reason` and `payload`, so do not put a value that changes between attempts in the payload.
+
+```typescript
+const handle = runtime.run({
+  sessionId,
+  wake: { reason: 'payment reminder', payload: { loanId: 'L1' } },
+  idempotencyKey: 'reminder-2026-01-05-L1',
+});
+```
+
+The key stops the turn from running twice. It does not stop your own code from sending the returned reply twice, so make that send safe to repeat as well.
+
+A newer message, or a new wake, replaces an older message that never got a reply. The agent then answers the whole conversation in the new turn.
 
 Retry a message on the process that owns its session. A retry on a second process, while the first is still working, starts the turn twice. See [Choose storage and route sessions](#choose-storage-and-route-sessions).
 
@@ -271,25 +283,27 @@ To react to something outside the conversation, such as a payment confirmed by a
 
 ```typescript
 export async function onPaymentConfirmed(sessionId: string, eventId: string, orderId: string) {
-  if (!(await claimEvent(eventId))) return; // Already handled.
   await runtime.run({
     sessionId,
     wake: { reason: 'payment confirmed', payload: { orderId } },
+    idempotencyKey: eventId, // A repeated webhook does not run the turn again.
   });
 }
 ```
 
-Verify the webhook before you call `runtime.run`. `idempotencyKey` covers user messages only, so record each event id yourself, as `claimEvent` does here, to ignore a repeated webhook. The agent speaks first in this turn, so send its reply through your channel. Give the agent a tool that reads the payment status, and do not treat the wake note as proof of payment.
+Verify the webhook before you call `runtime.run`. If the first attempt failed, a repeated webhook continues that turn. See [Retry and correct user messages](#retry-and-correct-user-messages). The agent speaks first in this turn, so send its reply through your channel. Give the agent a tool that reads the payment status, and do not treat the wake note as proof of payment.
 
 ## Recover conversations after a crash
 
-An open run holds an **execution lease** that lasts 30 seconds by default. Kuralle renews it when it saves the run and clears it when the turn closes. An expired lease on a `running` run means its process probably crashed. Between turns a run is `idle`, so recovery leaves it alone. Use these functions:
+An open run holds an **execution lease** that lasts 30 seconds by default. Kuralle renews it when it saves the run, and about every 10 seconds while the turn waits for a model or a tool, so a slow turn keeps its lease. It clears the lease when the turn closes. An expired lease on a `running` run means its process probably crashed. Between turns a run is `idle`, so recovery leaves it alone. Use these functions:
 
 | Function | What it does |
 |---|---|
 | `recoverOrphanedRuns(runtime, opts?)` | Re-enters `running` runs whose lease has expired, and returns their replies; skips live leases. Throws an `AggregateError` if any run fails, including runs with an [uncertain tool call](#recover-an-uncertain-tool-call) |
 | `sweepDeadlines(runtime, opts?)` | Denies `paused` runs whose `waitingFor.deadline` has passed. Approvals have no deadline, so it skips them |
 | `startRunSweeper(scheduler, opts?)` | Enqueues the recurring sweep job; pair it with `createSweepJobRunner(runtime, opts?)` as that scheduler's executor, which runs both sweeps on each tick |
+
+To change the lease time, set `runLeaseTtlMs` on `createRuntime`. A shorter lease lets recovery start sooner after a crash, but writes to the store more often. Renewal needs the event loop, so a tool that blocks it for longer than the lease can still lose the run. A tool that never returns keeps its lease, so set [`timeoutMs`](/guides/tools) on calls that can hang.
 
 ### Send the recovered reply
 

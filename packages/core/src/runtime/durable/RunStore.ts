@@ -78,6 +78,12 @@ export interface RunStore {
   initRun?(state: RunState): Promise<void>;
   pruneStepsBeforeEpoch?(runId: string, keepEpoch: number): Promise<void>;
   reserveSteps?(runId: string, count: number): Promise<number[]>;
+  /**
+   * Moves `leaseExpiresAt` in one atomic step while the run is `running` and `holder` has the
+   * lease, and otherwise writes nothing and returns `false`. Implement it when `putRunState` does
+   * not reject stale writes. Without it, Kuralle renews with `getRunState` and `putRunState`.
+   */
+  renewLease?(runId: string, holder: string, leaseExpiresAt: number): Promise<boolean>;
   listRuns(filter: RunFilter): AsyncIterable<RunRef>;
   deleteRun(runId: string, options?: DeleteRunOptions): Promise<void>;
 }
