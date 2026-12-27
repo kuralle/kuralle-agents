@@ -12,7 +12,8 @@
  */
 import type { InterruptRequest, RunFilter, RunRef, RunState, StepRecord } from './types.js';
 import type { RunStore } from './RunStore.js';
-import { RunNotFoundError, RunNotTerminalError } from './RunStore.js';
+import { RunLeaseLostError, RunNotFoundError, RunNotTerminalError } from './RunStore.js';
+import { transferRunLease } from './runLease.js';
 
 type TestBlock = () => void | Promise<void>;
 
@@ -242,6 +243,73 @@ export function runRunStoreContract(factory: RunStoreFactory, t: RunStoreContrac
 
       test('throws RunNotFoundError for an unknown runId', async () => {
         await expect(store.deleteRun('does-not-exist')).rejects.toBeInstanceOf(RunNotFoundError);
+      });
+    });
+
+    describe('guarded writes', () => {
+      const mine = { leaseHolder: 'process-a' };
+      let store: RunStore;
+
+      beforeEach(async () => {
+        store = await factory();
+        await store.putRunState(runState('r-held', mine));
+        await store.appendStep('r-held', { ...journalStep, status: 'paused' });
+      });
+
+      const writes: Array<[string, () => Promise<void>]> = [
+        ['appendStep', () => store.appendStep('r-held', { ...journalStep, index: 1, key: 'k1' }, mine)],
+        ['finalizeStep', () => store.finalizeStep('r-held', 'k0', { status: 'running' }, mine)],
+        ['putRunState', async () => {
+          const state = (await store.getRunState('r-held'))!;
+          await store.putRunState({ ...state, activeAgentId: 'agent-2' }, mine);
+        }],
+      ];
+      const snapshot = async () => ({
+        steps: (await store.getSteps('r-held')).map(({ key, status }) => [key, status]),
+        agent: (await store.getRunState('r-held'))?.activeAgentId,
+      });
+
+      test('the store declares that it checks the guard itself', () => {
+        expect(store.guardsWrites).toBe(true);
+      });
+
+      test('go through while the holder has the run', async () => {
+        for (const [, write] of writes) await write();
+        expect(await snapshot()).toEqual({
+          steps: [
+            ['k0', 'running'],
+            ['k1', 'finished'],
+          ],
+          agent: 'agent-2',
+        });
+      });
+
+      for (const [name, write] of writes) {
+        test(`${name} writes nothing after another process took the run`, async () => {
+          const state = (await store.getRunState('r-held'))!;
+          await store.putRunState({ ...state, leaseHolder: 'process-b' });
+          const before = await snapshot();
+          await expect(write()).rejects.toBeInstanceOf(RunLeaseLostError);
+          expect(await snapshot()).toEqual(before);
+        });
+      }
+
+      test('another process can take the run, and the holder can then write nothing', async () => {
+        expect(await transferRunLease(store, 'r-held', 'process-a', 'process-b')).toBe(true);
+        expect((await store.getRunState('r-held'))?.leaseHolder).toBe('process-b');
+        for (const [, write] of writes.slice(0, 2)) {
+          await expect(write()).rejects.toBeInstanceOf(RunLeaseLostError);
+        }
+        expect(await transferRunLease(store, 'r-held', 'process-a', 'process-c')).toBe(false);
+        expect((await store.getRunState('r-held'))?.leaseHolder).toBe('process-b');
+      });
+
+      test('putRunState does not bring back a deleted run', async () => {
+        await store.deleteRun('r-held', { force: true });
+        await expect(store.putRunState(runState('r-held', mine), mine)).rejects.toBeInstanceOf(
+          RunLeaseLostError,
+        );
+        expect(await store.getRunState('r-held')).toBeNull();
       });
     });
   });

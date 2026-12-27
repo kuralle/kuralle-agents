@@ -38,6 +38,9 @@ import { closeRun } from './closeRun.js';
 import type { RunStore } from './durable/RunStore.js';
 import { loadRecordedSteps } from './durable/replay.js';
 import { DEFAULT_RUN_LEASE_TTL_MS, wrapWithRunLease } from './durable/runLease.js';
+import { settleDecisions } from './durable/decisions.js';
+import type { ConfirmationCheck } from '../harness/confirmation.js';
+import { isControlFlowSignal } from './controlFlowSignal.js';
 import { resolveAgentPolicies } from './policies/resolvePolicies.js';
 import type { KnowledgeProviderConfig } from '../types/knowledge.js';
 import {
@@ -120,6 +123,11 @@ export interface HarnessConfig {
   terminalHandoffTargets?: string[];
   hooks?: Hooks;
   hostClassify?: typeof classifyHostTarget;
+  /**
+   * Decides whether a reply confirms an action with `requiresConfirmation`. The default asks the
+   * agent's control model.
+   */
+  confirmationCheck?: ConfirmationCheck;
   tools?: Record<string, AnyTool>;
   knowledge?: KnowledgeProviderConfig;
   defaultWorkingMemoryStore?: PersistentMemoryStore;
@@ -379,6 +387,7 @@ export class Runtime {
         signalDelivery: opts.signalDelivery,
         telemetry: this.telemetry,
         wake,
+        confirmationCheck: this.config.confirmationCheck,
       });
       runCtx.retrievalCache = knowledgeProvider?.createSessionCache();
 
@@ -392,8 +401,14 @@ export class Runtime {
       });
 
       let blocked = opened.blocked;
+      let waitsAgain = false;
       if (!blocked) {
-        await runCtx.resumePendingInterrupt();
+        try {
+          await runCtx.resumePendingInterrupt();
+        } catch (error) {
+          if (!isControlFlowSignal(error)) throw error;
+          waitsAgain = true;
+        }
       }
       await runHookSafely('onStart', () => this.hooks?.onStart?.(runCtx));
 
@@ -410,9 +425,11 @@ export class Runtime {
       let completed = false;
 
       try {
-        if (opened.resumedDelivery) assertNoUncertainTool(steps, runCtx);
+        if (opened.continuesTurn) assertNoUncertainTool(steps, runCtx);
         if (blocked) {
           announceInputBlock(runCtx, blocked);
+        } else if (waitsAgain) {
+          loopResult = { kind: 'paused' };
         } else if (heldForHuman) {
           const message = await resolveEscalationMessage(
             this.config.escalation?.heldForHumanMessage,
@@ -447,6 +464,7 @@ export class Runtime {
             }
 
             if (loopResult.kind === 'handoff') {
+              const { toolMessages = [] } = loopResult;
               if (this.terminalHandoffTargets.has(loopResult.to)) {
                 if (!announcedHandoffs.has(loopResult.to)) {
                   emit({
@@ -462,6 +480,8 @@ export class Runtime {
                   timestamp: new Date(),
                 });
                 runCtx.runState.status = 'paused';
+                runCtx.runState.messages = [...runCtx.runState.messages, ...toolMessages];
+                settleDecisions(runCtx.runState);
                 await runCtx.runStore.putRunState(runCtx.runState);
                 const outcome = await this.dispatchEscalation(
                   runCtx,
@@ -540,20 +560,23 @@ export class Runtime {
                 (r) => r.agent === handoffTarget,
               )?.filter;
               const inputFilter = routeFilter ?? this.config.handoffInputFilter;
+              let received = [...runCtx.runState.messages, ...toolMessages];
               if (inputFilter) {
                 const filtered = await inputFilter({
-                  messages: runCtx.runState.messages,
+                  messages: received,
                   workingMemory: runCtx.session.workingMemory,
                   sourceAgentId: runCtx.runState.activeAgentId,
                   targetAgentId: loopResult.to,
                   reason: loopResult.reason,
                 });
-                runCtx.runState.messages = filtered.messages;
+                received = filtered.messages;
                 runCtx.session.workingMemory = filtered.workingMemory;
-                transcriptRewritten();
               }
+              runCtx.runState.messages = received;
+              if (inputFilter) transcriptRewritten();
 
               runCtx.runState.activeAgentId = loopResult.to;
+              settleDecisions(runCtx.runState);
               if (opened.hasInput) {
                 blocked = await admitInput(
                   target,
@@ -725,6 +748,7 @@ export class Runtime {
           holder: this.leaseHolder,
           ttlMs: this.leaseTtlMs,
           state: opened.runState,
+          onLost: (error) => abortController.abort(error),
         });
         opened.runStore = leasedStore;
         try {
@@ -1198,6 +1222,19 @@ function assertNoUncertainTool(steps: readonly StepRecord[], ctx: RunContext): v
       ctx.toolExecutor.getTool?.(step.name)?.retryPending !== true,
   );
   if (uncertain) throw new UncertainEffectError(uncertain.name, uncertain.key);
+
+  // A version that did not record the model's decisions opened this turn. The model must be asked
+  // again, and nothing can match its new calls to the ones that already ran.
+  const { modelDecisions, runEpoch } = ctx.runState;
+  const unmatched = steps.find(
+    (step) =>
+      !modelDecisions &&
+      step.kind === 'tool' &&
+      step.name !== '__reserve' &&
+      step.epoch === (runEpoch ?? 0) &&
+      ctx.toolExecutor.getTool?.(step.name)?.retryPending !== true,
+  );
+  if (unmatched) throw new UncertainEffectError(unmatched.name, unmatched.key);
 }
 
 /**

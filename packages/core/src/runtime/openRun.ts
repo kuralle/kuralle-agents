@@ -6,7 +6,7 @@ import { transcribeAudioParts, type UserInputContent } from './userInput.js';
 import type { Session } from '../types/session.js';
 import type { SessionStore } from '../session/SessionStore.js';
 import type { AgentConfig } from '../types/agentConfig.js';
-import type { RunState, SignalDelivery } from './durable/types.js';
+import type { RunState, SignalDelivery, StepRecord } from './durable/types.js';
 import { SessionRunStore } from './durable/SessionRunStore.js';
 import { RunNotFoundError, type RunStore } from './durable/RunStore.js';
 import type { ResolvedSelection } from '../types/selection.js';
@@ -16,7 +16,9 @@ import { addSystemNote, consumeTurnNotes, removeSystemNote } from './systemNotes
 import { rejectSystemRoleInCallerMessages } from './stripSystemRoleMessages.js';
 import { mutateSessionWithRetry } from '../session/utils.js';
 import { stripInternalKeys } from './internalRunState.js';
-import { clearRunLease, DEFAULT_RUN_LEASE_TTL_MS, takeRunLease } from './durable/runLease.js';
+import { incrementHarnessTurn } from '../harness/procedure.js';
+import { attachContinuation, reportWaitingTurn, unsettledMessages } from './durable/decisions.js';
+import { clearRunLease, DEFAULT_RUN_LEASE_TTL_MS, takeRunLease, transferRunLease } from './durable/runLease.js';
 
 export interface OpenRunOptions {
   sessionId: string;
@@ -58,8 +60,8 @@ export interface OpenRunResult {
   hasInput: boolean;
   newRun?: boolean;
   duplicate?: boolean;
-  /** This call continues a delivery whose earlier attempt stopped before it replied. */
-  resumedDelivery?: boolean;
+  /** This call continues a turn that an earlier call opened. */
+  continuesTurn?: boolean;
   blocked?: InputBlock;
   acceptedInput?: UserInputContent;
 }
@@ -106,6 +108,10 @@ export function completeDelivery(runState: RunState, text: string): void {
   runState.lastDelivery = { key, requestHash, text };
   delete runState.pendingDelivery;
 }
+
+/** A tool call whose outcome is not known. */
+const unfinishedTool = (steps: StepRecord[]): StepRecord | undefined =>
+  steps.find(({ kind, status, name }) => kind === 'tool' && status === 'running' && name !== '__reserve');
 
 type AgentLookup = Pick<ReadonlyMap<string, AgentConfig>, 'get'>;
 
@@ -200,9 +206,30 @@ export async function openRun(
     resumedDelivery = true;
   }
 
+  const holder = options.leaseHolder ?? globalThis.crypto.randomUUID();
+  let journal: StepRecord[] | undefined;
+  if (!mintedThisCall && runState.leaseHolder && runState.leaseHolder !== holder) {
+    // Another process had this run and may still be alive. Take the run before reading what that
+    // process did: afterwards it cannot start another tool. A turn that must stop at a tool still
+    // running takes nothing, so the other process can finish it and reply.
+    const startsTurn =
+      !resumedDelivery &&
+      !options.signalDelivery &&
+      !!(options.input || options.selection || options.historyDelta?.length || options.wake);
+    journal = await runStore.getSteps(runId);
+    if (!startsTurn || !unfinishedTool(journal)) {
+      // When this returns false the run changed meanwhile, so it is read again either way.
+      await transferRunLease(runStore, runId, runState.leaseHolder, holder);
+      return openRun(agentsById, { ...options, leaseHolder: holder });
+    }
+  }
+  const guard = runState.leaseHolder === holder ? { leaseHolder: holder } : undefined;
+
   /** This call continues a user message, which is already in the transcript. A wake adds none. */
   const resumedInput = resumedDelivery && !options.wake;
 
+  const userSentHistory = !resumedDelivery && options.historyDelta?.at(-1)?.role === 'user';
+  const openedLength = runState.messages.length;
   if (!resumedDelivery && options.historyDelta?.length) {
     runState.messages = [...runState.messages, ...options.historyDelta];
   }
@@ -243,15 +270,31 @@ export async function openRun(
   }
 
   const advanceEpoch =
-    !blocked && !resumedDelivery && (hasInput || !!options.wake) && !options.signalDelivery;
-  if (advanceEpoch && (runState.leaseHolder || runState.status === 'error')) {
-    const pending = (await runStore.getSteps(runId)).find(
-      (step) => step.kind === 'tool' && step.status === 'running' && step.name !== '__reserve',
-    );
+    !blocked &&
+    !resumedDelivery &&
+    (hasInput || userSentHistory || !!options.wake) &&
+    !options.signalDelivery;
+  if (runState.waitingFor?.operation?.source === 'model' && !runState.waitingFor.continuation) {
+    attachContinuation(runState, await runStore.getSteps(runId));
+  }
+  const stopped = !!runState.leaseHolder || runState.status === 'error';
+  if (advanceEpoch && !mintedThisCall) {
+    // Only the journal knows what the last turn did. The run may have been saved before a tool
+    // started, and a blocked message closes it without looking.
+    const steps = journal ?? (await runStore.getSteps(runId));
+    const pending = unfinishedTool(steps);
     if (pending) throw new UncertainEffectError(pending.name, pending.key);
-    runState.status = 'running';
+    if (stopped) runState.status = 'running';
+    // The last turn may not have reached its reply. The model must know what that turn did.
+    runState.messages = [
+      ...runState.messages.slice(0, openedLength),
+      ...unsettledMessages(runState, steps, agent.limits?.maxToolResultTokens),
+      ...reportWaitingTurn(runState, steps, agent.limits?.maxToolResultTokens),
+      ...runState.messages.slice(openedLength),
+    ];
   }
   if (advanceEpoch) {
+    runState.modelDecisions = { made: 0, settled: 0 };
     runState.runEpoch = (runState.runEpoch ?? 0) + 1;
     resetTurnCount(runState);
     // A new turn answers the whole transcript, so an older unanswered delivery ends here.
@@ -260,6 +303,9 @@ export async function openRun(
     // Same `runEpoch`: tool calls the earlier attempt finished replay from the effect log.
     if (runState.status === 'error') runState.status = 'running';
     resetTurnCount(runState);
+  } else if (!stopped && !runState.waitingFor) {
+    // The last turn closed, so its decisions are not missing even if no one counted them.
+    runState.modelDecisions ??= { made: 0, settled: 0 };
   }
 
   const acceptsInput = hasInput && effectiveInput !== undefined;
@@ -275,6 +321,10 @@ export async function openRun(
       messageCount: runState.messages.length,
     };
   }
+
+  // A confirmation needs a message from the user. Only this call can tell that one arrived: a wake, a
+  // sweep and a handoff also run the agent, and none of them is an answer.
+  if (acceptsInput || (userSentHistory && !blocked)) incrementHarnessTurn(runState.state);
 
   const userWrote =
     hasInput || resumedInput || options.historyDelta?.at(-1)?.role === 'user';
@@ -302,7 +352,7 @@ export async function openRun(
   if (runState.status === 'idle' || runState.status === 'finished') runState.status = 'running';
   takeRunLease(
     runState,
-    options.leaseHolder ?? globalThis.crypto.randomUUID(),
+    holder,
     options.leaseTtlMs ?? DEFAULT_RUN_LEASE_TTL_MS,
     now,
   );
@@ -312,13 +362,15 @@ export async function openRun(
     latest.messages = [...runState.messages];
   };
 
+  // While a call waits for approval, the journal holds its decision and what it already did.
+  const prune = advanceEpoch && !runState.waitingFor;
   let openedSession = session;
   if (runStore instanceof SessionRunStore && !options.runStore) {
-    openedSession = await runStore.openTurn(runState, mirror, advanceEpoch);
+    openedSession = await runStore.openTurn(runState, mirror, prune, guard);
   } else {
     if (mintedThisCall && runStore.initRun) await runStore.initRun(runState);
-    else await runStore.putRunState(runState);
-    if (advanceEpoch && !mintedThisCall) {
+    else await runStore.putRunState(runState, guard);
+    if (prune && !mintedThisCall) {
       await runStore.pruneStepsBeforeEpoch?.(runId, runState.runEpoch!);
     }
     openedSession = await mutateSessionWithRetry(options.sessionStore, session.id, mirror);
@@ -331,7 +383,7 @@ export async function openRun(
     agent,
     hasInput: hasInput || resumedInput,
     newRun: mintedThisCall,
-    resumedDelivery,
+    continuesTurn: resumedDelivery || (!advanceEpoch && !blocked),
     blocked,
     acceptedInput: accepted?.role === 'user' ? accepted.content : effectiveInput,
   };

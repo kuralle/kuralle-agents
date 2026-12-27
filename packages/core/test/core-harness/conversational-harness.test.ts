@@ -120,6 +120,7 @@ describe('Conversational Harness vNext — Guarded Procedures & Zero-Regex Multi
       ],
       defaultAgentId: 'host',
       sessionStore: store,
+      confirmationCheck: async () => true,
     });
 
     const sessionId = 'multilingual-booking-1';

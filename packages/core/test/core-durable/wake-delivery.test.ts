@@ -89,7 +89,7 @@ describe('a wake with an idempotency key', () => {
     const disk = await killAfterToolCall(await withHistory(), contacts);
     const crashed = await readRun(disk);
 
-    const retry = startProcess(disk, [CALL_TOOL, { text: REMINDER }], contacts);
+    const retry = startProcess(disk, [{ text: REMINDER }], contacts);
     expect((await retry.runtime.run(REMIND)).text).toBe(REMINDER);
     expect(contacts).toEqual([WAKE]);
     expect(retry.calls[0]?.system).toContain('[Scheduled wake: due_reminder]');

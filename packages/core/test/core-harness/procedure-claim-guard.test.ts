@@ -134,6 +134,7 @@ describe('procedure false-completion guard & prompt clarity', () => {
       ],
       defaultAgentId: 'collections',
       sessionStore: new MemoryStore(),
+      confirmationCheck: async () => true,
     });
 
     const sessionId = 'ptp-hallucination-1';

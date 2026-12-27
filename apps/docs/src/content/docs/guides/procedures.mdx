@@ -71,16 +71,15 @@ The procedure starts when the model first calls one of its tools. Several proced
 
 Each call to an action passes these checks in order. The first one that fails stops the call.
 
-1. **Policy and approval.** A [`Policy`](/guides/policy) can deny the call. A policy that asks, or `needsApproval: true`, pauses the run for a person.
+1. **Policy.** A [`Policy`](/guides/policy) can deny the call.
 2. **State.** Required fields must be present and match the schema.
 3. **`canRun`.** Your function returns `true`, or a string that explains why the action is blocked.
-4. **Confirmation.** With `requiresConfirmation`, the user must have had a turn since the details last changed.
+4. **Confirmation.** With `requiresConfirmation`, the user must have agreed to the current details.
+5. **Approval.** A policy that asks, or `needsApproval: true`, pauses the run for a person.
 
 A call blocked by check 2, 3, or 4 returns `{ ok: false, blocked: true, reason }`. The model reads the reason and carries on with the user.
 
-<Aside type="caution" title="Approval is requested before the state is checked">
-An action with `needsApproval` can pause for a person while required fields are still missing. Tell the model in `instructions` to collect the details first, and show the call's arguments on your approval screen.
-</Aside>
+After an approval, Kuralle checks the state and `canRun` again. If the details changed while the call waited, an action with `requiresConfirmation` does not run.
 
 ### Write preconditions with `canRun`
 
@@ -95,14 +94,36 @@ Write the reason as an instruction the model can act on. For a rule that needs a
 
 ### Require confirmation
 
-`requiresConfirmation: true` prevents an action from running in the turn that changed its details. The action becomes available when both of these are true:
+`requiresConfirmation: true` runs an action only after the user agreed to it. All of these must be true:
 
-- the agent replied to the user after the last change, and
-- the user has sent another message.
+- the agent replied to the user after the details last changed,
+- the user has written since the agent last spoke, and
+- what they wrote agrees to this action with these details.
 
-Any later change to the state resets the latch, including a change made in the same call as the action. The model cannot confirm on the user's behalf within one turn.
+Only a message from the user counts. A [wake](/guides/tools#know-what-started-the-turn), a run without input, and a handoff to another agent do not unlock the action. A reply counts until the agent has answered it, so an old "yes" cannot start an action later. Any change to the details needs a new confirmation.
 
-The latch checks turns and state. It does not check what the agent said or whether the user agreed, so keep "read the details back and ask" in your instructions.
+The agent's `controlModel`, or its `model` when that is not set, decides whether the reply agrees. It works in any language and uses no word lists. It runs only when the model calls the action and the first two conditions are true. That adds one short model call, two to six seconds in our tests, depending on the model. An unclear reply does not count, and if the check fails with an error, the action does not run.
+
+Keep "read the details back and ask" in your instructions, because the check compares the reply with what the agent asked.
+
+<Aside type="caution">
+A model makes this decision, so it can be wrong. In our test of 59 replies in nine languages, two larger models accepted no wrong reply and one small model accepted one. Use a capable `controlModel` for actions that move money, and add [`needsApproval`](/guides/durable-execution#pause-for-approval) when a person must decide.
+</Aside>
+
+To decide it yourself, for example from the id of a button, set `confirmationCheck` on the runtime:
+
+```typescript
+import { checkConfirmation, createRuntime } from '@kuralle-agents/core';
+
+const runtime = createRuntime({
+  agents: [support],
+  defaultAgentId: 'support',
+  confirmationCheck: async (request) =>
+    request.reply === `pay:${request.state.invoiceId}` || checkConfirmation(request),
+});
+```
+
+In tests with a scripted model, pass a function that returns `true` or `false`.
 
 ### Check what the agent claims
 
@@ -154,7 +175,7 @@ The default assumes the write is safe to repeat. Set `effect: 'non_idempotent_wr
 Set `completesProcedure: true` on the action that ends the process. After it succeeds, the procedure is no longer shown in the prompt. Its saved values remain.
 
 <Aside type="caution" title="A completed action can run again">
-If the model calls the action again in a later turn and nothing has changed, Kuralle runs it again without a new confirmation. Make a repeat harmless: send your service a key built from the business details, so a second identical request returns the first result.
+If the model calls the action again in a later turn and nothing has changed, Kuralle can run it again. With `requiresConfirmation`, the user must agree again. Make a repeat harmless: send your service a key built from the business details, so a second identical request returns the first result.
 </Aside>
 
 ```typescript
@@ -221,7 +242,7 @@ function scriptedModel(steps: Array<{ tool: string; input: object } | { text: st
   });
 }
 
-test('a reservation waits for the guest to respond', async () => {
+test('a reservation waits for the guest to agree', async () => {
   const model = scriptedModel([
     { tool: 'booking__reserve', input: { day: 'saturday', guests: 6 } }, // Too early.
     { text: 'Saturday for 6. Shall I book it?' },
@@ -229,7 +250,11 @@ test('a reservation waits for the guest to respond', async () => {
     { text: 'Booked.' },
   ]);
   const agent = defineAgent({ id: 'host', instructions: 'Take bookings.', model, procedures: [booking] });
-  const runtime = createRuntime({ agents: [agent], defaultAgentId: 'host' });
+  const runtime = createRuntime({
+    agents: [agent],
+    defaultAgentId: 'host',
+    confirmationCheck: async ({ reply }) => reply === 'Yes', // The script has no model to judge the reply.
+  });
 
   const first = await runtime.runOnce({ sessionId: 's1', input: 'Saturday for 6' });
   expect(first.toolResults[0]?.result).toMatchObject({ ok: false, blocked: true });
@@ -262,7 +287,7 @@ Then run a few conversations with your real model to check that the instructions
 | `execute` | `({ state, input, toolCtx }) => Promise<unknown>` | Required | Runs after all checks pass. |
 | `input` | `z.ZodObject` | None | Extra arguments that are not part of the state. |
 | `canRun` | `(state) => true \| string` | None | Precondition. A string blocks the action. |
-| `requiresConfirmation` | `boolean` | `false` | Wait for a user turn after the last change. |
+| `requiresConfirmation` | `boolean` | `false` | Wait until the user agrees to the current details. |
 | `effect` | `'read' \| 'idempotent_write' \| 'non_idempotent_write'` | `'idempotent_write'` | How to recover an interrupted call. |
 | `needsApproval` | `boolean` | `false` | Pause for a person first. |
 | `completesProcedure` | `boolean` | `false` | End the procedure when the action succeeds. |

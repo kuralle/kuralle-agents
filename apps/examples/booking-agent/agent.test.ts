@@ -17,6 +17,13 @@ function scripted(steps: Step[]) {
     usage,
   });
   return new MockLanguageModelV4({
+    // Kuralle asks the model whether the customer's reply agrees to the booking. Here it always does.
+    doGenerate: async () => ({
+      content: [{ type: 'text', text: JSON.stringify({ meaning: 'Yes to the booking.', verdict: 'agrees' }) }],
+      finishReason: { unified: 'stop', raw: undefined },
+      usage,
+      warnings: [],
+    }),
     doStream: async () => {
       const step = steps.shift();
       if (!step) throw new Error('The script has ended.');

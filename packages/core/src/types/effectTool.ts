@@ -1,6 +1,20 @@
 import type { StandardSchemaV1 } from './standard-schema.js';
 import type { ToolContext } from './run-context.js';
 
+export interface ToolGuardContext {
+  /** The same key that `execute` receives for this call. */
+  effectKey: string;
+  /** The state of the run. Changes to it are saved when the call goes on. */
+  state: Record<string, unknown>;
+  /** Whether the user's latest reply tells the agent to go ahead with this action. */
+  userAgrees(action: {
+    procedureId: string;
+    actionName: string;
+    actionDescription: string;
+    state: Record<string, unknown>;
+  }): Promise<boolean>;
+}
+
 export interface Tool<TInput = unknown, TOutput = unknown> {
   name: string;
   description: string;
@@ -11,7 +25,7 @@ export interface Tool<TInput = unknown, TOutput = unknown> {
   interim?: string;
   interimAfterMs?: number;
   timeoutMs?: number;
-  /** When false, the durable journal always re-executes this tool instead of returning a cached step result — for observation/mutation tools (fs, shell) whose result must be fresh. Default true. */
+  /** When false, a turn that continues runs this tool again instead of returning its saved result — for observation/mutation tools (fs, shell) whose result must be fresh. Default true. */
   replay?: boolean;
   /** Retry a pending journal entry only when the service deduplicates effectKey or the call is read-only. */
   retryPending?: boolean;
@@ -28,6 +42,12 @@ export interface Tool<TInput = unknown, TOutput = unknown> {
     args: TInput,
     ctx?: ToolContext,
   ) => Promise<TOutput> | AsyncIterable<TOutput>;
+  /**
+   * Checked once per call, after the policy and before any approval. Return a value to refuse: it is
+   * the result of the call, and `execute` does not run. Return `undefined` to let the call go on.
+   * The actions of a procedure use it.
+   */
+  guard?: (args: unknown, ctx: ToolGuardContext) => Promise<unknown>;
   /** Recover from a thrown error by returning a result the model can act on. Not called for timeouts, aborts, schema violations, or control-flow signals. */
   onError?: (error: Error, args: TInput) => Promise<TOutput> | TOutput;
 }

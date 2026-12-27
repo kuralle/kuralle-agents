@@ -211,7 +211,7 @@ const agent = defineAgent({
 
 ## Durable execution
 
-Kuralle records each tool call before and after it runs, and a retried turn reuses finished results. If a call was interrupted, the next turn throws `UncertainEffectError`. See [Recover an uncertain tool call](https://agents.kuralle.com/guides/durable-execution#recover-an-uncertain-tool-call).
+Kuralle records what the model asked for, and each tool call before and after it runs. A retried turn follows those records instead of asking the model again, and reuses finished results. If a call was interrupted, the next turn throws `UncertainEffectError`. See [Recover an uncertain tool call](https://agents.kuralle.com/guides/durable-execution#recover-an-uncertain-tool-call).
 
 A process holds a lease while it runs a turn, and renews it until the turn ends. `recoverOrphanedRuns` continues runs whose lease expired, and `startRunSweeper` does so on a schedule. Pass `runStore` to keep runs apart from sessions, for example `PostgresRunStore`.
 

@@ -1,19 +1,20 @@
-import { UncertainEffectError } from '../../tools/effect/errors.js';
 import type { JSONValue } from 'ai';
 import type { TurnControl } from '../../types/channel.js';
 import type { RunContext } from '../../types/run-context.js';
 import type { AnyTool } from '../../types/effectTool.js';
 import { classifyControl } from '../systemPrompt.js';
 import { toolDeniedResult, toolErrorResult } from '../../tools/controlResults.js';
-import { idempotencyKey, logicalRunId } from '../durable/idempotency.js';
+import { logicalRunId, toolEffectKey } from '../durable/idempotency.js';
 import { findStepByKey } from '../durable/replay.js';
-import { isApprovalDenial, isControlFlowSignal, isRecoverableToolError } from '../controlFlowSignal.js';
+import { isApprovalDenial, isRecoverableToolError, stopsTurn } from '../controlFlowSignal.js';
 import { DEFAULT_MAX_TOOL_RESULT_TOKENS, truncateForTranscript } from './truncateToolResult.js';
 
 export interface ModelToolCall {
   toolName: string;
   input: unknown;
   toolCallId: string;
+  /** Set on the calls of a recorded decision. */
+  callsite?: string;
 }
 
 export interface ModelToolCallOutcome {
@@ -39,14 +40,14 @@ export async function executeModelToolCall(
     const localTool = localTools?.[call.toolName];
     const toolResult = await ctx.tool(call.toolName, call.input, {
       toolCallId: call.toolCallId,
-      callsite: durableOpts?.callsite,
+      callsite: durableOpts?.callsite ?? call.callsite,
       index: durableOpts?.index,
       def: localTool,
     });
     return { result: toolResult, control: classifyControl(toolResult), failed: false };
   } catch (error) {
-    if (error instanceof UncertainEffectError || isControlFlowSignal(error)) {
-      // A suspend. Not a failure, so no client-facing error and no tool result: returning it
+    if (stopsTurn(error)) {
+      // The turn stops here. Not a failure, so no client-facing error and no tool result: returning it
       // as a value keeps this function's never-rejects contract (which `Promise.all` below
       // depends on) while letting the dispatcher rethrow it once the batch has settled.
       return { result: undefined, failed: true, signal: error };
@@ -201,15 +202,12 @@ export async function dispatchModelToolCalls(
   };
 
   const runParallel = async (parallel: ModelToolCall[]) => {
-    const callsites = ctx.reserveCallsites(parallel.length);
+    const callsites = parallel.map((call) => call.callsite ?? ctx.reserveCallsites(1)[0]!);
     const steps = await ctx.runStore.getSteps(ctx.runState.runId);
     const logicalId = logicalRunId(ctx.runState.runId, ctx.runState.runEpoch);
     const unresolved = parallel.filter((call, i) => {
       const def = resolveToolDef(call.toolName, localTools, ctx);
-      const key =
-        def?.idempotencyKey != null
-          ? def.idempotencyKey(call.input)
-          : idempotencyKey(logicalId, callsites[i]!, { name: call.toolName, args: call.input });
+      const key = toolEffectKey(logicalId, callsites[i]!, call.toolName, call.input, def);
       const hit = findStepByKey(steps, key);
       return !hit || hit.status === 'running';
     });
@@ -222,10 +220,7 @@ export async function dispatchModelToolCalls(
     let unresolvedCursor = 0;
     const assignments = parallel.map((call, i) => {
       const def = resolveToolDef(call.toolName, localTools, ctx);
-      const key =
-        def?.idempotencyKey != null
-          ? def.idempotencyKey(call.input)
-          : idempotencyKey(logicalId, callsites[i]!, { name: call.toolName, args: call.input });
+      const key = toolEffectKey(logicalId, callsites[i]!, call.toolName, call.input, def);
       const hit = findStepByKey(steps, key);
       const needsIndex = !hit || hit.status === 'running';
       const index = needsIndex ? indices?.[unresolvedCursor++] : hit?.index;

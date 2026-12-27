@@ -133,7 +133,7 @@ Four settings do the work:
 
 - **`stateSchema`** lists the details. Kuralle refuses to book while one is missing.
 - **`canRun`** is your business rule. It returns `true`, or a reason that the model reads and acts on.
-- **`requiresConfirmation`** makes the booking wait until the customer has replied to the latest details.
+- **`requiresConfirmation`** makes the booking wait until the customer has agreed to the latest details. A model reads the reply, so it works in any language.
 - **`effect: 'non_idempotent_write'`** says that booking twice would be wrong. If the process dies halfway, Kuralle does not repeat the action blindly.
 
 You did not write the order of the questions. Customers rarely follow one.
@@ -264,7 +264,7 @@ The shop works on your machine. Go through this list before you deploy your own 
 
 ## What you built
 
-Your agent answers questions, looks up real slots and books a repair only after the customer has seen the details and replied. You proved the rule with a scripted model and tried the conversation with ten simulated customers.
+Your agent answers questions, looks up real slots and books a repair only after the customer has seen the details and agreed. You proved the rule with a scripted model and tried the conversation with ten simulated customers.
 
 When you build your own agent, start with the action that would hurt most if it ran by mistake. Make that a procedure first.
 

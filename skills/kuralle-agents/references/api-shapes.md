@@ -106,9 +106,12 @@ Produce them with these helpers rather than hand-rolling the shape. The
 
 ### Durability
 
-A finished step replays without re-executing. A call interrupted between execute
-and finalize throws `UncertainEffectError` and blocks the session until you record
-its outcome with `finalizeStep`. Set `retryPending: true` only when repeating the
+The model's tool calls are saved before they run. A turn that continues after a
+crash follows them without asking the model again, and a finished step replays
+without re-executing. A call interrupted between execute and finalize throws
+`UncertainEffectError` and blocks the session until you record its outcome with
+`finalizeStep`. The model then reads that outcome. A process that lost its run to
+another one throws `RunLeaseLostError`; do not retry that turn. Set `retryPending: true` only when repeating the
 call is safe. Pass `ctx.effectKey` to external services that accept one. See
 [recover an uncertain tool call](https://agents.kuralle.com/guides/durable-execution#recover-an-uncertain-tool-call).
 
@@ -130,7 +133,7 @@ interface GuardedAction<TState> {
   description: string;
   input?: z.ZodObject;                   // extra arguments, not stored in state
   canRun?: (state: Partial<TState>) => true | string;   // a string blocks and explains
-  requiresConfirmation?: boolean;        // wait for a user turn after the last change
+  requiresConfirmation?: boolean;        // wait until the user agrees to the current values
   effect?: 'read' | 'idempotent_write' | 'non_idempotent_write';   // default idempotent_write
   needsApproval?: boolean;               // pause for a person
   completesProcedure?: boolean;
@@ -145,7 +148,9 @@ Checks run in this order: policy and approval, state schema, `canRun`,
 confirmation. Four consequences to plan for:
 
 - `needsApproval` can pause while fields are still missing.
-- `requiresConfirmation` counts user turns. It does not read what the user said.
+- `requiresConfirmation` needs a user reply that agrees. The agent's `controlModel` judges it in
+  any language, which adds one short model call. A wake, a run without input, and a handoff do
+  not count. Replace the judge with `confirmationCheck` on `createRuntime`; scripted tests need it.
 - A completed action can run again in a later turn. Use a business key to make a
   repeat harmless.
 - `canRun` must be synchronous and free of side effects. It also runs while the

@@ -21,8 +21,8 @@ routing, and durable tool execution. Monorepo on Bun workspaces, built on the Ve
 - **Guarded Procedures** — `defineProcedure({ id, description, stateSchema, instructions, actions })`
   in `packages/core/src/harness/procedure.ts`. The model collects the state in any order through
   `<id>__update`; each action is a tool `<id>__<action>` that runs only when the state is valid,
-  `canRun` returns `true`, and, with `requiresConfirmation`, the user has had a turn since the last
-  change. `effect` (`read` | `idempotent_write` | `non_idempotent_write`) decides how an interrupted
+  `canRun` returns `true`, and, with `requiresConfirmation`, the user has agreed to
+  the current values (the agent's control model judges the reply). `effect` (`read` | `idempotent_write` | `non_idempotent_write`) decides how an interrupted
   call is recovered. There is no flow graph. See the
   [procedures guide](https://agents.kuralle.com/guides/procedures).
 - **Turn loop** — one `ConversationLoop` runs every turn. The system prompt stays stable for prompt

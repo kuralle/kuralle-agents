@@ -10,8 +10,9 @@ import {
   type ToolCallPair,
 } from './pairing.js';
 import { ToolTimeoutError } from './errors.js';
+import { SerialGate, type SerialScope } from './SerialGate.js';
 import { ToolValidationError, validateAndSanitize, validateOutput } from './schema.js';
-import { isControlFlowSignal } from '../../runtime/controlFlowSignal.js';
+import { stopsTurn } from '../../runtime/controlFlowSignal.js';
 
 export interface CoreToolExecutorConfig {
   tools: Record<string, AnyTool>;
@@ -94,6 +95,8 @@ export interface CoreExecuteArgs {
   toolCtx?: ToolContext;
   /** Flow-local tool def passed by the driver; wins over the registry when both exist. */
   def?: AnyTool;
+  /** Holds the gate this call waits for, then the one for the calls it makes. */
+  serialScope?: SerialScope;
 }
 
 export class CoreToolExecutor implements EffectToolExecutor {
@@ -104,7 +107,7 @@ export class CoreToolExecutor implements EffectToolExecutor {
   private readonly onInterim?: (message: string, toolName: string) => void;
   private readonly onChunk?: (chunk: unknown, toolName: string, toolCallId: string) => void;
   private readonly pairing = new PairingTracker();
-  private executionGate: Promise<void> = Promise.resolve();
+  private readonly gate = new SerialGate();
   private callHistory: ToolCallRecord[] = [];
 
   constructor(config: CoreToolExecutorConfig) {
@@ -139,23 +142,13 @@ export class CoreToolExecutor implements EffectToolExecutor {
     const def = args.def ?? registryDef;
     const parallelSafe = isParallelSafe(def, args.args);
     if (!this.parallelExecution && !parallelSafe) {
-      return this.withSerialGate(() => this.executeInner(args));
+      const scope = args.serialScope;
+      return (scope?.gate ?? this.gate).run(() => {
+        if (scope) scope.gate = new SerialGate();
+        return this.executeInner(args);
+      });
     }
     return this.executeInner(args);
-  }
-
-  private async withSerialGate<T>(fn: () => Promise<T>): Promise<T> {
-    const prior = this.executionGate;
-    let release!: () => void;
-    this.executionGate = new Promise((resolve) => {
-      release = resolve;
-    });
-    await prior;
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
   }
 
   private async executeInner(args: CoreExecuteArgs): Promise<unknown> {
@@ -306,8 +299,8 @@ export class CoreToolExecutor implements EffectToolExecutor {
         throw error;
       }
 
-      if (error instanceof ToolTimeoutError || isControlFlowSignal(error)) {
-        // A timeout and a suspend are decisions about the run, not results the tool may
+      if (error instanceof ToolTimeoutError || stopsTurn(error)) {
+        // A timeout and a stopped turn are decisions about the run, not results the tool may
         // reinterpret. They reach the caller unchanged.
         throw error;
       }

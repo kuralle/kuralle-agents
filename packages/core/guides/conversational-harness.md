@@ -54,7 +54,7 @@ flowchart TD
 
 ## Guarantees
 
-- **A confirmation needs a user turn.** An action with `requiresConfirmation` cannot run in the turn that changed its details. See [the confirmation latch](./procedures.md#require-confirmation).
+- **A confirmation needs the user to agree.** An action with `requiresConfirmation` runs only after the user agreed to its current details. See [Require confirmation](./procedures.md#require-confirmation).
 - **Preconditions run in code.** An action whose `canRun` returns a reason does not execute, whatever the model says.
 - **Finished effects are not repeated on a retry.** An interrupted non-idempotent effect stops the run with `UncertainEffectError`. See [Durable Execution](./durable-execution.md).
 - **No language lists.** Kuralle does not match words such as "yes" or "cancel" in any language. The model interprets the user, and code checks the turn boundary and the state.

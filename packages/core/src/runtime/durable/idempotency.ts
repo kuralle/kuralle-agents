@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { AnyTool } from '../../types/effectTool.js';
 
 export function stableStringify(value: unknown): string {
   return JSON.stringify(value, (_key, val) => {
@@ -27,8 +28,30 @@ export function idempotencyKey(runId: string, callsite: string, payload: unknown
   return createHash('sha256').update(material).digest('hex');
 }
 
-export function toolEffectKey(runId: string, callsite: string, name: string, args: unknown): string {
-  return idempotencyKey(runId, callsite, { name, args });
+export function toolEffectKey(
+  runId: string,
+  callsite: string,
+  name: string,
+  args: unknown,
+  def?: AnyTool,
+): string {
+  return def?.idempotencyKey?.(args) ?? idempotencyKey(runId, callsite, { name, args });
+}
+
+const NON_REPLAY = ':nonreplay:';
+
+/** A tool with `replay: false` gets a step of its own for every execution. */
+export function nonReplayPrefix(effectKey: string): string {
+  return `${effectKey}${NON_REPLAY}`;
+}
+
+/** The part of a tool's key that stays the same when the tool runs again. */
+export function stableEffectKey(effectKey: string): string {
+  return effectKey.split(NON_REPLAY)[0]!;
+}
+
+export function decisionKey(runId: string, ordinal: number): string {
+  return idempotencyKey(runId, `model:${ordinal}`, 'decision');
 }
 
 export function pauseEffectKey(runId: string, callsite: string, name: string): string {

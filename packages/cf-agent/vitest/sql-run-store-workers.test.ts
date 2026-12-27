@@ -2,6 +2,7 @@ import { env, evictDurableObject } from 'cloudflare:test';
 import { beforeEach, describe, expect, test } from 'vitest';
 import {
   LogConflictError,
+  RunLeaseLostError,
   RunNotFoundError,
   RunNotTerminalError,
   StepNotFoundError,
@@ -11,6 +12,7 @@ import {
   type RunRef,
   type RunState,
   type RunStore,
+  type RunWriteGuard,
   type StepFinalizePatch,
   type StepRecord,
 } from '@kuralle-agents/core';
@@ -61,6 +63,8 @@ function reviveError(payload: {
   switch (payload.name) {
     case 'LogConflictError':
       return new LogConflictError(payload.runId ?? '', payload.expectedIndex ?? 0, payload.actualIndex ?? 0);
+    case 'RunLeaseLostError':
+      return new RunLeaseLostError(payload.runId ?? '');
     case 'RunNotFoundError':
       return new RunNotFoundError(payload.runId ?? payload.message);
     case 'RunNotTerminalError':
@@ -79,6 +83,8 @@ function reviveError(payload: {
 }
 
 class RpcRunStore implements RunStore {
+  readonly guardsWrites = true;
+
   constructor(private readonly stub: DurableObjectStub) {}
 
   private async call<T>(body: unknown): Promise<T> {
@@ -94,12 +100,17 @@ class RpcRunStore implements RunStore {
     return payload.result as T;
   }
 
-  appendStep(runId: string, record: StepRecord): Promise<void> {
-    return this.call({ op: 'appendStep', runId, record });
+  appendStep(runId: string, record: StepRecord, guard?: RunWriteGuard): Promise<void> {
+    return this.call({ op: 'appendStep', runId, record, guard });
   }
 
-  finalizeStep(runId: string, key: string, patch: StepFinalizePatch): Promise<void> {
-    return this.call({ op: 'finalizeStep', runId, key, patch });
+  finalizeStep(
+    runId: string,
+    key: string,
+    patch: StepFinalizePatch,
+    guard?: RunWriteGuard,
+  ): Promise<void> {
+    return this.call({ op: 'finalizeStep', runId, key, patch, guard });
   }
 
   getSteps(runId: string): Promise<StepRecord[]> {
@@ -110,8 +121,8 @@ class RpcRunStore implements RunStore {
     return this.call({ op: 'getRunState', runId });
   }
 
-  putRunState(state: RunState): Promise<void> {
-    return this.call({ op: 'putRunState', state }).then((result) => {
+  putRunState(state: RunState, guard?: RunWriteGuard): Promise<void> {
+    return this.call({ op: 'putRunState', state, guard }).then((result) => {
       const returned = result as RunState;
       if (returned && typeof returned === 'object' && 'version' in returned) {
         (state as RunState & { version?: number }).version = (returned as RunState & { version?: number }).version;

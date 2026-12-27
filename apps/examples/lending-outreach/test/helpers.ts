@@ -26,9 +26,16 @@ export function scriptedModel(steps: ScriptStep[], captured: unknown[] = []) {
     // Reads replies for src/truth.ts. A scripted reply marks its claims, as in "[promise_recorded] Done."
     doGenerate: async (options) => {
       const prompt = JSON.stringify(options.prompt);
-      if (prompt.includes('CHECK FAILS')) throw new Error('check unavailable');
+      const answer = (value: object) => ({ type: 'text' as const, text: JSON.stringify(value) });
+      // Kuralle's own check: does the customer's reply agree to the action? Scripts only act after a yes.
+      const confirms = JSON.stringify(options.responseFormat).includes('does_not_agree');
+      if (!confirms && prompt.includes('CHECK FAILS')) throw new Error('check unavailable');
       return {
-        content: [{ type: 'text', text: JSON.stringify({ language: 'hinglish', claims: CLAIMS.filter((item) => prompt.includes(`[${item}]`)).map((item) => ({ quote: `[${item}]`, claim: item })) }) }],
+        content: [
+          confirms
+            ? answer({ meaning: 'Yes to the action.', verdict: 'agrees' })
+            : answer({ language: 'hinglish', claims: CLAIMS.filter((item) => prompt.includes(`[${item}]`)).map((item) => ({ quote: `[${item}]`, claim: item })) }),
+        ],
         finishReason: { unified: 'stop', raw: undefined },
         usage,
         warnings: [],

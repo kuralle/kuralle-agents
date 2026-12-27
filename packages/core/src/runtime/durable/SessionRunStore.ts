@@ -2,7 +2,7 @@ import type { Session } from '../../types/session.js';
 import { commitSessionMutation, mutateSessionWithRetry } from '../../session/utils.js';
 import type { SessionStore } from '../../session/SessionStore.js';
 import type { RunState, StepRecord, PersistedRun, SessionDurableRuns, RunFilter, RunRef } from './types.js';
-import { holdsRunLease } from './runLease.js';
+import { assertRunLease, holdsRunLease } from './runLease.js';
 import { DURABLE_RUNS_KEY, readSessionDurableRuns, runMatchesFilter, toRunRef } from './types.js';
 import {
   LogConflictError,
@@ -12,6 +12,7 @@ import {
   isTerminalRunStatus,
   type DeleteRunOptions,
   type RunStore,
+  type RunWriteGuard,
   type StepFinalizePatch,
 } from './RunStore.js';
 
@@ -36,6 +37,7 @@ function getPersistedRun(session: Session, runId: string): PersistedRun | undefi
 }
 
 export class SessionRunStore implements RunStore {
+  readonly guardsWrites = true;
   // Never serve reads from this snapshot. Only a successful CAS can validate it.
   private committed?: Session;
 
@@ -55,13 +57,14 @@ export class SessionRunStore implements RunStore {
     if (saved?.version !== undefined) this.committed = saved;
   }
 
-  async appendStep(runId: string, record: StepRecord): Promise<void> {
+  async appendStep(runId: string, record: StepRecord, guard?: RunWriteGuard): Promise<void> {
     await this.mutateSession((session) => {
       const runs = readRuns(session);
       const persisted = runs[runId];
       if (!persisted) {
         throw new RunNotFoundError(runId);
       }
+      assertRunLease(runId, persisted.runState, guard);
 
       const existingAtIndex = persisted.steps[record.index];
       if (existingAtIndex?.name === '__reserve') {
@@ -82,13 +85,19 @@ export class SessionRunStore implements RunStore {
     });
   }
 
-  async finalizeStep(runId: string, key: string, patch: StepFinalizePatch): Promise<void> {
+  async finalizeStep(
+    runId: string,
+    key: string,
+    patch: StepFinalizePatch,
+    guard?: RunWriteGuard,
+  ): Promise<void> {
     await this.mutateSession((session) => {
       const runs = readRuns(session);
       const persisted = runs[runId];
       if (!persisted) {
         throw new RunNotFoundError(runId);
       }
+      assertRunLease(runId, persisted.runState, guard);
 
       const stepIndex = persisted.steps.findIndex((step) => step.key === key);
       if (stepIndex === -1) {
@@ -168,10 +177,16 @@ export class SessionRunStore implements RunStore {
   }
 
   /** Publish the run, transcript and pending input in the same session CAS. */
-  openTurn(state: RunState, mirror: (session: Session) => void, prune: boolean): Promise<Session> {
+  openTurn(
+    state: RunState,
+    mirror: (session: Session) => void,
+    prune: boolean,
+    guard?: RunWriteGuard,
+  ): Promise<Session> {
     return mutateSessionWithRetry(this.sessionStore, this.sessionId, (session) => {
-      mirror(session);
       const runs = readRuns(session);
+      assertRunLease(state.runId, runs[state.runId]?.runState, guard);
+      mirror(session);
       const steps = runs[state.runId]?.steps ?? [];
       runs[state.runId] = {
         runState: cloneSession(state),
@@ -181,10 +196,11 @@ export class SessionRunStore implements RunStore {
     });
   }
 
-  async putRunState(state: RunState): Promise<void> {
+  async putRunState(state: RunState, guard?: RunWriteGuard): Promise<void> {
     await this.mutateSession((session) => {
       const runs = readRuns(session);
       const existing = runs[state.runId];
+      assertRunLease(state.runId, existing?.runState, guard);
       runs[state.runId] = {
         runState: cloneSession({ ...state, updatedAt: Date.now() }),
         steps: existing?.steps ?? [],
@@ -193,14 +209,32 @@ export class SessionRunStore implements RunStore {
     });
   }
 
-  async renewLease(runId: string, holder: string, leaseExpiresAt: number): Promise<boolean> {
+  renewLease(runId: string, holder: string, leaseExpiresAt: number): Promise<boolean> {
+    return this.changeLease(runId, (state) => {
+      if (!holdsRunLease(state, holder)) return false;
+      state.leaseExpiresAt = leaseExpiresAt;
+      return true;
+    });
+  }
+
+  transferLease(runId: string, from: string, to: string): Promise<boolean> {
+    return this.changeLease(runId, (state) => {
+      if (state?.leaseHolder !== from) return false;
+      state.leaseHolder = to;
+      return true;
+    });
+  }
+
+  /** Saves what `change` did, or leaves the session untouched when it returns false. */
+  private async changeLease(
+    runId: string,
+    change: (state: RunState | undefined) => boolean,
+  ): Promise<boolean> {
     const lost = new Error(`Lease of run ${runId} is held elsewhere`);
     try {
       await this.mutateSession((session) => {
-        const state = getPersistedRun(session, runId)?.runState;
         // Throwing skips the save, so the new holder's session is not touched.
-        if (!holdsRunLease(state, holder)) throw lost;
-        state.leaseExpiresAt = leaseExpiresAt;
+        if (!change(getPersistedRun(session, runId)?.runState)) throw lost;
       });
       return true;
     } catch (error) {

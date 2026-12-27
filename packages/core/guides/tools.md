@@ -112,7 +112,7 @@ One step can request several tools, so set `maxToolCalls` when the number of cal
 
 ## Parallel execution
 
-By default, tools in the same model turn run one at a time through the durable effect log. Mark a tool `parallelSafe: true` to let it run concurrently with other parallel-safe tools called in the same turn — safe for independent reads, not for tools that mutate shared state:
+By default, tools in the same model turn run one at a time through the durable effect log. Mark a tool `parallelSafe: true` to let it run concurrently with other parallel-safe tools called in the same turn — safe for independent reads, not for tools that mutate shared state. A tool can call other tools with `ctx.tool`. Those calls also run one at a time unless they are parallel-safe:
 
 ```typescript
 const get_weather = defineTool({

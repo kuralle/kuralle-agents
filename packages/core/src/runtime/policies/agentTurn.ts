@@ -25,7 +25,7 @@ export interface PostTurnResult {
   confidence?: number;
 }
 
-function userTextProjection(content: ModelMessage['content']): string {
+export function userTextProjection(content: ModelMessage['content']): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
   return (content as Array<Record<string, unknown>>)

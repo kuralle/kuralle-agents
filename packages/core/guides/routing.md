@@ -46,7 +46,7 @@ An answering agent keeps the conversation instead.
 
 ## Handoffs
 
-A handoff moves the conversation to another agent and carries full session context. The receiving agent gets the complete message history unless the route's `filter` or the runtime's `handoffInputFilter` changes it. Its own input guards run on that history and can block the turn. One turn allows up to 5 handoffs; change this with `maxHandoffs`.
+A handoff moves the conversation to another agent and carries full session context. The receiving agent gets the complete message history, with the tool calls and results of the current turn, unless the route's `filter` or the runtime's `handoffInputFilter` changes it. Use `handoffFilters.removeToolHistory` to leave tool calls out. Its own input guards run on that history and can block the turn. One turn allows up to 5 handoffs; change this with `maxHandoffs`.
 
 ### Sticky handoffs
 

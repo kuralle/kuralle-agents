@@ -1,7 +1,7 @@
 import type { ModelMessage, UserContent } from 'ai';
 import type { WakeOptions } from '../../scheduler/index.js';
 
-export type StepKind = 'tool' | 'approval' | 'signal' | 'now' | 'uuid';
+export type StepKind = 'tool' | 'model' | 'approval' | 'signal' | 'now' | 'uuid';
 
 export type StepStatus = 'running' | 'paused' | 'finished' | 'error' | 'aborted';
 
@@ -18,6 +18,29 @@ export interface StepRecord {
   finishedAt?: number;
   epoch?: number;
   interruptDecision?: InterruptDecisionRecord;
+}
+
+/** One tool call of a recorded model decision. */
+export interface DecidedToolCall {
+  toolCallId: string;
+  toolName: string;
+  input: unknown;
+  /** Identifies this call in the run, so a replay finds the step it wrote. */
+  callsite: string;
+  /** Journal key of the call. Absent when the tool's own `idempotencyKey` rejected the arguments. */
+  effectKey?: string;
+}
+
+/**
+ * What the model answered when it asked for tools: the `result` of a `model` step. It is saved
+ * before the first of those tools starts, so a turn that continues after a crash follows it instead
+ * of asking the model again.
+ */
+export interface ModelDecision {
+  messages: ModelMessage[];
+  calls: DecidedToolCall[];
+  /** Text the model wrote beside the calls. */
+  text: string;
 }
 
 export interface SignalActor {
@@ -50,6 +73,13 @@ export interface InterruptRequest {
   responseSchema: Record<string, unknown>;
   operation?: FrozenToolOperation;
   continuation?: ModelMessage[];
+  /** The approved call that asked for this decision while it ran. It runs again afterwards. */
+  resumes?: InterruptRequest;
+  /**
+   * Set once the user wrote while the call waited. The transcript then has an answer for the call, so
+   * its result is added later under this id. Events and audit entries keep the id of the operation.
+   */
+  transcriptCallId?: string;
 }
 
 export interface InterruptDecisionRecord {
@@ -89,6 +119,12 @@ export interface RunState {
    * user message starts a new one.
    */
   wake?: WakeOptions;
+  /**
+   * Model decisions of the current turn: how many were `made`, and how many are `settled`, which
+   * means `messages` accounts for them. A turn that continues replays the rest. Absent on a turn
+   * opened by a version that did not record decisions.
+   */
+  modelDecisions?: { made: number; settled: number };
   pendingInput?: UserContent[];
   lastExtractedMessageCount?: number;
   leaseHolder?: string;

@@ -12,10 +12,9 @@ export interface GuardedAction<TState extends Record<string, unknown> = Record<s
   /** Pure deterministic precondition checked at the tool boundary before execute(). */
   canRun?(state: Partial<TState>): true | string;
   /**
-   * Enforces a turn-boundary confirmation latch: the harness deterministically blocks execution
-   * unless a summary of the current state hash was presented to the user on an earlier turn
-   * (`summaryShownForHash === stateHash && currentTurn > lastModifiedTurn`).
-   * Zero wordlists, 100% multilingual, and impossible for the model to self-confirm in one turn.
+   * Runs the action only when the user has replied since the agent last spoke, with the current
+   * values, and that reply agrees to the action. The model cannot confirm for the user, and a reply
+   * counts until the agent has answered it. `HarnessConfig.confirmationCheck` judges the reply.
    */
   requiresConfirmation?: boolean;
   /** Explicit durability class for the effect journal. Default: 'idempotent_write'. */
@@ -55,6 +54,8 @@ export interface ProcedureRuntimeState {
   summaryShownForHash?: string;
   executedActions?: string[];
   completed?: boolean;
+  /** The call that the user agreed to, and the values they agreed to. */
+  confirmed?: { effectKey: string; stateHash: string };
 }
 
 export const PROCEDURES_STATE_KEY = '__procedures';
@@ -89,6 +90,7 @@ export function readProcedureValues(
   return readProceduresState(runState)[procedureId]?.values ?? {};
 }
 
+/** Counts the messages the user sent. `openRun` calls it when it accepts one. */
 export function incrementHarnessTurn(runState: Record<string, unknown>): number {
   const prev = typeof runState[TURN_COUNTER_STATE_KEY] === 'number'
     ? (runState[TURN_COUNTER_STATE_KEY] as number)
@@ -102,6 +104,11 @@ export function readHarnessTurn(runState: Record<string, unknown>): number {
   return typeof runState[TURN_COUNTER_STATE_KEY] === 'number'
     ? (runState[TURN_COUNTER_STATE_KEY] as number)
     : 0;
+}
+
+/** The user has written since the agent showed the current values. */
+function repliedToSummary(rt: ProcedureRuntimeState, runState: Record<string, unknown>): boolean {
+  return rt.summaryShownForHash === rt.stateHash && readHarnessTurn(runState) > rt.lastModifiedTurn;
 }
 
 /**
@@ -139,7 +146,6 @@ export function projectProceduresPrompt(
 ): string | undefined {
   if (!procedures.length) return undefined;
   const procsState = readProceduresState(runState);
-  const currentTurn = readHarnessTurn(runState);
   const blocks: string[] = [];
 
   for (const proc of procedures) {
@@ -161,9 +167,7 @@ export function projectProceduresPrompt(
         if (verdict !== true) reasons.push(verdict);
       }
       if (action.requiresConfirmation) {
-        const confirmed =
-          rt.summaryShownForHash === rt.stateHash && currentTurn > rt.lastModifiedTurn;
-        if (!confirmed) {
+        if (!repliedToSummary(rt, runState)) {
           reasons.push('present summary and wait for customer confirmation on next turn');
         }
       }
@@ -173,7 +177,11 @@ export function projectProceduresPrompt(
           ? `  - ${proc.id}__${actionName}: BLOCKED — NOT EXECUTED (${reasons.join('; ')})`
           : alreadyExecuted
             ? `  - ${proc.id}__${actionName}: READY (already executed for current state)`
-            : `  - ${proc.id}__${actionName}: READY — NOT EXECUTED YET (call this tool to execute; never claim done until the tool succeeds)`,
+            : `  - ${proc.id}__${actionName}: READY — NOT EXECUTED YET (${
+                action.requiresConfirmation
+                  ? "call this tool only if the customer's latest message agrees to it"
+                  : 'call this tool to execute'
+              }; never claim done until the tool succeeds)`,
       );
     }
 
@@ -232,7 +240,7 @@ export function buildProcedureTools(
         ...buildNullablePartialSchema(proc.stateSchema).shape,
       };
       const effect = action.effect ?? 'idempotent_write';
-      tools[toolName] = defineTool({
+      const tool: AnyTool = defineTool({
         name: toolName,
         description:
           `${action.description} (Guarded action on procedure "${proc.id}". ` +
@@ -244,60 +252,20 @@ export function buildProcedureTools(
         retryPending: effect === 'read' || effect === 'idempotent_write',
         replay: effect !== 'read',
         execute: async (rawArgs, toolCtx) => {
-          const runState = getRunState();
-          const argsRecord = (rawArgs ?? {}) as Record<string, unknown>;
-          const fieldPatch: Record<string, unknown> = {};
-          const actionInput: Record<string, unknown> = {};
-
-          for (const [k, v] of Object.entries(argsRecord)) {
-            if (k in proc.stateSchema.shape) fieldPatch[k] = v;
-            else actionInput[k] = v;
-          }
-
-          const { rt, fieldErrors } = mergeProcedurePatch(proc, runState, fieldPatch);
-          const missing = computeMissingFields(proc, rt.values);
-          const parsed = proc.stateSchema.safeParse(rt.values);
-
-          if (Object.keys(fieldErrors).length > 0 || missing.length > 0 || !parsed.success) {
-            return {
-              ok: false,
-              blocked: true,
-              executed: false,
-              reason: 'Action NOT executed. Required procedure state is incomplete or invalid.',
-              missing,
-              ...(Object.keys(fieldErrors).length > 0 ? { rejectedFields: fieldErrors } : {}),
-              ...(parsed.success
-                ? {}
-                : { issues: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`) }),
-            };
-          }
-
-          if (action.canRun) {
-            const verdict = action.canRun(parsed.data);
-            if (verdict !== true) {
-              return { ok: false, blocked: true, executed: false, reason: verdict };
-            }
-          }
-
-          if (action.requiresConfirmation) {
-            const currentTurn = readHarnessTurn(runState);
-            const confirmed =
-              rt.summaryShownForHash === rt.stateHash && currentTurn > rt.lastModifiedTurn;
-            if (!confirmed) {
-              return {
-                ok: false,
-                blocked: true,
-                executed: false,
-                reason:
-                  'Action NOT executed. Confirmation required: present the current summary to the user first, wait for their reply, and then call this tool again to execute it.',
-                state: parsed.data,
-              };
-            }
+          // Checked again: the values may have changed while the call waited for an approval.
+          const checked = checkAction(proc, action, getRunState(), rawArgs);
+          if ('refusal' in checked) return checked.refusal;
+          const { rt, state, input } = checked;
+          if (action.requiresConfirmation && !isConfirmed(rt, toolCtx?.effectKey)) {
+            return notConfirmed(
+              state,
+              'the values changed after the user agreed. Present the current summary, wait for their reply, and then call this tool again.',
+            );
           }
 
           const result = await action.execute({
-            state: parsed.data,
-            input: actionInput,
+            state,
+            input,
             toolCtx,
           });
           const executed = new Set(rt.executedActions ?? []);
@@ -309,11 +277,96 @@ export function buildProcedureTools(
           return result;
         },
       });
+      tool.guard = async (rawArgs, ctx) => {
+        const checked = checkAction(proc, action, ctx.state, rawArgs);
+        if ('refusal' in checked) return checked.refusal;
+        const { rt, state } = checked;
+        if (!action.requiresConfirmation || isConfirmed(rt, ctx.effectKey)) return undefined;
+        if (!repliedToSummary(rt, ctx.state)) {
+          return notConfirmed(
+            state,
+            'present the current summary to the user first, wait for their reply, and then call this tool again to execute it.',
+          );
+        }
+        const { stateHash } = rt;
+        const agreed = await ctx.userAgrees({
+          procedureId: proc.id,
+          actionName,
+          actionDescription: action.description,
+          state,
+        });
+        if (!agreed) {
+          return notConfirmed(
+            state,
+            "the user's latest message does not clearly agree to this action. Answer that message, then ask again whether to go ahead.",
+          );
+        }
+        readProceduresState(ctx.state)[proc.id]!.confirmed = { effectKey: ctx.effectKey, stateHash };
+        return undefined;
+      };
+      tools[toolName] = tool;
     }
   }
 
   return tools;
 }
+
+type CheckedAction =
+  | { refusal: Record<string, unknown> }
+  | { rt: ProcedureRuntimeState; state: Record<string, unknown>; input: Record<string, unknown> };
+
+/** Saves the fields sent with the call, then checks the state and `canRun`. */
+function checkAction(
+  proc: ProcedureDefinition,
+  action: GuardedAction,
+  runState: Record<string, unknown>,
+  rawArgs: unknown,
+): CheckedAction {
+  const fieldPatch: Record<string, unknown> = {};
+  const input: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries((rawArgs ?? {}) as Record<string, unknown>)) {
+    if (k in proc.stateSchema.shape) fieldPatch[k] = v;
+    else input[k] = v;
+  }
+
+  const { rt, fieldErrors } = mergeProcedurePatch(proc, runState, fieldPatch);
+  const missing = computeMissingFields(proc, rt.values);
+  const parsed = proc.stateSchema.safeParse(rt.values);
+  if (Object.keys(fieldErrors).length > 0 || missing.length > 0 || !parsed.success) {
+    return {
+      refusal: {
+        ok: false,
+        blocked: true,
+        executed: false,
+        reason: 'Action NOT executed. Required procedure state is incomplete or invalid.',
+        missing,
+        ...(Object.keys(fieldErrors).length > 0 ? { rejectedFields: fieldErrors } : {}),
+        ...(parsed.success
+          ? {}
+          : { issues: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`) }),
+      },
+    };
+  }
+
+  const verdict = action.canRun?.(parsed.data) ?? true;
+  if (verdict !== true) {
+    return { refusal: { ok: false, blocked: true, executed: false, reason: verdict } };
+  }
+  return { rt, state: parsed.data, input };
+}
+
+const isConfirmed = (rt: ProcedureRuntimeState, effectKey: string | undefined): boolean =>
+  rt.confirmed !== undefined &&
+  rt.confirmed.effectKey === effectKey &&
+  rt.confirmed.stateHash === rt.stateHash;
+
+const notConfirmed = (state: Record<string, unknown>, next: string) => ({
+  ok: false,
+  blocked: true,
+  executed: false,
+  reason: `Action NOT executed. Confirmation required: ${next}`,
+  state,
+});
 
 function mergeProcedurePatch(
   proc: ProcedureDefinition,

@@ -84,6 +84,8 @@ export {
 export type { ModerationGuardOptions } from './processors/builtin/moderationGuard.js';
 export { createGroundingValidator } from './capabilities/validators/groundingValidator.js';
 export type { GroundingValidatorOptions } from './capabilities/validators/groundingValidator.js';
+export type { ConfirmationCheck, ConfirmationRequest } from './harness/confirmation.js';
+export { checkConfirmation } from './harness/confirmation.js';
 export { createProcedureClaimValidator } from './capabilities/validators/procedureClaimValidator.js';
 export type {
   ProcedureClaimValidatorOptions,
@@ -468,13 +470,21 @@ export type {
   InterruptRequest,
   InterruptDecisionRecord,
   FrozenToolOperation,
+  ModelDecision,
+  DecidedToolCall,
   SessionDurableRuns,
   PersistedRun,
 } from './runtime/durable/types.js';
 export { DURABLE_RUNS_KEY, runMatchesFilter, toRunRef } from './runtime/durable/types.js';
-export type { RunStore, DeleteRunOptions, StepFinalizePatch } from './runtime/durable/RunStore.js';
+export type {
+  RunStore,
+  RunWriteGuard,
+  DeleteRunOptions,
+  StepFinalizePatch,
+} from './runtime/durable/RunStore.js';
 export {
   LogConflictError,
+  RunLeaseLostError,
   RunNotFoundError,
   RunNotTerminalError,
   StepNotFoundError,

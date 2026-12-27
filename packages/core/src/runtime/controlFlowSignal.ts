@@ -1,5 +1,9 @@
-import { SuspendError } from './durable/RunStore.js';
-import { RecoverableToolError, ToolApprovalDeniedError } from '../tools/effect/errors.js';
+import { RunLeaseLostError, SuspendError } from './durable/RunStore.js';
+import {
+  RecoverableToolError,
+  ToolApprovalDeniedError,
+  UncertainEffectError,
+} from '../tools/effect/errors.js';
 
 /**
  * The run is not finished: stop the turn, keep the journal, resume when a signal arrives.
@@ -11,6 +15,18 @@ import { RecoverableToolError, ToolApprovalDeniedError } from '../tools/effect/e
  */
 export function isControlFlowSignal(error: unknown): boolean {
   return error instanceof SuspendError;
+}
+
+/**
+ * The turn cannot go on in this process: it waits for a decision, an effect has an unknown outcome,
+ * or another process took the run. Neither the model nor a tool that made the call may handle it.
+ */
+export function stopsTurn(error: unknown): boolean {
+  return (
+    isControlFlowSignal(error) ||
+    error instanceof UncertainEffectError ||
+    error instanceof RunLeaseLostError
+  );
 }
 
 /**

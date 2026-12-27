@@ -6,7 +6,7 @@ description: Prevent repeated side effects, recover interrupted tool calls, and 
 import { Aside, Code, Steps } from '@astrojs/starlight/components';
 import refundApprovalExample from '../../../examples/durable/refund-approval.ts?raw';
 
-Kuralle saves a record of each side effect before it runs and again when it finishes. When a run is retried or resumed, a finished effect returns its saved result instead of running again.
+Kuralle saves which tools the model asked for, and a record of each side effect before it runs and again when it finishes. When a turn is retried or resumed, Kuralle follows the saved calls instead of asking the model again, and a finished effect returns its saved result instead of running again.
 
 This gives you two guarantees:
 
@@ -41,7 +41,7 @@ flowchart TD
 
 A `running` step means the process stopped, or the journal write failed, after the tool started. The remote service may already have accepted the change, so Kuralle does not guess.
 
-A tool with `replay: false` runs on every call and never reuses a saved result. An unfinished earlier call still raises `UncertainEffectError`, even with `retryPending: true`.
+A tool with `replay: false` never reuses a saved result, so it runs again when its turn continues after a crash. An unfinished earlier call still raises `UncertainEffectError`, even with `retryPending: true`.
 
 ### Choose the right recovery setting
 
@@ -99,7 +99,7 @@ const chargeCard = defineTool({
 
 5. Save the outcome with `finalizeStep`. Use the same result shape the tool returns.
 
-6. Send the user's next message with `callerInstructions` that state the outcome. The model has not seen it.
+6. Send the user's next message, or continue the interrupted turn with `runtime.run({ sessionId })`. The model reads the outcome you saved as the result of its call.
 
 </Steps>
 
@@ -110,13 +110,13 @@ interface Charge {
   chargeId: string;
 }
 
-/** Records the real outcome of an interrupted charge and returns a note for the next turn. */
+/** Records the real outcome of an interrupted charge, for the model to read in the next turn. */
 export async function settleCharge(
   runtime: Runtime,
   sessionId: string,
   error: UncertainEffectError,
   findCharge: (effectKey: string) => Promise<Charge | undefined>,
-): Promise<string> {
+): Promise<void> {
   const charge = await findCharge(error.effectKey);
   await runtime.getRunStore(sessionId).finalizeStep(
     sessionId,
@@ -125,17 +125,14 @@ export async function settleCharge(
       ? { status: 'finished', result: charge, finishedAt: Date.now() }
       : {
           status: 'error',
-          error: { name: 'ChargeNotFound', message: 'The charge did not go through.' },
+          error: { name: 'ChargeNotFound', message: 'The charge did not go through. Ask before trying again.' },
           finishedAt: Date.now(),
         },
   );
-  return charge
-    ? `The earlier payment succeeded. Charge id: ${charge.chargeId}. Do not charge again.`
-    : 'The earlier payment did not go through. Ask the customer whether to try again.';
 }
 ```
 
-**Expected result:** the next `runtime.run({ sessionId, input, callerInstructions: note })` completes, and the tool is not called for the old operation.
+**Expected result:** the next `runtime.run({ sessionId, input })` completes, and the tool is not called for the old operation.
 
 **If it does not work:**
 
@@ -164,7 +161,7 @@ runtime.run({
 ```
 
 - **Redelivery after a reply.** The message does not run again. For the most recent completed message, `await handle` returns the original text without streaming it.
-- **Redelivery without a reply.** If the first attempt failed or its process stopped, the same key continues that turn and returns the reply. The user message is not added again, and tool calls that finished are replayed, not repeated. A tool call that [may or may not have finished](#recover-an-uncertain-tool-call) still stops the turn with `UncertainEffectError`.
+- **Redelivery without a reply.** If the first attempt failed or its process stopped, the same key continues that turn and returns the reply. The user message is not added again. The model is not asked again for tool calls it already made, and those that finished are not repeated. A tool call that [may or may not have finished](#recover-an-uncertain-tool-call) still stops the turn with `UncertainEffectError`.
 - **Different content.** Reusing the key of the latest message for another request throws.
 - **Correction.** `supersedes` stops the pending turn with that key in the same session and for the same user. It needs a new `idempotencyKey` and applies to user messages, not to approval decisions.
 
@@ -180,7 +177,7 @@ const handle = runtime.run({
 
 The key stops the turn from running twice. It does not stop your own code from sending the returned reply twice, so make that send safe to repeat as well.
 
-A newer message, or a new wake, replaces an older message that never got a reply. The agent then answers the whole conversation in the new turn.
+A newer message, or a new wake, replaces an older message that never got a reply. The agent then answers the whole conversation in the new turn. It can see the tool calls the older turn made and their results, so it knows what was already done.
 
 Retry a message on the process that owns its session. A retry on a second process, while the first is still working, starts the turn twice. See [Choose storage and route sessions](#choose-storage-and-route-sessions).
 
@@ -188,7 +185,7 @@ A correction cannot undo a remote write that has already happened. Set `interrup
 
 ## Keep tools safe to replay
 
-A run that is re-entered asks the model again and matches each call against the journal. These rules keep the match reliable:
+A turn that continues after a crash repeats the model's saved calls and reads each finished result from the journal. Only the model's next step is new. When a tool pauses for an approval inside `execute`, the tool runs again from the start after the decision. These rules keep that safe:
 
 - Use `ctx.now()` and `ctx.uuid()` inside a tool when the value affects what you send to another service. They are recorded, while `Date.now()` and `crypto.randomUUID()` are not.
 - Put retries for temporary failures inside `execute`. A saved error is replayed, not retried.
@@ -196,9 +193,9 @@ A run that is re-entered asks the model again and matches each call against the 
 
 ### Idempotency keys
 
-By default, a tool call's key is a hash of the run, the call's position in that run, the tool name, and its arguments. The tool receives it as `ctx.effectKey`.
+By default, a tool call's key is a hash of the current turn, the call's position in it, the tool name, and its arguments. The tool receives it as `ctx.effectKey`.
 
-Override the key with `idempotencyKey: (args) => string` on `defineTool` when the arguments include a value that changes between attempts, such as a nonce. Return a value that identifies one business operation, such as an order id. Two calls with the same key in a run count as the same call.
+Override the key with `idempotencyKey: (args) => string` on `defineTool` when the model could ask twice for one operation, for example with a differently worded note. Return a value that identifies the business operation, such as an order id. Two calls with the same key in a turn count as the same call.
 
 Each new user message starts a new scope, so asking for the same thing again runs the tool again. To make repeats harmless across turns, send your service a key built from the business details. See [Finish a procedure](/guides/procedures#finish-a-procedure).
 
@@ -253,6 +250,10 @@ await runtime.run({
 ```
 
 An approval has no deadline. The conversation waits until you deliver a decision.
+
+A turn can need more than one approval. After you deliver a decision, check whether the run is `paused` again, and deliver the next decision with the new `requestId`.
+
+The user can write while the call waits. The model then sees that the call waits and what the turn already did. When you approve, only that call runs. If another tool made the call inside `execute`, that outer tool does not continue after the user has written, so the model decides what to do next.
 
 <Aside type="caution">
   Set `actor` from your own authentication, never from the request body. The HTTP route `POST /api/chat/resume` does this through `resolveSignalActor`. See [Deployment](/guides/deployment#resume-a-paused-run).
@@ -379,7 +380,15 @@ const coordinator = new TurnCoordinator();
 export const runtimeFor = (config: HarnessConfig) => createRuntime({ ...config, coordinator });
 ```
 
-The Postgres stores reject stale writes with `StaleWriteError`. That protects saved state, but it does not stop two processes from calling a remote service at the same time.
+### When another process takes over a run
+
+A process that is frozen for longer than its lease can lose the run to a sweep, and then wake up. From that moment it cannot start another tool, save the run, or send its reply: the turn rejects with `RunLeaseLostError`. The process that took over sends the reply, so log this error and do not retry the turn. A tool that was already running is not stopped, and its outcome is still saved.
+
+The new process takes the run before it reads what the old one did, so it sees every tool that started. If a tool is still running, a new message throws `UncertainEffectError` and leaves the run with the old process, which can finish the tool and reply.
+
+The run stores that ship with Kuralle check the lease and write in one step. If you write your own `RunStore`, honor the `guard` argument of `appendStep`, `finalizeStep`, and `putRunState`, and set `guardsWrites = true`. Without it, Kuralle checks just before each write, which leaves a short gap. If your `putRunState` does not reject stale writes, also implement `transferLease`. `runRunStoreContract` from `@kuralle-agents/core/runtime/durable/testing` tests this.
+
+A lease does not replace routing. The Postgres stores also reject stale writes with `StaleWriteError`, but neither check stops two processes that each start a separate turn for the same idle session.
 
 The journal keeps the steps of the current message. Kuralle removes older steps when the next message starts.
 

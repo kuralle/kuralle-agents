@@ -33,6 +33,17 @@ export class RunNotFoundError extends Error {
   }
 }
 
+/** Another process took this run over, so the turn that lost it must stop without writing. */
+export class RunLeaseLostError extends Error {
+  readonly runId: string;
+
+  constructor(runId: string) {
+    super(`This turn no longer holds run ${runId}. It stops, and its reply is dropped.`);
+    this.name = 'RunLeaseLostError';
+    this.runId = runId;
+  }
+}
+
 export class StepNotFoundError extends Error {
   constructor(runId: string, key: string) {
     super(`Step not found for run ${runId}: ${key}`);
@@ -62,19 +73,37 @@ export function isTerminalRunStatus(status: RunState['status']): boolean {
   return status === 'finished' || status === 'error' || status === 'aborted';
 }
 
+/** Makes a write conditional on the run's saved `leaseHolder`, checked in the same atomic step. */
+export interface RunWriteGuard {
+  leaseHolder: string;
+}
+
 export interface StepFinalizePatch {
-  status: 'finished' | 'error';
+  /** `paused`: the tool waits for a decision inside it and runs again. `running`: it does so now. */
+  status: 'finished' | 'error' | 'paused' | 'running';
   result?: unknown;
   error?: { name: string; message: string };
   finishedAt?: number;
 }
 
 export interface RunStore {
-  appendStep(runId: string, record: StepRecord): Promise<void>;
-  finalizeStep(runId: string, key: string, patch: StepFinalizePatch): Promise<void>;
+  /**
+   * Set to `true` when `appendStep`, `finalizeStep` and `putRunState` honour their `guard`: they
+   * write nothing and throw `RunLeaseLostError` when the run is gone or has another holder. Without
+   * it, Kuralle reads the run before each of those writes, which leaves a short gap.
+   * `runRunStoreContract` requires it.
+   */
+  readonly guardsWrites?: boolean;
+  appendStep(runId: string, record: StepRecord, guard?: RunWriteGuard): Promise<void>;
+  finalizeStep(
+    runId: string,
+    key: string,
+    patch: StepFinalizePatch,
+    guard?: RunWriteGuard,
+  ): Promise<void>;
   getSteps(runId: string): Promise<StepRecord[]>;
   getRunState(runId: string): Promise<RunState | null>;
-  putRunState(state: RunState): Promise<void>;
+  putRunState(state: RunState, guard?: RunWriteGuard): Promise<void>;
   initRun?(state: RunState): Promise<void>;
   pruneStepsBeforeEpoch?(runId: string, keepEpoch: number): Promise<void>;
   reserveSteps?(runId: string, count: number): Promise<number[]>;
@@ -84,6 +113,13 @@ export interface RunStore {
    * not reject stale writes. Without it, Kuralle renews with `getRunState` and `putRunState`.
    */
   renewLease?(runId: string, holder: string, leaseExpiresAt: number): Promise<boolean>;
+  /**
+   * Changes `leaseHolder` from `from` to `to` in one atomic step, or writes nothing and returns
+   * `false` when `from` is not the holder. Every other field stays as it is. Implement it when
+   * `putRunState` does not reject stale writes. Without it, Kuralle uses `getRunState` and
+   * `putRunState`.
+   */
+  transferLease?(runId: string, from: string, to: string): Promise<boolean>;
   listRuns(filter: RunFilter): AsyncIterable<RunRef>;
   deleteRun(runId: string, options?: DeleteRunOptions): Promise<void>;
 }

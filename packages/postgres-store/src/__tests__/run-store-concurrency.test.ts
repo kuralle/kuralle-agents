@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import pg from 'pg';
-import { LogConflictError, type StepRecord } from '@kuralle-agents/core';
+import { LogConflictError, RunLeaseLostError, type RunState, type StepRecord } from '@kuralle-agents/core';
 import { PostgresRunStore } from '../PostgresRunStore.js';
 
 /**
@@ -104,4 +104,49 @@ describe.skipIf(!POSTGRES_URL)('PostgresRunStore concurrency', () => {
       clientB.release();
     }
   });
+
+  test('a guarded save that waited for a delete does not bring the run back', async () => {
+    const store = new PostgresRunStore({
+      client: pool,
+      stateTableName: STATE_TABLE,
+      stepsTableName: STEPS_TABLE,
+      autoMigrate: false,
+    });
+    const state: RunState = {
+      runId: 'r-deleted',
+      sessionId: 'sess-deleted',
+      status: 'running',
+      activeAgentId: 'agent-1',
+      state: {},
+      messages: [],
+      createdAt: T0,
+      updatedAt: T0,
+      leaseHolder: 'process-a',
+    };
+    await store.putRunState(state);
+
+    const deleting = await pool.connect();
+    try {
+      await deleting.query('BEGIN');
+      await deleting.query(`DELETE FROM ${STATE_TABLE} WHERE run_id = 'r-deleted'`);
+      const save = store.putRunState(state, { leaseHolder: 'process-a' }).catch((error) => error);
+      await waitForBlockedQuery(pool);
+      await deleting.query('COMMIT');
+      expect(await save).toBeInstanceOf(RunLeaseLostError);
+    } finally {
+      deleting.release();
+    }
+    expect(await store.getRunState('r-deleted')).toBeNull();
+  });
 });
+
+async function waitForBlockedQuery(pool: pg.Pool): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const { rowCount } = await pool.query(
+      `SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%${STATE_TABLE}%'`,
+    );
+    if (rowCount) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('No query waited for a lock');
+}

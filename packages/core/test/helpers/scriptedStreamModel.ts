@@ -16,13 +16,23 @@ const usage = {
   outputTokens: { total: 1, text: 1, reasoning: undefined },
 };
 
-/** Plays `steps` in order, one per model call, and records what each call was shown. */
-export function scriptedStreamModel(steps: readonly ScriptedStep[]) {
+let models = 0;
+
+/**
+ * Plays `steps` in order, one per model call, and records what each call was shown. A function
+ * decides each step from what the model is shown, as a real model does.
+ */
+export function scriptedStreamModel(
+  steps: readonly ScriptedStep[] | ((shown: string, call: number) => ScriptedStep),
+) {
   const calls: Array<{ system: string; prompt: string }> = [];
+  // A provider never gives two calls the same id, also not after a restart.
+  const id = ++models;
   const model = new MockLanguageModelV3({
     doStream: async ({ prompt }) => {
-      const step = steps[calls.length];
-      calls.push({ system: extractSystemFromPrompt(prompt) ?? '', prompt: extractPromptText(prompt) });
+      const shown = extractPromptText(prompt);
+      const step = typeof steps === 'function' ? steps(shown, calls.length) : steps[calls.length];
+      calls.push({ system: extractSystemFromPrompt(prompt) ?? '', prompt: shown });
       if (!step) throw new Error(`Unexpected model call #${calls.length}`);
       if (step.error) throw step.error;
       if (step.hang) return new Promise<never>(() => undefined);
@@ -43,7 +53,7 @@ export function scriptedStreamModel(steps: readonly ScriptedStep[]) {
             ]),
             ...(step.tools ?? []).map((call, index) => ({
               type: 'tool-call' as const,
-              toolCallId: `call-${calls.length}-${index}`,
+              toolCallId: `call-${id}-${calls.length}-${index}`,
               toolName: call.name,
               input: JSON.stringify(call.input),
             })),

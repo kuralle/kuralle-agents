@@ -18,10 +18,11 @@ import {
   type ClassifyHostOptions,
   type HostGuardVerdict,
 } from './select.js';
-import { collectTransferTargets, hasHostControlTargets } from './hostControlTools.js';
+import { buildHostControlTools, collectTransferTargets, hasHostControlTargets } from './hostControlTools.js';
 import { resolveDispatchMode, isAdvisoryDispatch } from './dispatchMode.js';
 import { recordTurnUsageInMemory } from './turnTokenUsage.js';
-import { incrementHarnessTurn, stampProcedureSummariesShown } from '../harness/procedure.js';
+import { settleDecisions } from './durable/decisions.js';
+import { stampProcedureSummariesShown } from '../harness/procedure.js';
 
 export type HostLoopResult =
   | {
@@ -33,6 +34,8 @@ export type HostLoopResult =
       /** Text the user already read in this turn. It is the last message of the run. */
       spokenText?: string;
       toolCallsMade?: ToolCallRecord[];
+      /** What the agent's tools did in this turn. Save it together with the switch. */
+      toolMessages?: ModelMessage[];
     }
   | { kind: 'ended'; reason: string }
   | { kind: 'paused' }
@@ -113,7 +116,6 @@ async function runAnsweringAgent(
 ): Promise<HostLoopResult> {
   incrementTurnCount(run);
   assertWithinTurnLimit(run, ctx.limits);
-  incrementHarnessTurn(run.state);
 
   const capability = driver.outputCapability ?? 'kuralle-controlled-text';
   const dispatchMode = resolveDispatchMode(agent, capability);
@@ -137,9 +139,17 @@ async function runAnsweringAgent(
     // A transfer discards the text beside it. Every other control comes with text the driver sent.
     const spokenText =
       turn.control.type !== 'handoff' && turn.text.trim() ? turn.text : undefined;
-    if (spokenText) {
-      run.messages = [...run.messages, { role: 'assistant', content: spokenText }];
+    if (turn.control.type === 'handoff') {
+      // The runtime saves these and settles the turn together with the switch to the next agent.
+      const toolMessages = transferredToolMessages(agent, turn.toolMessages ?? []);
+      return executeHostControl(ctx, turn.control, turn.toolCallsMade, undefined, toolMessages);
     }
+    run.messages = [
+      ...run.messages,
+      ...(turn.toolMessages ?? []),
+      ...(spokenText ? [{ role: 'assistant' as const, content: spokenText }] : []),
+    ];
+    settleDecisions(run);
     return executeHostControl(ctx, turn.control, turn.toolCallsMade, spokenText);
   }
 
@@ -149,6 +159,7 @@ async function runAnsweringAgent(
     }
     const message: ModelMessage = { role: 'assistant', content: turn.text };
     run.messages = [...run.messages, message];
+    settleDecisions(run);
     // Turn-boundary confirmation latch: user has now seen active procedure state summaries.
     stampProcedureSummariesShown(run.state);
     return { kind: 'turnComplete' };
@@ -178,6 +189,30 @@ async function runAnsweringAgent(
   return { kind: 'turnComplete' };
 }
 
+/**
+ * What the next agent, or a person, must know about this turn: the calls and their results. The text
+ * beside them is left out because the user never read it, and so is a step that only transferred.
+ */
+function transferredToolMessages(agent: AgentConfig, messages: ModelMessage[]): ModelMessage[] {
+  const isTransfer = (toolName: string) => Object.hasOwn(buildHostControlTools(agent), toolName);
+  const dropped = new Set<string>();
+  return messages.flatMap((message): ModelMessage[] => {
+    if (message.role === 'tool') {
+      const content = message.content.filter(
+        (part) => part.type !== 'tool-result' || !dropped.has(part.toolCallId),
+      );
+      return content.length > 0 ? [{ ...message, content }] : [];
+    }
+    if (message.role !== 'assistant' || typeof message.content === 'string') return [];
+    const calls = message.content.filter((part) => part.type === 'tool-call');
+    if (calls.every((call) => isTransfer(call.toolName))) {
+      for (const call of calls) dropped.add(call.toolCallId);
+      return [];
+    }
+    return [{ ...message, content: message.content.filter((part) => part.type !== 'text') }];
+  });
+}
+
 function isValidTransfer(agent: AgentConfig, targetId: string): boolean {
   return collectTransferTargets(agent).some((t) => t.id === targetId);
 }
@@ -196,6 +231,7 @@ function executeHostControl(
   control: TurnControl | undefined,
   toolCallsMade?: ToolCallRecord[],
   spokenText?: string,
+  toolMessages?: ModelMessage[],
 ): HostLoopResult {
   if (!control) {
     ctx.emit({
@@ -218,6 +254,7 @@ function executeHostControl(
       reason: control.reason,
       userMessage: control.userMessage,
       toolCallsMade,
+      toolMessages,
     };
   }
 

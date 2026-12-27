@@ -1,5 +1,6 @@
 import {
   LogConflictError,
+  RunLeaseLostError,
   RunNotFoundError,
   RunNotTerminalError,
   StepNotFoundError,
@@ -11,6 +12,7 @@ import {
   type RunRef,
   type RunState,
   type RunStore,
+  type RunWriteGuard,
   type StepFinalizePatch,
   type StepRecord,
 } from '@kuralle-agents/core';
@@ -96,6 +98,7 @@ function withVersion(state: RunState, version: number): RunState {
 }
 
 export class PostgresRunStore implements RunStore {
+  readonly guardsWrites = true;
   /** Settles when the tables exist. Await it at startup to fail before serving traffic. */
   readonly ready: Promise<void>;
   private readonly client: PostgresClient;
@@ -109,15 +112,21 @@ export class PostgresRunStore implements RunStore {
     this.ready = startMigration(options.autoMigrate !== false, () => this.migrate());
   }
 
-  async appendStep(runId: string, record: StepRecord): Promise<void> {
+  async appendStep(runId: string, record: StepRecord, guard?: RunWriteGuard): Promise<void> {
     await this.ready;
     try {
       // A slot from `reserveSteps` is filled in place. Any other occupied slot returns no row.
+      const params = this.stepParams(runId, record);
+      const held = this.heldRun(params, guard);
       const written = await this.client.query(
-        `INSERT INTO ${this.stepsTable} (
+        `${held.with}
+         INSERT INTO ${this.stepsTable} (
            run_id, index, key, kind, name, status, result, error,
            started_at, finished_at, epoch, signal_id, interrupt_decision
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10, $11, $12, $13::jsonb)
+         )
+         SELECT $1::text, $2::int, $3::text, $4::text, $5::text, $6::text, $7::jsonb, $8::jsonb,
+                $9::bigint, $10::bigint, $11::int, $12::text, $13::jsonb
+         WHERE ${held.where}
          ON CONFLICT (run_id, index) DO UPDATE SET
            key = EXCLUDED.key,
            kind = EXCLUDED.kind,
@@ -132,9 +141,10 @@ export class PostgresRunStore implements RunStore {
            interrupt_decision = EXCLUDED.interrupt_decision
          WHERE ${this.stepsTable}.name = '__reserve'
          RETURNING index`,
-        this.stepParams(runId, record),
+        params,
       );
       if ((written.rowCount ?? 0) > 0) return;
+      await this.assertHeld(runId, guard);
     } catch (error) {
       const code = pgCode(error);
       if (code === '23503') throw new RunNotFoundError(runId);
@@ -144,7 +154,12 @@ export class PostgresRunStore implements RunStore {
     throw new LogConflictError(runId, record.index, await this.stepCount(runId));
   }
 
-  async finalizeStep(runId: string, key: string, patch: StepFinalizePatch): Promise<void> {
+  async finalizeStep(
+    runId: string,
+    key: string,
+    patch: StepFinalizePatch,
+    guard?: RunWriteGuard,
+  ): Promise<void> {
     await this.ready;
     const sets = ['status = $3'];
     const params: unknown[] = [runId, key, patch.status];
@@ -160,11 +175,15 @@ export class PostgresRunStore implements RunStore {
       params.push(patch.finishedAt ?? null);
       sets.push(`finished_at = $${params.length}`);
     }
+    const held = this.heldRun(params, guard);
     const updated = await this.client.query(
-      `UPDATE ${this.stepsTable} SET ${sets.join(', ')} WHERE run_id = $1 AND key = $2`,
+      `${held.with}
+       UPDATE ${this.stepsTable} SET ${sets.join(', ')}
+       WHERE run_id = $1 AND key = $2 AND ${held.where}`,
       params,
     );
     if ((updated.rowCount ?? 0) === 0) {
+      await this.assertHeld(runId, guard);
       throw new StepNotFoundError(runId, key);
     }
   }
@@ -190,24 +209,37 @@ export class PostgresRunStore implements RunStore {
     return withVersion(parseJson<RunState>(row.state), asNumber(row.version));
   }
 
-  async putRunState(state: RunState): Promise<void> {
+  async putRunState(state: RunState, guard?: RunWriteGuard): Promise<void> {
     await this.ready;
     const expected = attachedVersion(state);
     const persisted = stripVersion(state);
     persisted.updatedAt = Date.now();
+    // A guarded write only updates: an insert could bring back a run that was just deleted.
+    const sql = guard
+      ? `UPDATE ${this.stateTable} SET
+           session_id = $2,
+           kind = $3,
+           status = $4,
+           flow_name = $5,
+           state = $6::jsonb,
+           version = version + 1,
+           updated_at = to_timestamp($7 / 1000.0)
+         WHERE run_id = $1 AND ($8::int = 0 OR version = $8) AND state->>'leaseHolder' = $9
+         RETURNING version`
+      : `INSERT INTO ${this.stateTable} (run_id, session_id, kind, status, flow_name, state, version, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, 1, to_timestamp($7 / 1000.0))
+         ON CONFLICT (run_id) DO UPDATE SET
+           session_id = EXCLUDED.session_id,
+           kind = EXCLUDED.kind,
+           status = EXCLUDED.status,
+           flow_name = EXCLUDED.flow_name,
+           state = EXCLUDED.state,
+           version = ${this.stateTable}.version + 1,
+           updated_at = EXCLUDED.updated_at
+         WHERE $8::int = 0 OR ${this.stateTable}.version = $8
+         RETURNING version`;
     const result = await this.client.query(
-      `INSERT INTO ${this.stateTable} (run_id, session_id, kind, status, flow_name, state, version, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, 1, to_timestamp($7 / 1000.0))
-       ON CONFLICT (run_id) DO UPDATE SET
-         session_id = EXCLUDED.session_id,
-         kind = EXCLUDED.kind,
-         status = EXCLUDED.status,
-         flow_name = EXCLUDED.flow_name,
-         state = EXCLUDED.state,
-         version = ${this.stateTable}.version + 1,
-         updated_at = EXCLUDED.updated_at
-       WHERE $8::int = 0 OR ${this.stateTable}.version = $8
-       RETURNING version`,
+      sql,
       [
         persisted.runId,
         persisted.sessionId,
@@ -217,12 +249,14 @@ export class PostgresRunStore implements RunStore {
         JSON.stringify(persisted),
         persisted.updatedAt,
         expected,
+        ...(guard ? [guard.leaseHolder] : []),
       ],
     );
     if ((result.rowCount ?? 0) > 0) {
       (state as VersionedRunState).version = asNumber(result.rows[0]?.version);
       return;
     }
+    await this.assertHeld(state.runId, guard);
     const current = await this.client.query(
       `SELECT version FROM ${this.stateTable} WHERE run_id = $1`,
       [state.runId],
@@ -454,6 +488,33 @@ export class PostgresRunStore implements RunStore {
       }
       throw error;
     }
+  }
+
+  /**
+   * SQL that lets a step be written only while the guard's holder has the run. `FOR SHARE` makes this
+   * write and another process taking the run wait for each other, so one of them sees the other.
+   */
+  private heldRun(params: unknown[], guard?: RunWriteGuard): { with: string; where: string } {
+    if (!guard) return { with: '', where: 'TRUE' };
+    params.push(guard.leaseHolder);
+    return {
+      with: `WITH held AS (
+        SELECT 1 FROM ${this.stateTable}
+        WHERE run_id = $1 AND state->>'leaseHolder' = $${params.length}
+        FOR SHARE
+      )`,
+      where: 'EXISTS (SELECT 1 FROM held)',
+    };
+  }
+
+  /** Explains a guarded write that changed nothing. */
+  private async assertHeld(runId: string, guard?: RunWriteGuard): Promise<void> {
+    if (!guard) return;
+    const { rows } = await this.client.query(
+      `SELECT state->>'leaseHolder' AS holder FROM ${this.stateTable} WHERE run_id = $1`,
+      [runId],
+    );
+    if (rows[0]?.holder !== guard.leaseHolder) throw new RunLeaseLostError(runId);
   }
 
   private async stepCount(runId: string): Promise<number> {

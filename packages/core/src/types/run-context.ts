@@ -1,8 +1,9 @@
+import type { SerialScope } from '../tools/effect/SerialGate.js';
 import type { Policy } from '../runtime/policies/toolPolicy.js';
 import type { LanguageModel, ModelMessage, TelemetryOptions } from 'ai';
 import type { Session } from './session.js';
 import type { OutputProcessor } from './processors.js';
-import type { RunState } from '../runtime/durable/types.js';
+import type { DecidedToolCall, ModelDecision, RunState } from '../runtime/durable/types.js';
 import type { RunStore } from '../runtime/durable/RunStore.js';
 import type { StreamPart } from './stream.js';
 import type { ValidationCapability } from '../capabilities/ValidationCapability.js';
@@ -43,6 +44,8 @@ export interface EffectToolExecutor {
     abortSignal?: AbortSignal;
     toolCtx?: ToolContext;
     def?: AnyTool;
+    /** An executor that runs tools one at a time must use it, or a tool that calls a tool hangs. */
+    serialScope?: SerialScope;
   }): Promise<unknown>;
   getTool?(name: string): AnyTool | undefined;
 }
@@ -110,6 +113,8 @@ export interface RunContext {
       toolCtx?: ToolContext;
       callsite?: string;
       index?: number;
+      /** The scope of the tool that makes this call. Kuralle sets it. */
+      callerScope?: SerialScope;
     },
   ): Promise<unknown>;
   approve(req: { title: string; description?: string }): Promise<{ approved: boolean; by?: string }>;
@@ -127,6 +132,20 @@ export interface RunContext {
   now(): Promise<number>;
   uuid(): Promise<string>;
   reserveCallsites(count: number): string[];
+  /** What the model decided at `step` of this turn, when an earlier attempt already asked it. */
+  recordedDecision(step: number): ModelDecision | undefined;
+  /**
+   * Saves the model's tool calls. A custom model loop must do this before it runs them, and look for
+   * a `recordedDecision` before it asks the model. Otherwise a turn that continues after a crash asks
+   * again, and a differently worded call repeats its effect.
+   */
+  recordDecision(
+    step: number,
+    decision: Pick<ModelDecision, 'messages' | 'text'> & {
+      calls: ReadonlyArray<Pick<DecidedToolCall, 'toolCallId' | 'toolName' | 'input'>>;
+    },
+    localTools?: Record<string, AnyTool>,
+  ): Promise<ModelDecision>;
   attachInterruptContinuation(messages: ModelMessage[]): Promise<void>;
   resumePendingInterrupt(def?: AnyTool): Promise<ResumedToolOutcome | undefined>;
 }

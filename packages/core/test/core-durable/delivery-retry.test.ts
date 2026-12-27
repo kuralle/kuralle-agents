@@ -79,13 +79,13 @@ describe('retry of an idempotency key', () => {
     expect(crashed.status).toBe('running');
     expect(crashed.pendingDelivery?.key).toBe(KEY);
 
-    // The model asks for the same tool again: the effect log must answer, not the tool.
-    const retry = startProcess(
-      disk,
-      [{ tools: [{ name: 'balance', input: {} }] }, { text: 'You owe 4200.' }],
-      async () => ({ due: 0, read: ++reads }),
-    );
+    // The model already asked for the balance, so it is only asked what comes next.
+    const retry = startProcess(disk, [{ text: 'You owe 4200.' }], async () => ({
+      due: 0,
+      read: ++reads,
+    }));
     expect((await retry.runtime.run(ASK)).text).toBe('You owe 4200.');
+    expect(retry.calls[0]?.prompt).toContain('"due":4200');
     expect(reads).toBe(1);
     expect(userMessages(await readRun(disk))).toHaveLength(1);
   });

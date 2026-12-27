@@ -169,7 +169,7 @@ const checkout = defineProcedure<{ items: string[]; address: string }>({
   actions: {
     place_order: {
       description: 'Place the order and send the payment link.',
-      requiresConfirmation: true, // The customer must reply after the last change.
+      requiresConfirmation: true, // The customer must agree to the current details.
       effect: 'non_idempotent_write',
       completesProcedure: true,
       execute: async ({ state }) => orders.create(state), // your code

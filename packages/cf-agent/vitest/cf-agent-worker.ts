@@ -13,6 +13,7 @@ import {
   type DeleteRunOptions,
   type RunFilter,
   type RunState,
+  type RunWriteGuard,
   type StepFinalizePatch,
   type StepRecord,
 } from '@kuralle-agents/core';
@@ -31,11 +32,17 @@ import type { LanguageModel } from 'ai';
 import { z } from 'zod';
 
 type RunStoreOp =
-  | { op: 'appendStep'; runId: string; record: StepRecord }
-  | { op: 'finalizeStep'; runId: string; key: string; patch: StepFinalizePatch }
+  | { op: 'appendStep'; runId: string; record: StepRecord; guard?: RunWriteGuard }
+  | {
+      op: 'finalizeStep';
+      runId: string;
+      key: string;
+      patch: StepFinalizePatch;
+      guard?: RunWriteGuard;
+    }
   | { op: 'getSteps'; runId: string }
   | { op: 'getRunState'; runId: string }
-  | { op: 'putRunState'; state: RunState }
+  | { op: 'putRunState'; state: RunState; guard?: RunWriteGuard }
   | { op: 'initRun'; state: RunState }
   | { op: 'pruneStepsBeforeEpoch'; runId: string; keepEpoch: number }
   | { op: 'reserveSteps'; runId: string; count: number }
@@ -81,17 +88,17 @@ async function dispatchRunStore(sql: ReturnType<typeof createSqlExecutor>, reque
   try {
     switch (body.op) {
       case 'appendStep':
-        await store.appendStep(body.runId, body.record);
+        await store.appendStep(body.runId, body.record, body.guard);
         return Response.json({ ok: true, result: null });
       case 'finalizeStep':
-        await store.finalizeStep(body.runId, body.key, body.patch);
+        await store.finalizeStep(body.runId, body.key, body.patch, body.guard);
         return Response.json({ ok: true, result: null });
       case 'getSteps':
         return Response.json({ ok: true, result: await store.getSteps(body.runId) });
       case 'getRunState':
         return Response.json({ ok: true, result: await store.getRunState(body.runId) });
       case 'putRunState':
-        await store.putRunState(body.state);
+        await store.putRunState(body.state, body.guard);
         return Response.json({ ok: true, result: body.state });
       case 'initRun':
         await store.initRun(body.state);

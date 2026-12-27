@@ -1,5 +1,6 @@
 import {
   LogConflictError,
+  RunLeaseLostError,
   RunNotFoundError,
   RunNotTerminalError,
   StepNotFoundError,
@@ -11,6 +12,7 @@ import {
   type RunRef,
   type RunState,
   type RunStore,
+  type RunWriteGuard,
   type SessionDurableRuns,
   type StepFinalizePatch,
   type StepRecord,
@@ -106,14 +108,16 @@ function tagged(parts: string[]): TemplateStringsArray {
 }
 
 export class SqlRunStore implements RunStore {
+  readonly guardsWrites = true;
   private initialized = false;
 
   constructor(private readonly sql: SqlExecutor) {
     this.ensureTables();
   }
 
-  async appendStep(runId: string, record: StepRecord): Promise<void> {
+  async appendStep(runId: string, record: StepRecord, guard?: RunWriteGuard): Promise<void> {
     this.ensureTables();
+    this.assertHeld(runId, guard);
     const params = this.stepParams(runId, record);
     try {
       this.insertStep(params);
@@ -148,8 +152,14 @@ export class SqlRunStore implements RunStore {
     }
   }
 
-  async finalizeStep(runId: string, key: string, patch: StepFinalizePatch): Promise<void> {
+  async finalizeStep(
+    runId: string,
+    key: string,
+    patch: StepFinalizePatch,
+    guard?: RunWriteGuard,
+  ): Promise<void> {
     this.ensureTables();
+    this.assertHeld(runId, guard);
     const chunks = ['UPDATE kuralle_run_steps SET status = '];
     const values: unknown[] = [patch.status];
     if ('result' in patch) {
@@ -195,8 +205,9 @@ export class SqlRunStore implements RunStore {
     return withVersion(parseJson<RunState>(row.state), asNumber(row.version));
   }
 
-  async putRunState(state: RunState): Promise<void> {
+  async putRunState(state: RunState, guard?: RunWriteGuard): Promise<void> {
     this.ensureTables();
+    this.assertHeld(state.runId, guard);
     const expected = attachedVersion(state);
     const persisted = stripVersion(state);
     persisted.updatedAt = Date.now();
@@ -386,6 +397,16 @@ export class SqlRunStore implements RunStore {
         await this.appendStep(persisted.runState.runId, step);
       }
     }
+  }
+
+  /** SQL calls are synchronous, so nothing runs between this check and the write that follows it. */
+  private assertHeld(runId: string, guard?: RunWriteGuard): void {
+    if (!guard) return;
+    const rows = this.sql<{ state: string }>`
+      SELECT state FROM kuralle_run_state WHERE run_id = ${runId}
+    `;
+    const holder = rows[0] && parseJson<RunState>(rows[0].state).leaseHolder;
+    if (holder !== guard.leaseHolder) throw new RunLeaseLostError(runId);
   }
 
   private ensureTables(): void {

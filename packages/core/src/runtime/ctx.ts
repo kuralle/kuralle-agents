@@ -15,23 +15,31 @@ import type { FileSystem } from '../types/filesystem.js';
 import type {
   FrozenToolOperation,
   InterruptRequest,
+  ModelDecision,
   RunState,
   SignalDelivery,
   StepKind,
   StepRecord,
 } from './durable/types.js';
 import type { RunStore } from './durable/RunStore.js';
-import { SuspendError } from './durable/RunStore.js';
+import { RunLeaseLostError, SuspendError } from './durable/RunStore.js';
 import {
   clockEffectKey,
   approvalEffectKey,
-  idempotencyKey,
+  decisionKey,
   logicalRunId,
+  nonReplayPrefix,
   pauseEffectKey,
+  stableEffectKey,
+  toolEffectKey,
   valueHash,
 } from './durable/idempotency.js';
 import { findStepByKey, recordSignalDelivery } from './durable/replay.js';
-import { ToolApprovalDeniedError } from '../tools/effect/errors.js';
+import { attachContinuation, findDecision, settleDecisions } from './durable/decisions.js';
+import { RecoverableToolError, ToolApprovalDeniedError } from '../tools/effect/errors.js';
+import type { SerialScope } from '../tools/effect/SerialGate.js';
+import { checkConfirmation, latestExchange, type ConfirmationCheck } from '../harness/confirmation.js';
+import { isControlFlowSignal, stopsTurn } from './controlFlowSignal.js';
 import { needsApprovalPolicy, type Policy } from './policies/toolPolicy.js';
 import type { StandardSchemaV1 } from '../types/standard-schema.js';
 import type { WakeOptions } from '../scheduler/index.js';
@@ -102,6 +110,7 @@ export interface CtxDeps {
   skillCatalog?: LiveSkillCatalog;
   telemetry?: TelemetryOptions;
   wake?: WakeOptions;
+  confirmationCheck?: ConfirmationCheck;
 }
 
 function publicInterrupt(request: InterruptRequest): HitlInterrupt {
@@ -145,6 +154,17 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
   };
 
   const emit = deps.emit ?? (() => {});
+
+  // Losing the run stops the turn, not the tool in flight: a cancelled call would be recorded as if
+  // it had no effect, and only its real outcome tells the new holder what happened.
+  const toolAbort = new AbortController();
+  const cancelTools = () => {
+    const reason: unknown = deps.abortSignal?.reason;
+    if (!(reason instanceof RunLeaseLostError)) toolAbort.abort(reason);
+  };
+  if (deps.abortSignal?.aborted) cancelTools();
+  else deps.abortSignal?.addEventListener('abort', cancelTools, { once: true });
+  const toolSignal = deps.bargeIn ?? (deps.abortSignal && toolAbort.signal);
 
   // Mutable holder: handoff reassigns runCtx.toolExecutor; ctx.tool must see the swap.
   const toolExecutorHolder = { executor: deps.toolExecutor };
@@ -248,24 +268,8 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
     }
   };
 
-  const appendPendingStep = async (
-    key: string,
-    kind: StepKind,
-    name: string,
-    index: number,
-    signalId?: string,
-  ): Promise<void> => {
-    const startedAt = Date.now();
-    const record: StepRecord = {
-      index,
-      key,
-      kind,
-      name,
-      signalId,
-      status: 'running',
-      startedAt,
-      epoch: deps.runState.runEpoch ?? 0,
-    };
+  const appendAt = async (index: number, step: Omit<StepRecord, 'index'>): Promise<void> => {
+    const record: StepRecord = { ...step, index, epoch: deps.runState.runEpoch ?? 0 };
     await deps.runStore.appendStep(deps.runState.runId, record);
     const localIdx = steps.findIndex((step) => step.index === index);
     if (localIdx >= 0) {
@@ -278,8 +282,8 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
           kind: 'tool',
           name: '__reserve',
           status: 'running',
-          startedAt,
-          epoch: deps.runState.runEpoch ?? 0,
+          startedAt: record.startedAt,
+          epoch: record.epoch,
         });
       }
       if (steps.length === index) {
@@ -288,6 +292,16 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
         steps[index] = record;
       }
     }
+  };
+
+  /** Appends at the reserved `index`, or takes the next free one. */
+  const appendStep = async (step: Omit<StepRecord, 'index'>, index?: number): Promise<void> => {
+    if (index !== undefined) return appendAt(index, step);
+    if (deps.runStore.reserveSteps) {
+      return appendAt((await deps.runStore.reserveSteps(deps.runState.runId, 1))[0]!, step);
+    }
+    // Stores without an atomic reservation take the next index, one append at a time.
+    return serializePendingAppend(() => appendAt(steps.length, step));
   };
 
   const replayOrExecute = async (
@@ -300,7 +314,10 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
     const hit = findStepByKey(steps, key);
     if (hit) {
       if (hit.status === 'error' || hit.error) {
-        throw Object.assign(new Error(hit.error!.message), { name: hit.error!.name });
+        const { name: errorName, message } = hit.error!;
+        // The model may correct this one, so it must not come back as a malfunction.
+        if (errorName === 'RecoverableToolError') throw new RecoverableToolError(message);
+        throw Object.assign(new Error(message), { name: errorName });
       }
       if (isFinishedStep(hit)) {
         return hit.result;
@@ -311,28 +328,17 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
     if (isRetry && kind === 'tool' && options?.retryPending !== true) {
       throw new UncertainEffectError(name, key);
     }
-    const stepIndex = hit?.index ?? options?.index;
 
-    if (!isRetry) {
-      const append = async () => {
-        let index = stepIndex;
-        if (index === undefined) {
-          if (deps.runStore.reserveSteps) {
-            index = (await deps.runStore.reserveSteps(deps.runState.runId, 1))[0];
-          } else {
-            // ctx.tool owns ordinal assignment: use the store's atomic reservation when available,
-            // and serialize legacy stores that do not expose reserveSteps within this context.
-            index = steps.length;
-          }
-        }
-        await appendPendingStep(key, kind, name, index);
-      };
-
-      if (stepIndex === undefined && !deps.runStore.reserveSteps) {
-        await serializePendingAppend(append);
-      } else {
-        await append();
-      }
+    if (hit?.status === 'paused') {
+      // The tool stopped at a decision it asked for inside `execute`. It runs again from the start,
+      // and the calls it had finished answer from the journal.
+      await deps.runStore.finalizeStep(deps.runState.runId, key, { status: 'running' });
+      updateLocalStep(key, { status: 'running' });
+    } else if (!isRetry) {
+      await appendStep(
+        { key, kind, name, status: 'running', startedAt: Date.now() },
+        hit?.index ?? options?.index,
+      );
     }
 
     let result: unknown;
@@ -342,6 +348,15 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
     } catch (error) {
       failure = error instanceof Error ? error : new Error(String(error));
     }
+    if (isControlFlowSignal(failure)) {
+      // A call inside the tool waits for a decision. The tool runs again after it.
+      await deps.runStore.finalizeStep(deps.runState.runId, key, { status: 'paused' });
+      updateLocalStep(key, { status: 'paused' });
+      throw failure;
+    }
+    // Another process has the run, or a call inside has an unknown outcome. What the tool itself did
+    // before that is unknown too, so its step stays `running` and must not run again by itself.
+    if (stopsTurn(failure)) throw failure;
     const finishedAt = Date.now();
     const patch = failure
       ? { status: 'error' as const, error: { name: failure.name, message: failure.message }, finishedAt }
@@ -354,6 +369,8 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
         await deps.runStore.putRunState(deps.runState);
       }
     } catch (error) {
+      // The outcome is recorded by now. Only the run belongs to someone else.
+      if (error instanceof RunLeaseLostError) throw error;
       if (kind === 'tool') throw new UncertainEffectError(name, key, error);
       throw error;
     }
@@ -362,6 +379,11 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
   };
 
   const effectRunId = () => logicalRunId(deps.runState.runId, deps.runState.runEpoch);
+
+  const countDecision = (ordinal: number): void => {
+    const { made = 0, settled = 0 } = deps.runState.modelDecisions ?? {};
+    deps.runState.modelDecisions = { made: Math.max(made, ordinal + 1), settled };
+  };
 
   let resumedToolOutcome: import('../types/run-context.js').ResumedToolOutcome | undefined;
 
@@ -469,7 +491,8 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
       ...(options.operation ? { operation: options.operation } : {}),
     };
 
-    if (deps.signalDelivery) {
+    // A delivery answers one request. A turn that continues after it can ask for another decision.
+    if (deps.signalDelivery?.requestId === request.requestId) {
       await recordSignalDelivery(
         deps.runStore,
         deps.runState,
@@ -514,16 +537,48 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
     }) as Promise<T>;
   };
 
-  const toolContext = (effectKey: string, overrides?: ToolContext): ToolContext => ({
+  const readClock = async (
+    kind: 'now' | 'uuid',
+    callsite: string,
+    read: () => number | string,
+  ): Promise<unknown> =>
+    replayOrExecute(clockEffectKey(effectRunId(), callsite, kind), kind, kind, async () => read());
+
+  /**
+   * What a tool calls from `execute` is numbered within that tool. A number shared by the whole
+   * turn would shift when the tool, or one before it, answers from the journal without running.
+   */
+  const nestedEffects = (
+    effectKey: string,
+    callerScope: SerialScope,
+  ): Pick<ToolContext, 'tool' | 'now' | 'uuid'> => {
+    const scope = stableEffectKey(effectKey);
+    let ordinal = 0;
+    const nextCallsite = () => `${scope}/${ordinal++}`;
+    return {
+      tool: (name, args, options) =>
+        context.tool(name, args, {
+          ...options,
+          callsite: options?.callsite ?? nextCallsite(),
+          callerScope,
+        }),
+      now: () => readClock('now', nextCallsite(), clock.now) as Promise<number>,
+      uuid: () => readClock('uuid', nextCallsite(), clock.uuid) as Promise<string>,
+    };
+  };
+
+  const toolContext = (
+    effectKey: string,
+    serialScope: SerialScope,
+    overrides?: ToolContext,
+  ): ToolContext => ({
     session: deps.session,
     runState: deps.runState,
-    tool: context.tool,
-    now: context.now,
-    uuid: context.uuid,
+    ...nestedEffects(effectKey, serialScope),
     emit: context.emit,
     fs: context.fs,
     getSkill: context.getSkill,
-    abortSignal: deps.bargeIn ?? deps.abortSignal,
+    abortSignal: toolSignal,
     wake: deps.wake,
     ...overrides,
     effectKey,
@@ -594,23 +649,46 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
       const def = options?.def ?? toolExecutorHolder.executor.getTool?.(name);
       const callsite = options?.callsite ?? consumeCallsite();
       const logicalId = effectRunId();
-      const baseEffectKey =
-        def?.idempotencyKey != null
-          ? def.idempotencyKey(args)
-          : idempotencyKey(logicalId, callsite, { name, args });
-      if (def?.replay === false) {
-        const pending = steps.find(s => s.status === 'running' && s.key.startsWith(`${baseEffectKey}:nonreplay:`));
-        if (pending) throw new UncertainEffectError(name, pending.key);
-      }
       const imperative = options?.toolCallId === undefined;
       const toolCallId = options?.toolCallId ?? globalThis.crypto.randomUUID();
-      const effectKey =
-        def?.replay === false
-          ? `${baseEffectKey}:nonreplay:${toolCallId}`
-          : baseEffectKey;
+      let effectKey = toolEffectKey(logicalId, callsite, name, args, def);
+      if (def?.replay === false) {
+        const prefix = nonReplayPrefix(effectKey);
+        const pending = steps.find((s) => s.status === 'running' && s.key.startsWith(prefix));
+        if (pending) throw new UncertainEffectError(name, pending.key);
+        effectKey = `${prefix}${toolCallId}`;
+        // A replayed decision repeats its call id, and this tool must run again.
+        const ran = findStepByKey(steps, effectKey);
+        if (ran && ran.status !== 'paused') {
+          effectKey = `${prefix}${globalThis.crypto.randomUUID()}`;
+        }
+      }
       const verdict = await policyHolder.policy.decide({ toolName: name, args, def });
       if (verdict.kind === 'deny') {
         throw new ToolApprovalDeniedError(name, 'policy', verdict.reason);
+      }
+      // Before the approval, so that nobody is asked to approve a call that may not run. A call that
+      // already started passed this check, and its answer must not change when it runs again.
+      if (def?.guard && !findStepByKey(steps, effectKey)) {
+        const refusal = await def.guard(args, {
+          effectKey,
+          state: deps.runState.state,
+          userAgrees: async (action) => {
+            const exchange = latestExchange(deps.runState.messages);
+            if (!exchange) return false;
+            return (deps.confirmationCheck ?? checkConfirmation)({
+              ...exchange,
+              ...action,
+              model: context.controlModel,
+              ctx: context,
+            });
+          },
+        });
+        if (refusal !== undefined) {
+          return replayOrExecute(effectKey, 'tool', name, async () => refusal, { index: options?.index });
+        }
+        deps.runState.updatedAt = Date.now();
+        await deps.runStore.putRunState(deps.runState);
       }
       if (verdict.kind === 'ask') {
         const approvalKey = approvalEffectKey(logicalId, effectKey, name, args);
@@ -645,15 +723,17 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
           payload: { toolName: name, args, toolCallId, imperative: true },
         });
       }
+      const serialScope: SerialScope = { gate: options?.callerScope?.gate };
       const executeTool = () =>
         toolExecutorHolder.executor.execute({
           name,
           args,
           session: deps.session,
           toolCallId,
-          abortSignal: deps.bargeIn ?? deps.abortSignal,
+          abortSignal: toolSignal,
           def: options?.def,
-          toolCtx: toolContext(effectKey, options?.toolCtx),
+          toolCtx: toolContext(effectKey, serialScope, options?.toolCtx),
+          serialScope,
         });
 
       const finishImperative = async (result: unknown) => {
@@ -684,10 +764,47 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
       }>;
     },
     signal,
+    recordedDecision: (step) => {
+      const ordinal = (deps.runState.modelDecisions?.settled ?? 0) + step;
+      const decision = findDecision(deps.runState, steps, ordinal);
+      if (decision) countDecision(ordinal);
+      return decision;
+    },
+    recordDecision: async (step, { calls, messages, text }, localTools) => {
+      const ordinal = (deps.runState.modelDecisions?.settled ?? 0) + step;
+      const logicalId = effectRunId();
+      const decision: ModelDecision = {
+        messages,
+        text,
+        calls: calls.map(({ toolCallId, toolName, input }, index) => {
+          const callsite = `model:${ordinal}:${index}`;
+          const def = localTools?.[toolName] ?? toolExecutorHolder.executor.getTool?.(toolName);
+          let effectKey: string | undefined;
+          try {
+            effectKey = toolEffectKey(logicalId, callsite, toolName, input, def);
+          } catch {
+            // The tool's `idempotencyKey` threw. The call fails the same way when it is made.
+          }
+          return { toolCallId, toolName, input, callsite, effectKey };
+        }),
+      };
+      countDecision(ordinal);
+      const now = Date.now();
+      await appendStep({
+        key: decisionKey(logicalId, ordinal),
+        kind: 'model',
+        name: 'model',
+        status: 'finished',
+        result: decision,
+        startedAt: now,
+        finishedAt: now,
+      });
+      return decision;
+    },
     attachInterruptContinuation: async (messages) => {
       const waitingFor = deps.runState.waitingFor;
       if (!waitingFor?.operation || waitingFor.operation.source !== 'model') return;
-      waitingFor.continuation = [...messages];
+      attachContinuation(deps.runState, steps, messages);
       deps.runState.updatedAt = Date.now();
       await deps.runStore.putRunState(deps.runState);
     },
@@ -751,15 +868,17 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
             ...(operation.source === 'action' ? { imperative: true } : {}),
           },
         });
+        const serialScope: SerialScope = {};
         const execute = () =>
           toolExecutorHolder.executor.execute({
             name: operation.toolName,
             args: operation.args,
             session: deps.session,
             toolCallId: operation.toolCallId,
-            abortSignal: deps.bargeIn ?? deps.abortSignal,
+            abortSignal: toolSignal,
             def,
-            toolCtx: toolContext(operation.effectKey),
+            toolCtx: toolContext(operation.effectKey, serialScope),
+            serialScope,
           });
         try {
           result = await replayOrExecute(
@@ -779,6 +898,12 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
             executedAt: new Date().toISOString(),
           });
         } catch (error) {
+          if (isControlFlowSignal(error)) {
+            // The approved call needs another decision first. It continues after that one.
+            deps.runState.waitingFor!.resumes = request;
+            await deps.runStore.putRunState(deps.runState);
+            throw error;
+          }
           appendConversationAudit(deps.session, auditContext(deps), {
             type: 'interrupt-executed',
             requestId: request.requestId,
@@ -787,7 +912,8 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
             errorMessage: error instanceof Error ? error.message : String(error),
             executedAt: new Date().toISOString(),
           });
-          if (operation.source === 'action' || error instanceof UncertainEffectError) throw error;
+          if (stopsTurn(error)) throw error;
+          // A tool that made this call reads the saved error when it runs again.
           failed = true;
           result = toolErrorResult(error);
         }
@@ -806,14 +932,15 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
       if (request.continuation?.length) {
         deps.runState.messages = [...deps.runState.messages, ...request.continuation];
       }
-      if (operation.source === 'model') {
+      if (operation.source === 'model' || request.transcriptCallId) {
+        settleDecisions(deps.runState);
         deps.runState.messages = [
           ...deps.runState.messages,
           toolResultMessage(
             {
               toolName: operation.toolName,
               input: operation.args,
-              toolCallId: operation.toolCallId,
+              toolCallId: request.transcriptCallId ?? operation.toolCallId,
             },
             result,
             context.limits?.maxToolResultTokens,
@@ -830,21 +957,13 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
       }
       // The operation has now run (or been denied). The request is finished, so release
       // it — `recordSignalDelivery` deliberately left it set to survive a crash here.
-      deps.runState.waitingFor = undefined;
+      deps.runState.waitingFor = request.resumes;
       deps.runState.updatedAt = Date.now();
       await deps.runStore.putRunState(deps.runState);
-      return resumedToolOutcome;
+      return request.resumes ? context.resumePendingInterrupt(def) : resumedToolOutcome;
     },
-    now: async () => {
-      const callsite = consumeCallsite();
-      const key = clockEffectKey(effectRunId(), callsite, 'now');
-      return replayOrExecute(key, 'now', 'now', async () => clock.now()) as Promise<number>;
-    },
-    uuid: async () => {
-      const callsite = consumeCallsite();
-      const key = clockEffectKey(effectRunId(), callsite, 'uuid');
-      return replayOrExecute(key, 'uuid', 'uuid', async () => clock.uuid()) as Promise<string>;
-    },
+    now: () => readClock('now', consumeCallsite(), clock.now) as Promise<number>,
+    uuid: () => readClock('uuid', consumeCallsite(), clock.uuid) as Promise<string>,
   };
   return context;
 }
