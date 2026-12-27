@@ -139,6 +139,26 @@ The public native endpoint is `/agents/support-agent/{instance}`. One instance n
 
 Procedures, tools, routing, and persistent [`SqlFileSystem`](/guides/workspace/#on-cloudflare-a-persistent-workspace-inside-a-cf-agent) work through this same `KuralleAgent` runtime.
 
+### Run a turn from outside the chat
+
+`getRuntime()` returns the runtime that answers the chat. Use it when a message arrives another way, such as a phone call or a webhook:
+
+```typescript
+export class SupportAgent extends KuralleAgent<Env> {
+  // getAgents() and getDefaultAgentId() as above
+
+  async answer(input: string) {
+    const runtime = await this.getRuntime();
+    const { text } = await runtime.run({ sessionId: this.getDurableObjectId(), input });
+    return text;
+  }
+}
+```
+
+The turn shares the chat's history, tools, and turn lock, so a call and a chat never answer at the same time. Do not build a second runtime on the same storage, because it does not share that lock. Ask for the runtime again before each turn: a new deployment replaces it.
+
+The model sees these turns, but they are not added to the message list that chat clients show. For a voice agent on Workers, see [Syrinx](https://github.com/kuralle/syrinx).
+
 ### Use your own Durable Object
 
 Use `createDurableRuntime` when your Durable Object already handles routing and connections, and you only need the Kuralle runtime on its SQLite storage:
@@ -376,6 +396,22 @@ await awaitStoresReady(sessionStore, runStore);
 Replicas can start at the same time. With a `pg.Pool`, each store creates its tables in one transaction under an advisory lock, so the others wait. With a single `pg.Client`, a store that loses the race tries again.
 
 If your database role cannot create tables, set `autoMigrate: false` and create them in your own migration.
+
+## Write your own adapter
+
+An adapter connects a Kuralle runtime to something else, such as a web server, a messaging channel, or a voice engine. Type it with the `Runtime` methods it calls:
+
+```typescript
+import type { Runtime } from '@kuralle-agents/core';
+
+export function connect(runtime: Pick<Runtime, 'run' | 'getRunStore' | 'correctTurn'>) {
+  // ...
+}
+```
+
+TypeScript then reports a changed method when you upgrade, and a test can pass an object with only those methods.
+
+Adapters can rely on `run`, `stream`, `getSession`, `getSessionStore`, `getRunStore`, `getRun`, `getConversationLength`, `correctTurn`, `appendHistory`, `deleteSession`, `abortSession`, and `replayAuditLog`. A change that breaks one of them is listed under "Upgrading" in the changelog. Other methods of `Runtime` can change in any release.
 
 ## Production references
 

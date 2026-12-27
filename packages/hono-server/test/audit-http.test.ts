@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'bun:test';
-import type { ConversationAuditEntry, RuntimeLike } from '@kuralle-agents/core';
-import { createMockRuntime } from '@kuralle-agents/core/testing';
+import type { ConversationAuditEntry } from '@kuralle-agents/core';
+import { createMockRuntime, type MockRuntime } from '@kuralle-agents/core/testing';
 import { createKuralleChatRouter } from '../src/index.ts';
 
 describe('audit HTTP endpoint', () => {
   it('GET /api/sessions/:id/audit returns replayed entries with parsed filters', async () => {
     const calls: unknown[] = [];
-    const runtime: RuntimeLike = {
+    const runtime: MockRuntime = {
       ...createMockRuntime([]),
       replayAuditLog: async (sessionId: string, opts: unknown) => {
         calls.push({ sessionId, opts });
@@ -32,7 +32,7 @@ describe('audit HTTP endpoint', () => {
   });
 
   it('GET /api/sessions/:id/audit rejects invalid dates', async () => {
-    const runtime: RuntimeLike = {
+    const runtime: MockRuntime = {
       ...createMockRuntime([]),
       replayAuditLog: async () => [],
     };

@@ -73,6 +73,41 @@ The values a [Guarded Procedure](./procedures.md) collects belong to the convers
 
 To keep the run and journal in their own tables, set `runStore` on `createRuntime`, for example to `PostgresRunStore`. See [Durable Execution](./durable-execution.md#choose-storage-and-route-sessions).
 
+## When the user got less than the agent wrote
+
+Kuralle saves the whole reply. Sometimes the user gets only part of it: a caller speaks over the agent, or a person closes the chat halfway. Without a correction, the model then believes it said things that nobody heard. Name the turn when you start it, and tell the runtime what arrived:
+
+```typescript
+await runtime.run({ sessionId, input, turnId: 'turn-7' });
+
+await runtime.correctTurn(sessionId, 'turn-7', {
+  received: ['We open at nine'],
+  cutShort: true,
+});
+```
+
+| Field | Meaning |
+|---|---|
+| `received` | What the assistant said since the turn opened, one entry per message. Include lines that your application said itself. Use `[]` when nothing arrived. |
+| `cutShort` | The reply stopped before its end. |
+| `withdrawInput` | The user took their message back, for example because it was only the start of a longer one. An action that this message confirmed, and that still waits for approval, no longer runs. |
+
+- Finished tool calls stay in the conversation, so the agent does not repeat them.
+- With `cutShort`, or when nothing arrived, a read-back in that reply does not count. An action with [`requiresConfirmation`](./procedures.md#require-confirmation) then needs a new one.
+- Call it when the turn is over. If the turn is still closing, the call waits for it.
+- Only the newest turn can be corrected. The result is `false`, and nothing changes, when another turn followed or when this one never started.
+- You can repeat the call, and the last words win. A read-back that you once reported as cut short stays uncounted, so the agent reads it back again.
+
+To add messages that were exchanged outside a turn, such as a greeting that your application spoke, use `appendHistory`. It does not run the model:
+
+```typescript
+await runtime.appendHistory(sessionId, [
+  { role: 'assistant', content: 'Hello, you have reached the clinic.' },
+]);
+```
+
+Pass a `turnId` as the third argument if you may need to correct these messages later. The conversation must exist for both methods; otherwise they throw `RunNotFoundError`. To start a conversation with a history, pass `seedMessages` to `runtime.run`.
+
 ## Custom stores
 
 The `SessionStore` interface is exported from `@kuralle-agents/core`. Implement it to back sessions with any storage system:

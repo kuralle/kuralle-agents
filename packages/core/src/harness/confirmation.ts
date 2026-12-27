@@ -23,7 +23,10 @@ export type ConfirmationCheck = (request: ConfirmationRequest) => Promise<boolea
 
 const verdictSchema = z.object({
   // Written before the verdict, so that a "yes" to something else is noticed.
-  meaning: z.string().describe('What the reply says yes or no to, in one short English sentence.'),
+  literal: z.string().describe('The reply in English, word for word. Add nothing it does not say.'),
+  besidesYes: z
+    .string()
+    .describe('What the words other than "yes" or "ok" do, for example "says who they are", or "none".'),
   verdict: z.enum(['agrees', 'does_not_agree', 'unclear']),
 });
 

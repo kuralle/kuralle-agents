@@ -4,9 +4,8 @@ import type { StreamPart, TurnHandle } from '../types/stream.js';
 import type { TurnResult } from '../types/channel.js';
 import type { Session } from '../types/session.js';
 import type { SessionStore } from '../session/SessionStore.js';
-import type { RunOptions } from '../runtime/Runtime.js';
+import type { RunOptions, Runtime } from '../runtime/Runtime.js';
 import type { UserInputContent } from '../runtime/userInput.js';
-import type { RuntimeLike } from '../runtime/RuntimeLike.js';
 
 export interface MockRuntimeRunCall {
   sessionId?: string;
@@ -76,10 +75,23 @@ function isAsyncIterable(
   return Symbol.asyncIterator in value;
 }
 
+/** The methods of `Runtime` that a server or a messaging channel calls. */
+export type MockRuntime = Pick<
+  Runtime,
+  | 'run'
+  | 'stream'
+  | 'getSession'
+  | 'getSessionStore'
+  | 'getConversationLength'
+  | 'deleteSession'
+  | 'abortSession'
+  | 'replayAuditLog'
+>;
+
 export function createMockRuntime(
   parts: MockRuntimeEvents,
   options: CreateMockRuntimeOptions = {},
-): RuntimeLike {
+): MockRuntime {
   const sessions = options.sessions ?? new Map<string, Session>();
 
   const run = (opts: RunOptions): TurnHandle => {

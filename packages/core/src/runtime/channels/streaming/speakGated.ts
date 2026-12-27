@@ -64,7 +64,7 @@ export async function speakGated(args: {
       throw err instanceof Error ? err : new Error(message);
     }
     const decision = await runGate(full, true);
-    emitTextMessage(ctx.emit, decision.text, turnId);
+    emitTextMessage(ctx.emit, decision.text, { id: turnId });
     return {
       text: decision.text,
       control: decision.control,

@@ -1,25 +1,35 @@
 # Changelog
 
-## Unreleased — No charge without a reply, no second refund after a crash
+## 0.31.0 — No charge without a reply, no second refund after a crash
 
-Fixes faults that could move money when it should not. Most agents need no code changes. Check the notes below if you use `requiresConfirmation`, a custom run store, a custom tool executor, or a custom model loop. Upgrade every Kuralle package together.
+Fixes faults that could move money when it should not, and lets a voice or messaging host record what the user really received. Most agents need no code changes. Check the notes below if you use `requiresConfirmation`, a custom run store, a custom tool executor, a custom model loop, or your own adapter. Upgrade every Kuralle package together.
 
 ### Upgrading
 
 - **`requiresConfirmation` now reads the reply:** the agent's `controlModel` (or `model`) decides whether the user agreed. This adds one short model call when such an action is called. Tests with a scripted model must pass `confirmationCheck` to `createRuntime`.
 - **Turns open during the upgrade:** if a process stopped in the middle of a turn on an older version, and a tool of that turn already ran, continuing it now throws `UncertainEffectError`. The older version did not save what the model asked for, so Kuralle cannot match the calls. A new message from the user works as before.
-- **Custom `RunStore`:** honor the new `guard` argument and set `guardsWrites = true`. Without it the store still works, but the lease check and the write are not atomic. `runRunStoreContract` now requires it. If `putRunState` does not reject stale writes, also implement `transferLease`.
+- **Custom `RunStore`:** honor the new `guard` argument and set `guardsWrites = true`. Without it the store still works, but the lease check and the write are not atomic. `putRunState` and `initRun` must now throw `StaleWriteError` when the run was saved since it was read; the version is in `RunState.version`. `runRunStoreContract` tests both.
 - **Custom tool executor:** if it runs tools one at a time, use the new `serialScope` argument, or a tool that calls another tool can hang.
 - **Custom `ModelTurnLoop`:** use `ctx.recordedDecision` and `ctx.recordDecision`, or a turn that continues after a crash still asks the model again.
+- **`RuntimeLike` and `OpenAICompatRuntime`** are removed. Use `Runtime`, or `Pick<Runtime, 'run' | 'getSession'>` with the methods you call. The Hono, messaging, and Cloudflare options now ask only for the methods they use, so a test double needs only those.
+- **Context overflow:** `recoverFromContextOverflow` and `OverflowRecoveryResult` are removed, and the `context-overflow-recovered` part no longer has `strippedCount`. Recovery no longer removes messages, so there is nothing to count or replace.
+- **`KuralleAgent.getDurableObjectId()`** is now public. If you override it, make the override public.
 
 ### Added
 
 - **`confirmationCheck`** on `createRuntime` replaces the check that decides whether a reply confirms an action. `checkConfirmation` is the default. See [Procedures](https://agents.kuralle.com/guides/procedures/#require-confirmation).
 - **`RunLeaseLostError`:** a process that lost its run to another one can no longer start a tool, save the run, or send a reply. Its turn rejects with this error. See [Durable Execution](https://agents.kuralle.com/guides/durable-execution/#when-another-process-takes-over-a-run).
+- **`runtime.correctTurn`** and **`RunOptions.turnId`** replace the reply of a turn with what the user really received, for example when a caller speaks over the agent. A read-back that was cut short no longer counts for `requiresConfirmation`. See [Sessions & State](https://agents.kuralle.com/guides/sessions/#when-the-user-got-less-than-the-agent-wrote).
+- **`runtime.appendHistory`** adds messages that were exchanged outside a turn, without running the model.
+- **`KuralleAgent.getRuntime()`** returns the runtime that answers the chat, so a call or a webhook can share its history, tools, and turn lock. See [Deployment](https://agents.kuralle.com/guides/deployment/#run-a-turn-from-outside-the-chat).
+- **Interim text is marked:** the `text-start` part of a tool's `interim` line has `interim: { toolName }`, so you can tell it from the reply ([#4](https://github.com/kuralle/kuralle-agents/issues/4)).
+- **A documented surface for adapters:** the docs list the `Runtime` methods that adapters may depend on ([#5](https://github.com/kuralle/kuralle-agents/issues/5)). See [Deployment](https://agents.kuralle.com/guides/deployment/#write-your-own-adapter).
+- **`deployment`** on `createRuntime` records the version of your agents in the trace of every run.
 - **Outcomes you record are shown to the model:** after you settle an `UncertainEffectError` with `finalizeStep`, the model reads the outcome as the result of its call. You no longer need `callerInstructions` for this.
 
 ### Fixed
 
+- **Two messages at the same moment:** when two processes received a message for one session, the default store kept only one of them, and the tool calls of both turns got mixed. Both messages now stay, as with the Postgres and Cloudflare stores. Those two stores had the same fault for the first messages of a new session.
 - **Confirmation without a reply:** a scheduled wake, or `runtime.run({ sessionId })` without input, counted as a user turn, so an action with `requiresConfirmation` could run although the customer never answered. Only a message from the user counts now.
 - **Unrelated reply taken as confirmation:** any message unlocked an action with `requiresConfirmation`, so a question could be followed by a charge, and an old "yes" still counted in a later turn. The reply must now agree to the action, and it counts only until the agent answers it.
 - **Approval before confirmation:** an action with both `requiresConfirmation` and `needsApproval` asked a person to approve a call that was not confirmed, or whose fields were missing. Approval now comes last.
@@ -28,6 +38,9 @@ Fixes faults that could move money when it should not. Most agents need no code 
 - **Takeover while a tool starts:** a process that took over a run could miss a tool that the old process started at that moment, and run it again.
 - **Repeated effect after a crash:** a continued turn asked the model again and matched its calls by position and arguments. If the model worded an argument differently, or the turn had handed off or called a tool from a tool, a finished refund or payment ran a second time. The model's calls are now saved before they run, and a continued turn follows them.
 - **Forgotten effects:** a new message after a turn that crashed, failed, or was cancelled did not show the model what that turn had done, so it could do it again. The calls and their results are now in the conversation.
+- **Lost tool results on context overflow:** when a prompt was too long, recovery removed every message after the user's last one, including finished tool calls and their results. A second agent could then repeat a refund, and a scheduled wake lost the reply before it. Recovery now only summarizes.
+- **Traces of recovered runs on Cloudflare:** a run finished by the sweeper did not record its deployment.
+- **`getRunState` for an unknown session** threw with the default store. It now returns `null`, like the other stores.
 - **Uncertain calls during a sweep:** a sweep could continue past a call whose outcome is unknown if the model did not ask for it again. It now throws `UncertainEffectError`, as a redelivery does.
 - **Approval inside a tool:** when a tool called another tool that needs approval, the model was told the call had failed after the approval was given. The outer tool now finishes. If the approved call fails, the outer tool receives the error and can handle it.
 - **Several approvals in one turn:** a turn that continued after an approval failed if it needed another one. It now pauses again.

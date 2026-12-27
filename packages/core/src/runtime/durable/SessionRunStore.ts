@@ -1,6 +1,6 @@
 import type { Session } from '../../types/session.js';
 import { commitSessionMutation, mutateSessionWithRetry } from '../../session/utils.js';
-import type { SessionStore } from '../../session/SessionStore.js';
+import { StaleWriteError, type SessionStore } from '../../session/SessionStore.js';
 import type { RunState, StepRecord, PersistedRun, SessionDurableRuns, RunFilter, RunRef } from './types.js';
 import { assertRunLease, holdsRunLease } from './runLease.js';
 import { DURABLE_RUNS_KEY, readSessionDurableRuns, runMatchesFilter, toRunRef } from './types.js';
@@ -36,10 +36,22 @@ function getPersistedRun(session: Session, runId: string): PersistedRun | undefi
   return readRuns(session)[runId];
 }
 
+/**
+ * The copy of `state` to save, one version on. Two processes that read the same run cannot both
+ * write it: the second one has an old version, and its write throws.
+ */
+function nextVersion(state: RunState, saved: RunState | undefined): RunState {
+  const expected = state.version ?? 0;
+  const actual = saved?.version ?? 0;
+  if (expected !== actual) throw new StaleWriteError(state.runId, expected, actual);
+  return cloneSession({ ...state, version: actual + 1 });
+}
+
 export class SessionRunStore implements RunStore {
   readonly guardsWrites = true;
   // Never serve reads from this snapshot. Only a successful CAS can validate it.
   private committed?: Session;
+  private lastSave: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly sessionStore: SessionStore,
@@ -170,43 +182,55 @@ export class SessionRunStore implements RunStore {
   }
 
   async getRunState(runId: string): Promise<RunState | null> {
-    const session = await this.requireSession();
+    const session = await this.sessionStore.get(this.sessionId);
+    if (!session) return null;
     const persisted = getPersistedRun(session, runId);
     if (!persisted?.runState) return null;
     return cloneSession(persisted.runState);
   }
 
   /** Publish the run, transcript and pending input in the same session CAS. */
-  openTurn(
+  async openTurn(
     state: RunState,
     mirror: (session: Session) => void,
     prune: boolean,
     guard?: RunWriteGuard,
   ): Promise<Session> {
-    return mutateSessionWithRetry(this.sessionStore, this.sessionId, (session) => {
+    let version: number | undefined;
+    const session = await mutateSessionWithRetry(this.sessionStore, this.sessionId, (session) => {
       const runs = readRuns(session);
-      assertRunLease(state.runId, runs[state.runId]?.runState, guard);
+      const existing = runs[state.runId];
+      assertRunLease(state.runId, existing?.runState, guard);
+      const runState = nextVersion(state, existing?.runState);
+      version = runState.version;
       mirror(session);
-      const steps = runs[state.runId]?.steps ?? [];
-      runs[state.runId] = {
-        runState: cloneSession(state),
-        steps: prune ? retainedSteps(steps, state.runEpoch!) : steps,
-      };
+      const steps = existing?.steps ?? [];
+      runs[state.runId] = { runState, steps: prune ? retainedSteps(steps, state.runEpoch!) : steps };
       writeRuns(session, runs);
     });
+    state.version = version;
+    return session;
   }
 
-  async putRunState(state: RunState, guard?: RunWriteGuard): Promise<void> {
+  putRunState(state: RunState, guard?: RunWriteGuard): Promise<void> {
+    // Tools that run in parallel save the same `state`. Each save needs the version of the one before.
+    const saved = this.lastSave.then(() => this.saveRunState(state, guard));
+    this.lastSave = saved.catch(() => undefined);
+    return saved;
+  }
+
+  private async saveRunState(state: RunState, guard?: RunWriteGuard): Promise<void> {
+    let version: number | undefined;
     await this.mutateSession((session) => {
       const runs = readRuns(session);
       const existing = runs[state.runId];
       assertRunLease(state.runId, existing?.runState, guard);
-      runs[state.runId] = {
-        runState: cloneSession({ ...state, updatedAt: Date.now() }),
-        steps: existing?.steps ?? [],
-      };
+      const runState = nextVersion({ ...state, updatedAt: Date.now() }, existing?.runState);
+      version = runState.version;
+      runs[state.runId] = { runState, steps: existing?.steps ?? [] };
       writeRuns(session, runs);
     });
+    state.version = version;
   }
 
   renewLease(runId: string, holder: string, leaseExpiresAt: number): Promise<boolean> {
@@ -246,12 +270,11 @@ export class SessionRunStore implements RunStore {
   async initRun(state: RunState): Promise<void> {
     await this.mutateSession((session) => {
       const runs = readRuns(session);
-      runs[state.runId] = {
-        runState: cloneSession(state),
-        steps: [],
-      };
+      const runState = nextVersion({ ...state, version: undefined }, runs[state.runId]?.runState);
+      runs[state.runId] = { runState, steps: [] };
       writeRuns(session, runs);
     });
+    state.version = 1;
   }
 
   async pruneStepsBeforeEpoch(runId: string, keepEpoch: number): Promise<void> {

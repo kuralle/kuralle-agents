@@ -104,7 +104,6 @@ export abstract class KuralleAgent<
   private warmRunStore: SqlRunStore | null = null;
   private warmEffectLedger: DoEffectLedger | null = null;
   private warmDefinitionKey: string | null = null;
-  private warmDeployment?: DeploymentTraceContext;
   /** Last approval surfaced by the completion-oriented HTTP chat facade. */
   private lastHttpInterrupt: HitlInterrupt | undefined;
   private sessionEventLog: SqlSessionEventLog | null = null;
@@ -337,9 +336,10 @@ export abstract class KuralleAgent<
   /**
    * The hex Durable Object id for this instance. Subclasses use it to mint
    * out-of-band callbacks (e.g. a payment link) that route back to this exact DO
-   * via `namespace.idFromString(...)`, then resume it through `resumeWithSignal`.
+   * via `namespace.idFromString(...)`, then resume it through `resumeWithSignal`. It is also the
+   * session id of the chat, for a turn run through `getRuntime()`.
    */
-  protected getDurableObjectId(): string {
+  getDurableObjectId(): string {
     return this.getSessionId();
   }
 
@@ -375,15 +375,13 @@ export abstract class KuralleAgent<
     }
 
     const sessionId = this.getSessionId();
-    const built = await this.buildRuntime();
-    this.runtime = built.runtime;
+    const runtime = await this.getRuntime();
 
-    const handle = this.runtime.run({
+    const handle = runtime.run({
       ...lastUserMessage,
       sessionId,
       userId: (options?.body as { userId?: string } | undefined)?.userId,
       abortSignal: options?.abortSignal,
-      deployment: built.deployment,
     });
 
     const owner = this;
@@ -395,7 +393,7 @@ export abstract class KuralleAgent<
             version: 1,
             turnId,
             sessionId,
-            activeAgentId: built.runtime.getDefaultAgentId(),
+            activeAgentId: runtime.getDefaultAgentId(),
             activeProcedures: [],
             ...(part.type === 'tool-call' && part.payload.toolCallId
               ? { lastEffectId: part.payload.toolCallId }
@@ -420,11 +418,12 @@ export abstract class KuralleAgent<
   }
 
   /**
-   * Build (or reuse warm) Kuralle runtime for this DO. Cached across messages in the
-   * same Durable Object wake; refreshes `BridgeSessionStore`'s live `cfMessages` view
-   * without reconstructing Runtime, SqlRunStore, or SQLite tables on every turn.
+   * The runtime that answers this agent's chat. Use it to run a turn from somewhere else, such as a
+   * phone call: the turn then shares the chat's history, tools, and turn lock. Pass
+   * `getDurableObjectId()` as `sessionId`, and ask for the runtime again before each turn, because a
+   * new deployment replaces it.
    */
-  private async buildRuntime(): Promise<{ runtime: Runtime; deployment?: DeploymentTraceContext }> {
+  async getRuntime(): Promise<Runtime> {
     const sessionId = this.getSessionId();
     const definition = await this.resolveRuntimeDefinition();
     const defKey = [
@@ -437,7 +436,7 @@ export abstract class KuralleAgent<
 
     if (this.runtime && this.warmSessionStore && this.warmDefinitionKey === defKey) {
       this.warmSessionStore.updateCfMessages(this.messages);
-      return { runtime: this.runtime, deployment: this.warmDeployment };
+      return this.runtime;
     }
 
     const defaultAgentId = definition.defaultAgentId;
@@ -455,6 +454,7 @@ export abstract class KuralleAgent<
       {
         ...config,
         coordinator: this.turns,
+        deployment: definition.deployment ?? config.deployment,
         agents: definition.agents,
         defaultAgentId,
         runStore,
@@ -467,11 +467,7 @@ export abstract class KuralleAgent<
     this.runtime = runtime;
     this.warmSessionStore = sessionStore;
     this.warmDefinitionKey = defKey;
-    this.warmDeployment = definition.deployment;
-    return {
-      runtime,
-      deployment: definition.deployment,
-    };
+    return runtime;
   }
 
   /**
@@ -488,11 +484,10 @@ export abstract class KuralleAgent<
    */
   protected async resumeWithSignal(signal: SignalDelivery): Promise<{ text: string }> {
     const sessionId = this.getSessionId();
-    const built = await this.buildRuntime();
-    const handle = built.runtime.run({
+    const runtime = await this.getRuntime();
+    const handle = runtime.run({
       sessionId,
       signalDelivery: signal,
-      deployment: built.deployment,
     });
 
     let text = '';
@@ -593,11 +588,10 @@ export abstract class KuralleAgent<
     }
 
     const { reason, payload } = job.payload as unknown as WakeJobPayload;
-    const built = await this.buildRuntime();
-    const handle = built.runtime.run({
+    const runtime = await this.getRuntime();
+    const handle = runtime.run({
       sessionId: this.getSessionId(),
       wake: { reason, payload },
-      deployment: built.deployment,
     });
 
     let text = '';
@@ -626,12 +620,12 @@ export abstract class KuralleAgent<
    */
   protected async onScheduledJob(job: ScheduledJob): Promise<void> {
     if (isSweepJob(job)) {
-      const built = await this.buildRuntime();
+      const runtime = await this.getRuntime();
       const deliver = (outcome: RecoveredRunOutcome) => this.onSweptReply(outcome);
       // A run that cannot be recovered fails on every tick. Throwing here would make the alarm
       // drop the job after its retries, and no later tick would run, so report it and go on.
-      await recoverOrphanedRuns(built.runtime, { onRecovered: deliver }).catch(reportSweepFailure);
-      await sweepDeadlines(built.runtime, { onDelivered: deliver }).catch(reportSweepFailure);
+      await recoverOrphanedRuns(runtime, { onRecovered: deliver }).catch(reportSweepFailure);
+      await sweepDeadlines(runtime, { onDelivered: deliver }).catch(reportSweepFailure);
       const intervalMs =
         typeof job.payload.intervalMs === 'number' && job.payload.intervalMs > 0
           ? job.payload.intervalMs
@@ -672,7 +666,7 @@ export abstract class KuralleAgent<
     const sessionRoute = await dispatchSessionRequest({
       request,
       boundSessionId: this.getSessionId(),
-      boundAgentId: (await this.buildRuntime()).runtime.getDefaultAgentId(),
+      boundAgentId: (await this.getRuntime()).getDefaultAgentId(),
       eventLog: this.getSessionEventLog(),
       sql: this.getSql(),
       cancelTurn: () => this.turns.abortSession(this.getSessionId(), 'session-cancel'),

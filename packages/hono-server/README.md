@@ -12,7 +12,7 @@ Install the matching version of `@kuralle-agents/core` with AI SDK 7 and Zod 4.1
 
 ## What it does
 
-`createKuralleChatRouter` mounts a complete set of endpoints onto a Hono app — HTTP chat, SSE streaming, WebSocket, session management, and the audit log — wired to any `RuntimeLike` instance.
+`createKuralleChatRouter` mounts a complete set of endpoints onto a Hono app — HTTP chat, SSE streaming, WebSocket, session management, and the audit log — wired to your `Runtime`.
 
 `POST /api/chat/sse` returns an AI SDK `UIMessageStream`, so a `useChat` client can read it directly. For raw `StreamPart` JSON-SSE, add `?format=raw`.
 

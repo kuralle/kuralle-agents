@@ -432,9 +432,9 @@ A process that is frozen for longer than its lease can lose the run to a sweep, 
 
 The new process takes the run before it reads what the old one did, so it sees every tool that started. If a tool is still running, a new message throws `UncertainEffectError` and leaves the run with the old process, which can finish the tool and reply.
 
-The run stores that ship with Kuralle check the lease and write in one step. If you write your own `RunStore`, honor the `guard` argument of `appendStep`, `finalizeStep`, and `putRunState`, and set `guardsWrites = true`. Without it, Kuralle checks just before each write, which leaves a short gap. If your `putRunState` does not reject stale writes, also implement `transferLease`. `runRunStoreContract` from `@kuralle-agents/core/runtime/durable/testing` tests this.
+The run stores that ship with Kuralle check the lease and write in one step. If you write your own `RunStore`, honor the `guard` argument of `appendStep`, `finalizeStep`, and `putRunState`, and set `guardsWrites = true`. Without it, Kuralle checks just before each write, which leaves a short gap. `putRunState` and `initRun` must also throw `StaleWriteError` when the run was saved since it was read. `runRunStoreContract` from `@kuralle-agents/core/runtime/durable/testing` tests this.
 
-A lease does not replace routing. The Postgres stores also reject stale writes with `StaleWriteError`, but neither check stops two processes that each start a separate turn for the same idle session.
+If two processes receive a message for the same session at the same moment, both messages stay in the conversation, and the turn that started later stops the other one. Route a session to one process if both must be answered.
 
 The journal keeps the steps of the current message. Kuralle removes older steps when the next message starts.
 

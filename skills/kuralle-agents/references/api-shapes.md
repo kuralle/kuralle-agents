@@ -68,7 +68,7 @@ defineTool({
   execute: (args, ctx?) => Promise<R> | AsyncIterable<R>,   // required
   needsApproval?: boolean,               // sugar for a policy returning `ask`
   interruptible?: boolean,
-  interim?: string,                      // text shown while the tool runs
+  interim?: string,                      // text shown while the tool runs; marked `interim` on `text-start`
   interimAfterMs?: number,
   timeoutMs?: number,
   replay?: boolean,
@@ -144,10 +144,9 @@ interface GuardedAction<TState> {
 The model gets one tool to save fields, `<id>__update`, and one per action,
 `<id>__<action>`. A blocked call returns `{ ok: false, blocked: true, reason }`.
 
-Checks run in this order: policy and approval, state schema, `canRun`,
-confirmation. Four consequences to plan for:
+Checks run in this order: policy, state schema, `canRun`, confirmation, approval.
+Three consequences to plan for:
 
-- `needsApproval` can pause while fields are still missing.
 - `requiresConfirmation` needs a user reply that agrees. The agent's `controlModel` judges it in
   any language, which adds one short model call. A wake, a run without input, and a handoff do
   not count. Replace the judge with `confirmationCheck` on `createRuntime`; scripted tests need it.
@@ -267,6 +266,23 @@ interface TurnHandle extends Promise<TurnResult> {
   cancel(reason?: string): void;
 }
 ```
+
+Two methods change the saved conversation between turns, without running the model:
+
+```typescript
+await runtime.run({ sessionId, input, turnId });
+await runtime.correctTurn(sessionId, turnId, {   // false when that turn is not the newest
+  received: string[],        // what the user really got; [] for nothing
+  cutShort?: boolean,        // a read-back in this reply no longer counts as shown
+  withdrawInput?: boolean,   // the user took the message back
+});
+await runtime.appendHistory(sessionId, messages, turnId?);   // ModelMessage[], no system role
+```
+
+Use them when delivery can stop halfway, as on a phone call. Finished tool calls stay. Never edit
+`runState.messages` yourself. Type an adapter with `Pick<Runtime, ...>`
+of the methods it calls. On Cloudflare,
+`KuralleAgent.getRuntime()` gives the runtime of the chat; do not build a second one.
 
 Do not confuse `TurnHandle` with `RunHandle` — `RunHandle` is the run descriptor
 (`runId`, `sessionId`, `status`, `activeAgentId`, `waitingFor`).

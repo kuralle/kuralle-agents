@@ -19,7 +19,8 @@
       { "name": "TEST_APPROVAL_AGENT", "class_name": "TestApprovalAgent" },
       { "name": "TEST_SWEEP_AGENT", "class_name": "TestSweepAgent" },
       { "name": "TEST_STORED_FLOWS_AGENT", "class_name": "TestStoredFlowsAgent" },
-      { "name": "TEST_THREAD_STORED_FLOWS_AGENT", "class_name": "TestThreadStoredFlowsAgent" }
+      { "name": "TEST_THREAD_STORED_FLOWS_AGENT", "class_name": "TestThreadStoredFlowsAgent" },
+      { "name": "TEST_CALL_AGENT", "class_name": "TestCallAgent" }
     ]
   },
   "migrations": [
@@ -29,6 +30,7 @@
     { "tag": "v4", "new_sqlite_classes": ["TestStoredFlowsAgent"] },
     { "tag": "v5", "new_sqlite_classes": ["TestThreadStoredFlowsAgent"] },
     { "tag": "v6", "new_sqlite_classes": ["TestLoop"] },
-    { "tag": "v7", "new_sqlite_classes": ["TestSweepAgent"] }
+    { "tag": "v7", "new_sqlite_classes": ["TestSweepAgent"] },
+    { "tag": "v8", "new_sqlite_classes": ["TestCallAgent"] }
   ]
 }

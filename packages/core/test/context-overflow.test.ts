@@ -1,10 +1,6 @@
 /**
- * Tests for the context-overflow recovery layer.
- *
- * - isContextOverflowError: classifier for provider context-overflow
- *   errors (OpenAI, Anthropic, generic 400).
- * - recoverFromContextOverflow: strip the failed turn from session.messages,
- *   trigger force-compact, return updated messages.
+ * isContextOverflowError: classifier for provider context-overflow errors
+ * (OpenAI, Anthropic, generic 400).
  *
  * Industry references for the classifier patterns:
  *   - OpenAI: code='context_length_exceeded', or message contains
@@ -16,13 +12,7 @@
  * pi-agent-core ships an equivalent classifier as a primitive.
  */
 import { describe, expect, it } from 'bun:test';
-import type { ModelMessage } from 'ai';
-import { createMockSession } from '@kuralle-agents/core/testing';
-import type { Session } from '../src/types/index.ts';
-import {
-  isContextOverflowError,
-  recoverFromContextOverflow,
-} from '../src/runtime/contextOverflow.ts';
+import { isContextOverflowError } from '../src/runtime/contextOverflow.ts';
 
 /** APICallError-like shape used by provider overflow classifiers in tests. */
 class MockAPICallError extends Error {
@@ -67,19 +57,6 @@ function makeAnthropicError(opts: { message?: string; status?: number } = {}) {
     statusCode: status,
     name: 'AI_APICallError',
   });
-}
-
-function makeSession(messages: ModelMessage[] = []): Session {
-  return createMockSession({
-    id: 's-1',
-    currentAgent: 'a',
-    messages,
-  });
-}
-
-function userTextContent(msg: ModelMessage | undefined): string | undefined {
-  if (!msg || msg.role !== 'user') return undefined;
-  return typeof msg.content === 'string' ? msg.content : undefined;
 }
 
 describe('isContextOverflowError', () => {
@@ -146,60 +123,5 @@ describe('isContextOverflowError', () => {
         }),
       ),
     ).toBe(true);
-  });
-});
-
-describe('recoverFromContextOverflow', () => {
-  it('preserves the user message — strips only trailing partial work', async () => {
-    // Turn 3 — overflowing turn: user spoke, assistant never produced
-    // anything. The user message MUST survive so retry can answer it.
-    const session = makeSession([
-      { role: 'user', content: 'turn 1' },
-      { role: 'assistant', content: 'reply 1' },
-      { role: 'user', content: 'turn 2' },
-      { role: 'assistant', content: 'reply 2' },
-      { role: 'user', content: 'turn 3 (overflowed)' },
-    ]);
-
-    const result = await recoverFromContextOverflow(session);
-
-    // Nothing trailing → nothing stripped. The user's question survives.
-    expect(result.stripped).toBe(false);
-    expect(result.strippedCount).toBe(0);
-    expect(session.messages.length).toBe(5);
-    expect(userTextContent(session.messages[4])).toBe('turn 3 (overflowed)');
-  });
-
-  it('strips partial assistant + tool messages that followed an in-flight user turn', async () => {
-    const session = makeSession([
-      { role: 'user', content: 'turn 1' },
-      { role: 'assistant', content: 'reply 1' },
-      // Turn 2 — user spoke, assistant started, tool called, then overflow
-      { role: 'user', content: 'turn 2 (overflowed)' },
-      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 't1', toolName: 'x', input: {} }] },
-      { role: 'tool', content: [{ type: 'tool-result', toolCallId: 't1', toolName: 'x', output: { type: 'text', value: 'big result' } }] },
-    ]);
-
-    const result = await recoverFromContextOverflow(session);
-
-    expect(result.stripped).toBe(true);
-    expect(session.messages.length).toBe(3);
-    expect(userTextContent(session.messages[2])).toBe('turn 2 (overflowed)');
-    expect(result.strippedCount).toBe(2);
-  });
-
-  it('reports stripped:false when there is no user message at all', async () => {
-    const session = makeSession([{ role: 'system', content: 'sys' }]);
-    const result = await recoverFromContextOverflow(session);
-    expect(result.stripped).toBe(false);
-    expect(result.strippedCount).toBe(0);
-    expect(session.messages.length).toBe(1);
-  });
-
-  it('reports stripped:false on empty session', async () => {
-    const session = makeSession([]);
-    const result = await recoverFromContextOverflow(session);
-    expect(result.stripped).toBe(false);
-    expect(session.messages.length).toBe(0);
   });
 });

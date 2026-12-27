@@ -14,6 +14,7 @@ import type { InterruptRequest, RunFilter, RunRef, RunState, StepRecord } from '
 import type { RunStore } from './RunStore.js';
 import { RunLeaseLostError, RunNotFoundError, RunNotTerminalError } from './RunStore.js';
 import { transferRunLease } from './runLease.js';
+import { StaleWriteError } from '../../session/SessionStore.js';
 
 type TestBlock = () => void | Promise<void>;
 
@@ -302,6 +303,22 @@ export function runRunStoreContract(factory: RunStoreFactory, t: RunStoreContrac
         }
         expect(await transferRunLease(store, 'r-held', 'process-a', 'process-c')).toBe(false);
         expect((await store.getRunState('r-held'))?.leaseHolder).toBe('process-b');
+      });
+
+      test('putRunState rejects a write that was made from an older read', async () => {
+        const [first, second] = [await store.getRunState('r-held'), await store.getRunState('r-held')];
+        await store.putRunState({ ...first!, activeAgentId: 'agent-2' });
+        await expect(
+          store.putRunState({ ...second!, activeAgentId: 'agent-3' }),
+        ).rejects.toBeInstanceOf(StaleWriteError);
+        expect((await store.getRunState('r-held'))?.activeAgentId).toBe('agent-2');
+      });
+
+      test('initRun does not replace a run that exists', async () => {
+        if (!store.initRun) return;
+        const other = runState('r-held', { activeAgentId: 'agent-3' });
+        await expect(store.initRun(other)).rejects.toBeInstanceOf(StaleWriteError);
+        expect((await store.getRunState('r-held'))?.activeAgentId).toBe('agent-1');
       });
 
       test('putRunState does not bring back a deleted run', async () => {

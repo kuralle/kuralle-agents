@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'bun:test';
-import type { RuntimeLike } from '@kuralle-agents/core';
-import { createMockTurnHandle } from '@kuralle-agents/core/testing';
+import type { RunOptions } from '@kuralle-agents/core';
+import { createMockRuntime, createMockTurnHandle } from '@kuralle-agents/core/testing';
 import { createKuralleChatRouter } from '../src/index.ts';
 
 describe('POST /api/chat/resume', () => {
   it('forwards signalDelivery to runtime.run and streams the resumed turn', async () => {
-    let captured: { sessionId?: string; signalDelivery?: unknown } | undefined;
+    let captured: RunOptions | undefined;
     const runtime = {
-      run: (opts: { sessionId?: string }) => {
+      ...createMockRuntime([]),
+      run: (opts: RunOptions) => {
         captured = opts;
         const sessionId = opts.sessionId;
         if (!sessionId) {
@@ -20,18 +21,7 @@ describe('POST /api/chat/resume', () => {
           })(),
         );
       },
-      stream: () => createMockTurnHandle((async function* () {})()),
-      getSession: async () => null,
-      getSessionStore: () => ({
-        save: async () => {},
-        get: async () => null,
-        delete: async () => {},
-        list: async () => [],
-      }),
-      abortSession: () => {},
-      deleteSession: async () => {},
-      replayAuditLog: async () => [],
-    } as unknown as RuntimeLike;
+    };
 
     const app = createKuralleChatRouter({ runtime, streamFilter: 'all' });
     const res = await app.request('/api/chat/resume', {
@@ -68,11 +58,7 @@ describe('POST /api/chat/resume', () => {
   });
 
   it('400s when the signal has no requestId to bind the decision to', async () => {
-    const runtime = {
-      run: () => createMockTurnHandle((async function* () {})()),
-      getSession: async () => null,
-    } as unknown as RuntimeLike;
-    const app = createKuralleChatRouter({ runtime });
+    const app = createKuralleChatRouter({ runtime: createMockRuntime([]) });
 
     const res = await app.request('/api/chat/resume', {
       method: 'POST',
@@ -86,11 +72,7 @@ describe('POST /api/chat/resume', () => {
   });
 
   it('400s when sessionId or signal is missing', async () => {
-    const runtime = {
-      run: () => createMockTurnHandle((async function* () {})()),
-      getSession: async () => null,
-    } as unknown as RuntimeLike;
-    const app = createKuralleChatRouter({ runtime });
+    const app = createKuralleChatRouter({ runtime: createMockRuntime([]) });
 
     const res = await app.request('/api/chat/resume', {
       method: 'POST',

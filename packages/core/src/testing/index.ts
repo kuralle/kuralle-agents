@@ -3,6 +3,7 @@ export {
   createMockTurnHandle,
   createMockSession,
   type CreateMockRuntimeOptions,
+  type MockRuntime,
   type MockRuntimeRunCall,
 } from './mocks.js';
 export {

@@ -114,6 +114,11 @@ export interface RunState {
    */
   pendingDelivery?: { key: string; requestHash: string; messageCount?: number };
   /**
+   * Where the newest turn starts in `messages`, and whether that message is the user's. `id` is the
+   * `turnId` it ran with. A correction of the turn must not touch what came before it.
+   */
+  lastTurn?: { id?: string; start: number; hasInput: boolean };
+  /**
    * The wake that started the current turn. It stays while the turn is paused or was interrupted,
    * so the call that continues it still knows no user wrote. Cleared when the turn completes or a
    * user message starts a new one.
@@ -129,6 +134,8 @@ export interface RunState {
   lastExtractedMessageCount?: number;
   leaseHolder?: string;
   leaseExpiresAt?: number;
+  /** Set by the run store, which rejects a write that was made from an older read. */
+  version?: number;
 }
 
 export interface SignalDelivery {

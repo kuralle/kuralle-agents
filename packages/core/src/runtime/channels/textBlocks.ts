@@ -1,13 +1,13 @@
-import type { StreamPart } from '../../types/stream.js';
+import type { StreamPart, TextStartPayload } from '../../types/stream.js';
 
 /** Sends one whole message. Without text there is no message, so clients get no empty bubble. */
 export function emitTextMessage(
   emit: (part: StreamPart) => void,
   text: string,
-  id: string = globalThis.crypto.randomUUID(),
+  { id = globalThis.crypto.randomUUID(), ...about }: Partial<TextStartPayload> = {},
 ): void {
   if (!text.trim()) return;
-  emit({ channel: 'client', type: 'text-start', payload: { id } });
+  emit({ channel: 'client', type: 'text-start', payload: { id, ...about } });
   emit({ channel: 'client', type: 'text-delta', payload: { id, delta: text } });
   emit({ channel: 'client', type: 'text-end', payload: { id } });
 }

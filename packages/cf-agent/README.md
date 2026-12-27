@@ -123,6 +123,17 @@ protected override async onSweptReply(outcome: RecoveredRunOutcome) {
 
 The hook runs once per reply. If it throws, the error is logged and the reply is not produced again, so retry inside your sender. A run that cannot be recovered is logged and does not stop later sweeps.
 
+## Turns from outside the chat
+
+`getRuntime()` returns the runtime that answers the chat, for a turn that arrives another way, such as a phone call:
+
+```ts
+const runtime = await this.getRuntime();
+await runtime.run({ sessionId: this.getDurableObjectId(), input });
+```
+
+The turn shares the chat's history, tools and turn lock. Ask for the runtime again before each turn, because a new deployment replaces it.
+
 ## Conversation ownership
 
 Chat, scheduled wakes and resumed approvals share the Kuralle runtime configuration. The Durable Object supplies storage, alarms and client connections. Install matching versions of `agents` (>=0.37.0 and <1.0.0) and `@cloudflare/ai-chat` (0.13.x).

@@ -4,7 +4,7 @@ import type { LanguageModel, ModelMessage, TelemetryOptions, TranscriptionModel 
 import type { UserInputContent } from './userInput.js';
 import type { Session, ToolCallRecord } from '../types/session.js';
 import type { SessionEventLog } from '../events/SessionEventLog.js';
-import type { SessionStore } from '../session/SessionStore.js';
+import { StaleWriteError, type SessionStore } from '../session/SessionStore.js';
 import type { AuditListOptions, ConversationAuditEntry } from '../audit/types.js';
 import { filterAuditEntries } from '../audit/filterAuditEntries.js';
 import type { AgentConfig } from '../types/agentConfig.js';
@@ -32,13 +32,21 @@ import { isHandoffOscillating } from './handoffOscillation.js';
 import { applyHandoffContinuation } from './handoffContinuation.js';
 import { isDegradableRuntimeError, SAFE_DEGRADED_MESSAGE } from './degrade.js';
 import type { classifyHostTarget } from './select.js';
-import { completeDelivery, openRun, resolveRunStore, type OpenRunResult } from './openRun.js';
+import { openRun, resolveRunStore, unfinishedTool, type OpenRunResult } from './openRun.js';
+import {
+  applyTurnCorrection,
+  completeDelivery,
+  moveLastTurn,
+  openLastTurn,
+  type TurnCorrection,
+} from './lastTurn.js';
+import { rejectSystemRoleInCallerMessages } from './stripSystemRoleMessages.js';
 import { buildProcedureTools, renderProcedureCatalog } from '../harness/procedure.js';
 import { closeRun } from './closeRun.js';
-import type { RunStore } from './durable/RunStore.js';
+import { RunNotFoundError, type RunStore } from './durable/RunStore.js';
 import { loadRecordedSteps } from './durable/replay.js';
-import { DEFAULT_RUN_LEASE_TTL_MS, wrapWithRunLease } from './durable/runLease.js';
-import { settleDecisions } from './durable/decisions.js';
+import { DEFAULT_RUN_LEASE_TTL_MS, transferRunLease, wrapWithRunLease } from './durable/runLease.js';
+import { saveUnsettledWork, settleDecisions } from './durable/decisions.js';
 import type { ConfirmationCheck } from '../harness/confirmation.js';
 import { isControlFlowSignal } from './controlFlowSignal.js';
 import { resolveAgentPolicies } from './policies/resolvePolicies.js';
@@ -65,7 +73,7 @@ import {
   computeTurnTraceUsage,
   resetTurnPeakPromptTokens,
 } from './turnTokenUsage.js';
-import { isContextOverflowError, recoverFromContextOverflow } from './contextOverflow.js';
+import { isContextOverflowError } from './contextOverflow.js';
 import type { RunContext } from '../types/run-context.js';
 import type {
   EscalationConfig,
@@ -114,6 +122,8 @@ export interface TracingConfig {
 
 export interface HarnessConfig {
   coordinator?: TurnCoordinator;
+  /** Version of the agents, recorded in the trace of every run. `RunOptions.deployment` wins. */
+  deployment?: DeploymentTraceContext;
   agents: AgentConfig[];
   defaultAgentId: string;
   driver?: ChannelDriver;
@@ -165,6 +175,8 @@ export interface RunOptions {
   runId?: string;
   signalDelivery?: SignalDelivery;
   idempotencyKey?: string;
+  /** Your name for this turn. Pass the same one to `correctTurn` when the user got less of the reply. */
+  turnId?: string;
   supersedes?: string;
   abortSignal?: AbortSignal;
   deployment?: DeploymentTraceContext;
@@ -247,7 +259,7 @@ export class Runtime {
       ? new TraceRecorder({
           sessionId,
           agentId: opts.agentId ?? this.config.defaultAgentId,
-          deployment: opts.deployment,
+          deployment: opts.deployment ?? this.config.deployment,
           onSpan: (span) => this.writeSpan(span),
         })
       : undefined;
@@ -277,17 +289,8 @@ export class Runtime {
     void runIdPromise.catch(() => undefined);
 
     const addressedRunId = opts.signalDelivery?.runId ?? opts.runId;
-    /** Holds the conversation, so nothing else in this process changes it meanwhile. */
-    const withConversationLock = async <T>(work: () => Promise<T>): Promise<T> => {
-      const releaseSession = await this.coordinator.sessions.acquire(sessionId);
-      const releaseRun = await this.coordinator.runs.acquire(addressedRunId ?? sessionId);
-      try {
-        return await work();
-      } finally {
-        releaseRun();
-        releaseSession();
-      }
-    };
+    const withConversationLock = <T>(work: () => Promise<T>): Promise<T> =>
+      this.withConversationLock(sessionId, addressedRunId ?? sessionId, work);
 
     const execute = async (opened: OpenRunResult, unleasedStore: RunStore): Promise<TurnResult> => {
       let runCtx!: RunContext;
@@ -409,6 +412,8 @@ export class Runtime {
           if (!isControlFlowSignal(error)) throw error;
           waitsAgain = true;
         }
+        // What led up to the approval belongs to the turn that asked for it.
+        if (opts.signalDelivery) openLastTurn(runCtx.runState, opts.turnId, false);
       }
       await runHookSafely('onStart', () => this.hooks?.onStart?.(runCtx));
 
@@ -572,12 +577,17 @@ export class Runtime {
                 received = filtered.messages;
                 runCtx.session.workingMemory = filtered.workingMemory;
               }
+              const unfiltered = runCtx.runState.messages;
               runCtx.runState.messages = received;
-              if (inputFilter) transcriptRewritten();
+              if (inputFilter) {
+                transcriptRewritten();
+                moveLastTurn(runCtx.runState, unfiltered);
+              }
 
               runCtx.runState.activeAgentId = loopResult.to;
               settleDecisions(runCtx.runState);
               if (opened.hasInput) {
+                const unscreened = [...runCtx.runState.messages];
                 blocked = await admitInput(
                   target,
                   runCtx.session,
@@ -586,6 +596,7 @@ export class Runtime {
                   runCtx.telemetry,
                 );
                 if (blocked) {
+                  moveLastTurn(runCtx.runState, unscreened);
                   announceInputBlock(runCtx, blocked);
                   break;
                 }
@@ -724,6 +735,7 @@ export class Runtime {
           callerInstructions: opts.callerInstructions,
           signalDelivery: opts.signalDelivery,
           idempotencyKey: opts.idempotencyKey,
+          turnId: opts.turnId,
           transcriptionModel: this.config.transcriptionModel,
           telemetry: this.telemetry,
           defaultAgentId: this.config.defaultAgentId,
@@ -865,7 +877,7 @@ export class Runtime {
       tools: { ...surface.executorTools, ...procedureTools },
       enforcer: policies.enforcer,
       agentId: agent.id,
-      onInterim: (message) => emitTextMessage(emit, message),
+      onInterim: (message, toolName) => emitTextMessage(emit, message, { interim: { toolName } }),
       onChunk: (chunk, toolName, toolCallId) => {
         emit({
           channel: 'internal',
@@ -971,6 +983,107 @@ export class Runtime {
   async getConversationLength(sessionId: string): Promise<number> {
     const runState = await this.runStoreFor(sessionId).getRunState(sessionId);
     return runState?.messages.length ?? 0;
+  }
+
+  /**
+   * Replaces what a turn said with what the user really received, for example when a caller spoke
+   * over the reply or a person closed the chat halfway. The next prompt then holds only words the
+   * user knows, and an action with `requiresConfirmation` does not take a read-back that was cut
+   * short as shown. Finished tool calls stay. Repeating it replaces the earlier correction.
+   *
+   * `turnId` is the one that `run` got. Only the newest turn of a conversation can be corrected. For
+   * any other turn, or one that never opened, nothing changes and the result is `false`.
+   */
+  async correctTurn(
+    sessionId: string,
+    turnId: string,
+    correction: TurnCorrection,
+  ): Promise<boolean> {
+    return this.changeBetweenTurns(sessionId, (run) => {
+      const turn = run.lastTurn;
+      return turn?.id === turnId && (() => applyTurnCorrection(run, turn, correction));
+    });
+  }
+
+  /**
+   * Adds messages that were exchanged outside a turn, without running the model. The conversation
+   * must exist; to start one with a history, pass `seedMessages` to `run`. The messages become the
+   * newest turn: with a `turnId`, `correctTurn` can still change what the assistant said in them.
+   */
+  async appendHistory(
+    sessionId: string,
+    messages: readonly ModelMessage[],
+    turnId?: string,
+  ): Promise<void> {
+    rejectSystemRoleInCallerMessages(messages, 'appendHistory');
+    await this.changeBetweenTurns(sessionId, (run) => () => {
+      const lastUser = messages.map(({ role }) => role).lastIndexOf('user');
+      run.lastTurn = {
+        id: turnId,
+        start: run.messages.length + Math.max(lastUser, 0),
+        hasInput: lastUser >= 0,
+      };
+      run.messages = [...run.messages, ...messages];
+      // These messages are not the reply that a retry looks for.
+      if (run.pendingDelivery) run.pendingDelivery.messageCount = run.messages.length;
+    });
+  }
+
+  /**
+   * Changes the saved conversation while no turn of this process runs. `plan` reads the run and
+   * returns the change, or `false` for none. Like a new message, it takes the run from a process
+   * that still holds it.
+   */
+  private async changeBetweenTurns(
+    sessionId: string,
+    plan: (run: RunState) => false | (() => void),
+  ): Promise<boolean> {
+    return this.withConversationLock(sessionId, sessionId, async () => {
+      const runStore = this.runStoreFor(sessionId);
+      for (;;) {
+        const run = await runStore.getRunState(sessionId);
+        if (!run) throw new RunNotFoundError(sessionId);
+        const change = plan(run);
+        if (!change) return false;
+        const steps = await runStore.getSteps(sessionId);
+        const pending = unfinishedTool(steps);
+        if (pending) throw new UncertainEffectError(pending.name, pending.key);
+        if (run.leaseHolder && run.leaseHolder !== this.leaseHolder) {
+          await transferRunLease(runStore, sessionId, run.leaseHolder, this.leaseHolder);
+          continue;
+        }
+        const { limits } = this.agentsById.get(run.activeAgentId) ?? {};
+        saveUnsettledWork(run, steps, limits?.maxToolResultTokens);
+        change();
+        run.updatedAt = Date.now();
+        try {
+          await runStore.putRunState(run, run.leaseHolder ? { leaseHolder: this.leaseHolder } : undefined);
+        } catch (error) {
+          if (error instanceof StaleWriteError) continue;
+          throw error;
+        }
+        await mutateSessionWithRetry(this.sessionStore, sessionId, (latest) => {
+          latest.messages = [...run.messages];
+        });
+        return true;
+      }
+    });
+  }
+
+  /** Holds the conversation, so nothing else in this process changes it meanwhile. */
+  private async withConversationLock<T>(
+    sessionId: string,
+    runId: string,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const releaseSession = await this.coordinator.sessions.acquire(sessionId);
+    const releaseRun = await this.coordinator.runs.acquire(runId);
+    try {
+      return await work();
+    } finally {
+      releaseRun();
+      releaseSession();
+    }
   }
 
   async resumeFromEscalation(
@@ -1100,6 +1213,15 @@ export class Runtime {
     }
 
     runCtx.runState.messages = result.messages;
+    const { lastTurn } = runCtx.runState;
+    if (lastTurn) {
+      const start = lastTurn.start - result.summarizedCount;
+      runCtx.runState.lastTurn = {
+        id: lastTurn.id,
+        start: Math.max(start, 0),
+        hasInput: lastTurn.hasInput && start >= 0,
+      };
+    }
     addSystemNote(runCtx.runState, result.summary, {
       lifetime: 'run',
       tag: 'compaction-summary',
@@ -1139,15 +1261,11 @@ export class Runtime {
     agent: AgentConfig,
     emit: (part: StreamPart) => void,
   ): Promise<void> {
-    runCtx.session.messages = runCtx.runState.messages;
-    const recovery = await recoverFromContextOverflow(runCtx.session);
-    runCtx.runState.messages = runCtx.session.messages;
-
     const compacted = await this.applyCompaction(runCtx, agent, emit, true);
     emit({
       channel: 'internal',
       type: 'context-overflow-recovered',
-      payload: { strippedCount: recovery.strippedCount, compacted },
+      payload: { compacted },
     });
   }
 

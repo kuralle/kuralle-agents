@@ -1,5 +1,5 @@
-import type { StreamPart, RunOptions, RuntimeLike } from '@kuralle-agents/core';
-import { createMockRuntime, type MockRuntimeRunCall } from '@kuralle-agents/core/testing';
+import type { StreamPart } from '@kuralle-agents/core';
+import { createMockRuntime, type MockRuntime, type MockRuntimeRunCall } from '@kuralle-agents/core/testing';
 import type { Session } from '@kuralle-agents/core';
 
 export type RecordedRun = MockRuntimeRunCall;
@@ -10,7 +10,7 @@ export function mockRuntime(
     sessions?: Map<string, Session>;
     onRun?: (call: RecordedRun) => void;
   } = {},
-): RuntimeLike {
+): MockRuntime {
   return createMockRuntime(parts, options);
 }
 
@@ -28,5 +28,3 @@ export async function parseOpenAiSse(body: string): Promise<Array<Record<string,
   }
   return chunks;
 }
-
-export type { RunOptions };

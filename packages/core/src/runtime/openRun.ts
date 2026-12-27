@@ -4,7 +4,7 @@ import { admitInput, type InputBlock } from './policies/agentTurn.js';
 import type { ModelMessage, TelemetryOptions, TranscriptionModel } from 'ai';
 import { transcribeAudioParts, type UserInputContent } from './userInput.js';
 import type { Session } from '../types/session.js';
-import type { SessionStore } from '../session/SessionStore.js';
+import { StaleWriteError, type SessionStore } from '../session/SessionStore.js';
 import type { AgentConfig } from '../types/agentConfig.js';
 import type { RunState, SignalDelivery, StepRecord } from './durable/types.js';
 import { SessionRunStore } from './durable/SessionRunStore.js';
@@ -12,13 +12,14 @@ import { RunNotFoundError, type RunStore } from './durable/RunStore.js';
 import type { ResolvedSelection } from '../types/selection.js';
 import type { WakeOptions } from '../scheduler/index.js';
 import { resetTurnCount } from './policies/limits.js';
-import { addSystemNote, consumeTurnNotes, removeSystemNote } from './systemNotes.js';
+import { addSystemNote, removeSystemNote } from './systemNotes.js';
+import { completeDelivery, openLastTurn, releaseTurn } from './lastTurn.js';
 import { rejectSystemRoleInCallerMessages } from './stripSystemRoleMessages.js';
 import { mutateSessionWithRetry } from '../session/utils.js';
 import { stripInternalKeys } from './internalRunState.js';
 import { incrementHarnessTurn } from '../harness/procedure.js';
-import { attachContinuation, reportWaitingTurn, unsettledMessages } from './durable/decisions.js';
-import { clearRunLease, DEFAULT_RUN_LEASE_TTL_MS, takeRunLease, transferRunLease } from './durable/runLease.js';
+import { recoverContinuation, reportWaitingTurn, unsettledMessages } from './durable/decisions.js';
+import { DEFAULT_RUN_LEASE_TTL_MS, takeRunLease, transferRunLease } from './durable/runLease.js';
 
 export interface OpenRunOptions {
   sessionId: string;
@@ -33,6 +34,7 @@ export interface OpenRunOptions {
   callerInstructions?: string;
   signalDelivery?: SignalDelivery;
   idempotencyKey?: string;
+  turnId?: string;
   transcriptionModel?: TranscriptionModel;
   telemetry?: TelemetryOptions;
   defaultAgentId: string;
@@ -101,16 +103,8 @@ function findUnansweredDelivery(
   return stoppedMidTurn || messages.at(-1)?.role === 'user' ? { key, requestHash } : undefined;
 }
 
-/** Turns the accepted delivery into the receipt that answers its retries. */
-export function completeDelivery(runState: RunState, text: string): void {
-  if (!runState.pendingDelivery) return;
-  const { key, requestHash } = runState.pendingDelivery;
-  runState.lastDelivery = { key, requestHash, text };
-  delete runState.pendingDelivery;
-}
-
 /** A tool call whose outcome is not known. */
-const unfinishedTool = (steps: StepRecord[]): StepRecord | undefined =>
+export const unfinishedTool = (steps: StepRecord[]): StepRecord | undefined =>
   steps.find(({ kind, status, name }) => kind === 'tool' && status === 'running' && name !== '__reserve');
 
 type AgentLookup = Pick<ReadonlyMap<string, AgentConfig>, 'get'>;
@@ -196,10 +190,7 @@ export async function openRun(
       // The earlier attempt saved its reply but never closed the turn: it still holds the lease.
       // Close it now, because running the model again would answer the same request twice.
       completeDelivery(runState, reply.content);
-      consumeTurnNotes(runState);
-      if (!runState.waitingFor) delete runState.wake;
-      if (runState.status === 'running') runState.status = 'idle';
-      clearRunLease(runState);
+      releaseTurn(runState);
       await runStore.putRunState(runState);
       return { session, runState, runStore, agent, hasInput: false, duplicate: true };
     }
@@ -274,8 +265,8 @@ export async function openRun(
     !resumedDelivery &&
     (hasInput || userSentHistory || !!options.wake) &&
     !options.signalDelivery;
-  if (runState.waitingFor?.operation?.source === 'model' && !runState.waitingFor.continuation) {
-    attachContinuation(runState, await runStore.getSteps(runId));
+  if (runState.waitingFor && !runState.waitingFor.continuation) {
+    recoverContinuation(runState, await runStore.getSteps(runId));
   }
   const stopped = !!runState.leaseHolder || runState.status === 'error';
   if (advanceEpoch && !mintedThisCall) {
@@ -312,6 +303,13 @@ export async function openRun(
   if (acceptsInput) {
     runState.messages = [...runState.messages, { role: 'user', content: effectiveInput! }];
   }
+  const userSpoke = acceptsInput || (userSentHistory && !blocked);
+  const continuesStoppedTurn = resumedDelivery || (!advanceEpoch && stopped);
+  if (userSpoke || blocked || !continuesStoppedTurn || !runState.lastTurn) {
+    openLastTurn(runState, options.turnId, userSpoke);
+  } else {
+    runState.lastTurn.id = options.turnId ?? runState.lastTurn.id;
+  }
   if (options.idempotencyKey && requestHash && (acceptsInput || (options.wake && advanceEpoch))) {
     const processed = runState.processedInboundKeys ?? [];
     runState.processedInboundKeys = [...processed, options.idempotencyKey];
@@ -324,7 +322,7 @@ export async function openRun(
 
   // A confirmation needs a message from the user. Only this call can tell that one arrived: a wake, a
   // sweep and a handoff also run the agent, and none of them is an answer.
-  if (acceptsInput || (userSentHistory && !blocked)) incrementHarnessTurn(runState.state);
+  if (userSpoke) incrementHarnessTurn(runState.state);
 
   const userWrote =
     hasInput || resumedInput || options.historyDelta?.at(-1)?.role === 'user';
@@ -364,12 +362,18 @@ export async function openRun(
 
   // While a call waits for approval, the journal holds its decision and what it already did.
   const prune = advanceEpoch && !runState.waitingFor;
+  const inSession = runStore instanceof SessionRunStore && !options.runStore ? runStore : undefined;
   let openedSession = session;
-  if (runStore instanceof SessionRunStore && !options.runStore) {
-    openedSession = await runStore.openTurn(runState, mirror, prune, guard);
-  } else {
-    if (mintedThisCall && runStore.initRun) await runStore.initRun(runState);
+  try {
+    if (inSession) openedSession = await inSession.openTurn(runState, mirror, prune, guard);
+    else if (mintedThisCall && runStore.initRun) await runStore.initRun(runState);
     else await runStore.putRunState(runState, guard);
+  } catch (error) {
+    if (!(error instanceof StaleWriteError)) throw error;
+    // Another process opened a turn since the run was read, and nothing was written here.
+    return openRun(agentsById, { ...options, leaseHolder: holder });
+  }
+  if (!inSession) {
     if (prune && !mintedThisCall) {
       await runStore.pruneStepsBeforeEpoch?.(runId, runState.runEpoch!);
     }

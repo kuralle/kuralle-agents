@@ -21,6 +21,29 @@ export function findDecision(
   return findStepByKey(steps, key)?.result as ModelDecision | undefined;
 }
 
+/**
+ * Adds the tool work that only the journal knows to the transcript, for a turn that stopped. The
+ * process may have died before it saved how many decisions it made, so the journal is counted.
+ */
+export function saveUnsettledWork(
+  runState: RunState,
+  steps: StepRecord[],
+  maxToolResultTokens?: number,
+): void {
+  recoverContinuation(runState, steps);
+  runState.messages = [
+    ...runState.messages,
+    ...unsettledMessages(runState, steps, maxToolResultTokens),
+  ];
+  settleJournal(runState, steps);
+}
+
+function settleJournal(runState: RunState, steps: StepRecord[]): void {
+  let made = runState.modelDecisions?.settled ?? 0;
+  while (findDecision(runState, steps, made)) made += 1;
+  runState.modelDecisions = { made, settled: made };
+}
+
 /** Call in the same save that makes the transcript, or a new agent, account for every decision. */
 export function settleDecisions(runState: RunState): void {
   const made = runState.modelDecisions?.made ?? 0;
@@ -76,7 +99,12 @@ export function attachContinuation(
           toolResultMessage(call, outcome(undefined, steps)),
       ),
   ];
-  settleDecisions(runState);
+  settleJournal(runState, steps);
+}
+
+/** Rebuilds what led up to an approval when the process died before it could save that. */
+export function recoverContinuation(runState: RunState, steps: StepRecord[]): void {
+  if (!runState.waitingFor?.continuation) attachContinuation(runState, steps);
 }
 
 /**

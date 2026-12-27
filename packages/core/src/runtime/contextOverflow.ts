@@ -1,9 +1,6 @@
 /**
- * Context-overflow detection + recovery.
- *
- * Provider error classifier and session-recovery helper used by
- * AgentExecuteStage to turn a fatal context-overflow error into a
- * single retry after force-compaction.
+ * Context-overflow detection: the provider error classifier that lets the runtime turn a fatal
+ * overflow into a single retry after force-compaction.
  *
  * AI SDK v6 error model (researched against /vercel/ai @ ai_6.0.0-beta.128):
  *   - `APICallError.isInstance(error)` is the canonical type guard
@@ -29,8 +26,6 @@
  * through a proxy. The cost of a false positive is a wasted retry; the
  * cost of a false negative is a fatal turn loss. Bias OR.
  */
-import type { Session } from '../types/index.js';
-
 // Pre-compiled message patterns — keep tight and audited; loose patterns
 // inflate false positives across providers.
 const OVERFLOW_MESSAGE_PATTERNS: RegExp[] = [
@@ -122,70 +117,4 @@ export function isContextOverflowError(error: unknown): boolean {
   }
 
   return false;
-}
-
-export interface OverflowRecoveryResult {
-  /** Whether at least one message was stripped from session.messages. */
-  stripped: boolean;
-  /** Number of messages stripped. */
-  strippedCount: number;
-}
-
-/**
- * Strip partial assistant + tool messages that followed the most recent
- * user message — these are in-flight work from the turn that overflowed.
- * The user's own message is PRESERVED so the retry can still answer it.
- *
- * Why we keep the user message:
- *   1. The user asked a question. Throwing it away to "recover" is worse
- *      than just failing — they have to re-type it.
- *   2. Overflow is almost always caused by accumulated PRIOR-turn weight
- *      (long tool outputs, growing history), not by the new user message
- *      itself. Once compaction trims the history, the same user message
- *      fits.
- *   3. Matches Flue's recovery semantics: "strip the failed turn" means
- *      strip the partial response, not the prompt.
- *
- * Does NOT trigger compaction itself — that's the caller's job, so it
- * can pass `force: true` and pick the right strategy. This function is
- * pure session mutation and is safe to call before any awaitable work.
- *
- * Returns the count of messages stripped. A retry is valid even when
- * `strippedCount === 0` (e.g. brand-new turn, nothing in-flight to
- * strip) — the caller decides based on its overall recovery policy.
- */
-export async function recoverFromContextOverflow(
-  session: Session,
-): Promise<OverflowRecoveryResult> {
-  const messages = session.messages;
-  if (!messages || messages.length === 0) {
-    return { stripped: false, strippedCount: 0 };
-  }
-
-  // Walk backward to find the most recent user message.
-  let lastUserIdx = -1;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const role = (messages[i] as { role?: string }).role;
-    if (role === 'user') {
-      lastUserIdx = i;
-      break;
-    }
-  }
-
-  if (lastUserIdx === -1) {
-    return { stripped: false, strippedCount: 0 };
-  }
-
-  // Keep the user message; strip ONLY the assistant/tool messages that
-  // came after it (the partial in-flight response).
-  const strippedCount = messages.length - 1 - lastUserIdx;
-  if (strippedCount > 0) {
-    session.messages = messages.slice(0, lastUserIdx + 1);
-    return { stripped: true, strippedCount };
-  }
-
-  // Nothing to strip — the user message has no trailing partial work.
-  // Still a valid recovery path: the caller can compact prior history
-  // OR simply retry against a possibly-transient provider error.
-  return { stripped: false, strippedCount: 0 };
 }

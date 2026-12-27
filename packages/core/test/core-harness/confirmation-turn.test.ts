@@ -152,7 +152,7 @@ describe('an action that needs confirmation', () => {
     ['unclear', []],
   ])('asks the control model by default, and follows "%s"', async (verdict, expected) => {
     const { sessionStore, charged } = await askedToConfirm();
-    const controlModel = mockV3GenerateObjectModel(async () => ({ object: { meaning: 'What the customer means.', verdict } }));
+    const controlModel = mockV3GenerateObjectModel(async () => ({ object: { literal: 'Yes.', besidesYes: 'none', verdict } }));
     await startProcess(sessionStore, charged, [PAY, { text: 'Next.' }], { controlModel }).turn({
       input: 'හරි',
     });

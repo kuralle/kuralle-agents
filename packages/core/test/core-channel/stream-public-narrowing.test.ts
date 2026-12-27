@@ -48,7 +48,7 @@ function readNarrowedPayload(part: StreamPart): unknown {
     case 'compaction-skipped':
       return part.payload.reason;
     case 'context-overflow-recovered':
-      return part.payload.strippedCount;
+      return part.payload.compacted;
     case 'error':
       return part.payload.error;
     case 'custom':

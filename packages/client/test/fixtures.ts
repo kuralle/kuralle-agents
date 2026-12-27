@@ -162,7 +162,7 @@ export const coverageEvents: LoggedEvent[] = [
   logged(13, {
     channel: 'internal',
     type: 'context-overflow-recovered',
-    payload: { strippedCount: 3, compacted: true },
+    payload: { compacted: true },
   }),
   logged(14, { channel: 'internal', type: 'custom', payload: { name: 'metric', data: { ms: 1 } } }),
   logged(15, {

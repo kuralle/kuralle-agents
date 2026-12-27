@@ -1,5 +1,5 @@
 import type {
-  RuntimeLike,
+  Runtime,
 } from '@kuralle-agents/core';
 import { mergeUserInputContents } from '@kuralle-agents/core';
 import {
@@ -552,7 +552,7 @@ export interface TurnQueueLike {
 
 export interface DurableObjectInboundRuntimeOptions {
   sql: SqlExecutor;
-  runtime: RuntimeLike;
+  runtime: Pick<Runtime, 'run'>;
   media: MediaResolver;
   sender: OutboundSender;
   queue?: TurnQueueLike;

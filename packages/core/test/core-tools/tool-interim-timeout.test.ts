@@ -9,8 +9,43 @@ import {
 import { setupDurableHarness } from '../core-durable/helpers.js';
 import { createMockSession } from '../../src/testing/mocks.js';
 import type { StreamPart } from '../../src/types/stream.js';
+import { createRuntime } from '../../src/runtime/Runtime.js';
+import { defineAgent } from '../../src/types/agentConfig.js';
+import { scriptedStreamModel } from '../helpers/scriptedStreamModel.js';
 
 describe('tool interim filler', () => {
+  it('marks the interim line in the stream, and keeps it out of the reply', async () => {
+    const lookup = defineTool({
+      name: 'lookup',
+      description: 'Lookup',
+      interim: 'one sec…',
+      interimAfterMs: 0,
+      execute: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        return { found: true };
+      },
+    });
+    const { model } = scriptedStreamModel([
+      { tools: [{ name: 'lookup', input: {} }] },
+      { text: 'Found it.' },
+    ]);
+    const runtime = createRuntime({
+      agents: [defineAgent({ id: 'desk', instructions: 'Help.', model, tools: { lookup } })],
+      defaultAgentId: 'desk',
+    });
+    const handle = runtime.run({ sessionId: 's1', input: 'Where is it?' });
+    const spoken: Array<{ text: string; interim?: { toolName: string } }> = [];
+    for await (const part of handle.events) {
+      if (part.type === 'text-start') spoken.push({ text: '', interim: part.payload.interim });
+      if (part.type === 'text-delta') spoken.at(-1)!.text += part.payload.delta;
+    }
+    expect(spoken).toEqual([
+      { text: 'one sec…', interim: { toolName: 'lookup' } },
+      { text: 'Found it.', interim: undefined },
+    ]);
+    expect((await handle).text).toBe('Found it.');
+  });
+
   it('emits text-delta via onInterim before the tool completes', async () => {
     const parts: StreamPart[] = [];
     const slow = defineTool({

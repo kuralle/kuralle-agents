@@ -190,11 +190,7 @@ export {
   DEFAULT_COMPACTION_KEEP_RECENT,
 } from './runtime/compaction.js';
 export type { CompactionConfig, CompactionResult } from './runtime/compaction.js';
-export {
-  isContextOverflowError,
-  recoverFromContextOverflow,
-} from './runtime/contextOverflow.js';
-export type { OverflowRecoveryResult } from './runtime/contextOverflow.js';
+export { isContextOverflowError } from './runtime/contextOverflow.js';
 export {
   applyPromptCache,
   applyConversationCacheControl,
@@ -529,7 +525,7 @@ export {
   registerAiSdkOpenTelemetry,
   type AiSdkTelemetryConfig,
 } from './telemetry/aiSdkOtel.js';
-export type { RuntimeLike } from './runtime/RuntimeLike.js';
+export type { TurnCorrection } from './runtime/lastTurn.js';
 export {
   userInputToText,
   mergeUserInputContents,

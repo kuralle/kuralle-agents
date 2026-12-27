@@ -11,7 +11,7 @@ import { runInputErrorBody, runInputErrorStatus } from './runInputErrors.js';
 import type {
   StreamPart,
   RunOptions,
-  RuntimeLike,
+  Runtime,
   Session,
   SignalActor,
   UserInputContent,
@@ -21,7 +21,6 @@ import type {
 //   import { createOpenAICompatRouter } from '@kuralle-agents/hono-server';
 export {
   createOpenAICompatRouter,
-  type OpenAICompatRuntime,
   type CreateOpenAICompatRouterOptions,
   type ChatCompletionsRequest,
 } from './openaiCompat.js';
@@ -105,7 +104,10 @@ export type UpgradeWebSocket = (
 ) => Handler;
 
 export type KuralleChatRouterOptions = {
-  runtime: RuntimeLike;
+  runtime: Pick<
+    Runtime,
+    'run' | 'stream' | 'getSession' | 'deleteSession' | 'abortSession' | 'replayAuditLog'
+  >;
   upgradeWebSocket?: UpgradeWebSocket;
   /**
    * Controls widget welcome behavior for `/agents/chat/:sessionId`.
@@ -232,7 +234,7 @@ const coerceToString = (data: unknown): string => {
 };
 
 async function* iterateRuntimeParts(
-  runtime: RuntimeLike,
+  runtime: Pick<Runtime, 'run'>,
   opts: RunOptions,
 ): AsyncGenerator<StreamPart> {
   const handle = runtime.run({
@@ -243,7 +245,7 @@ async function* iterateRuntimeParts(
 }
 
 const collectResponse = async (
-  runtime: RuntimeLike,
+  runtime: Pick<Runtime, 'run'>,
   message: string,
   abortSignal: AbortSignal,
   sessionId?: string,

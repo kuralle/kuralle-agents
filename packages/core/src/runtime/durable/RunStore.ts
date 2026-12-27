@@ -103,21 +103,25 @@ export interface RunStore {
   ): Promise<void>;
   getSteps(runId: string): Promise<StepRecord[]>;
   getRunState(runId: string): Promise<RunState | null>;
+  /**
+   * Saves the run and sets `state.version`. Throws `StaleWriteError` when the run was saved since
+   * `state` was read, so that two processes cannot undo each other's work.
+   */
   putRunState(state: RunState, guard?: RunWriteGuard): Promise<void>;
+  /** Creates the run. Throws `StaleWriteError` when it exists, so two first messages do not mix. */
   initRun?(state: RunState): Promise<void>;
   pruneStepsBeforeEpoch?(runId: string, keepEpoch: number): Promise<void>;
   reserveSteps?(runId: string, count: number): Promise<number[]>;
   /**
    * Moves `leaseExpiresAt` in one atomic step while the run is `running` and `holder` has the
-   * lease, and otherwise writes nothing and returns `false`. Implement it when `putRunState` does
-   * not reject stale writes. Without it, Kuralle renews with `getRunState` and `putRunState`.
+   * lease, and otherwise writes nothing and returns `false`. `version` stays as it is. Without it,
+   * Kuralle renews with `getRunState` and `putRunState`.
    */
   renewLease?(runId: string, holder: string, leaseExpiresAt: number): Promise<boolean>;
   /**
    * Changes `leaseHolder` from `from` to `to` in one atomic step, or writes nothing and returns
-   * `false` when `from` is not the holder. Every other field stays as it is. Implement it when
-   * `putRunState` does not reject stale writes. Without it, Kuralle uses `getRunState` and
-   * `putRunState`.
+   * `false` when `from` is not the holder. Every other field stays as it is. Without it, Kuralle
+   * uses `getRunState` and `putRunState`.
    */
   transferLease?(runId: string, from: string, to: string): Promise<boolean>;
   listRuns(filter: RunFilter): AsyncIterable<RunRef>;

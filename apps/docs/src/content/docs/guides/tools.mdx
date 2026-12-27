@@ -212,6 +212,33 @@ The recovered value is validated against `output` and journaled as the success i
 
 `onError` is deliberately **not** called for a timeout, an abort, a schema violation, or an approval decision. Those are facts about the run, not results a tool may reinterpret.
 
+## Say something while a slow tool runs
+
+Set `interim` to a line that the user gets when the tool takes longer than `interimAfterMs`:
+
+```typescript
+const findOrder = defineTool({
+  name: 'find_order',
+  description: 'Find an order by its number',
+  input: z.object({ number: z.string() }),
+  interim: 'One moment, I am looking it up.',
+  interimAfterMs: 800,
+  execute: async ({ number }) => orders.find(number),
+});
+```
+
+The line arrives as ordinary text parts, so every client shows it. It is not part of the reply: it is not saved in the conversation and is not in `result.text`. To tell it apart in the stream, read `interim` on the `text-start` part:
+
+```typescript
+for await (const part of handle.events) {
+  if (part.type === 'text-start' && part.payload.interim) {
+    console.log('waiting for', part.payload.interim.toolName);
+  }
+}
+```
+
+Use this when you measure how long the first word of the answer takes. Otherwise the interim line counts as the answer.
+
 ## Streaming progress from a tool
 
 A tool can be an async generator. Each `yield` is emitted immediately as an internal `tool-result` part marked `preliminary: true`; the aggregate is still the tool's result and the only thing journaled:

@@ -290,7 +290,7 @@ function foldEvent(view: TurnView, event: LoggedEvent): void {
         view,
         id,
         'info',
-        `Recovered overflow (stripped ${part.payload.strippedCount}, compacted=${part.payload.compacted})`,
+        `Recovered overflow (compacted=${part.payload.compacted})`,
       );
       break;
     case 'error':

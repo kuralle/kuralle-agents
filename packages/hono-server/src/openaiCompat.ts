@@ -1,14 +1,14 @@
 import { Hono, type Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import type { ModelMessage } from 'ai';
-import { settledTurnEvents, type StreamPart, type RuntimeLike, type TurnHandle } from '@kuralle-agents/core';
+import { settledTurnEvents, type StreamPart, type Runtime, type TurnHandle } from '@kuralle-agents/core';
 import crypto from 'node:crypto';
 import { runInputErrorBody, runInputErrorStatus } from './runInputErrors.js';
 
 type SystemPromptMode = 'agent' | 'merge';
 
 export interface CreateOpenAICompatRouterOptions {
-  runtime: RuntimeLike;
+  runtime: Pick<Runtime, 'run' | 'getSession' | 'getConversationLength'>;
   apiKey?: string;
   agentId?: string;
   sessionKey?: (req: Context) => string | undefined;
@@ -230,14 +230,14 @@ function buildSeedMessages(messages: OpenAIChatMessage[]): ModelMessage[] | unde
 }
 
 async function resolveHistoryDelta(
-  runtime: RuntimeLike,
+  runtime: Pick<Runtime, 'getConversationLength'>,
   sessionId: string,
   messages: OpenAIChatMessage[],
   isNewSession: boolean,
 ): Promise<ModelMessage[] | undefined> {
   if (isNewSession) return undefined;
   const prior = buildPriorModelMessages(messages);
-  const existingLen = (await runtime.getConversationLength?.(sessionId)) ?? 0;
+  const existingLen = await runtime.getConversationLength(sessionId);
   if (prior.length <= existingLen) return undefined;
   return prior.slice(existingLen);
 }
@@ -531,4 +531,3 @@ export function createOpenAICompatRouter(opts: CreateOpenAICompatRouterOptions):
   return createChatCompletionsApp(opts);
 }
 
-export type { RuntimeLike as OpenAICompatRuntime } from '@kuralle-agents/core';

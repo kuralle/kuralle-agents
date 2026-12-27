@@ -5,8 +5,6 @@ import { createRuntime } from '../../src/runtime/Runtime.js';
 import type { RunStore } from '../../src/runtime/durable/RunStore.js';
 import { SessionRunStore } from '../../src/runtime/durable/SessionRunStore.js';
 import { recoverOrphanedRuns } from '../../src/runtime/durable/sweep.js';
-import type { RunState } from '../../src/runtime/durable/types.js';
-import { StaleWriteError } from '../../src/session/SessionStore.js';
 import { MemoryStore } from '../../src/session/stores/MemoryStore.js';
 import { defineTool } from '../../src/tools/effect/defineTool.js';
 import { defineAgent } from '../../src/types/agentConfig.js';
@@ -17,32 +15,9 @@ const TTL = 150;
 const SLOW = TTL * 4;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** Rejects a save made from an outdated read, as the Postgres and Durable Object stores do. */
+/** Renews with a whole save, as the Postgres and Durable Object stores do. */
 class VersionedRunStore extends SessionRunStore {
-  private readonly versions = new Map<string, number>();
   override renewLease = undefined as unknown as SessionRunStore['renewLease'];
-
-  override async getRunState(runId: string): Promise<RunState | null> {
-    const version = this.versions.get(runId);
-    const state = await super.getRunState(runId);
-    return state && Object.assign(state, { version });
-  }
-
-  override async putRunState(state: RunState & { version?: number }): Promise<void> {
-    const saved = this.versions.get(state.runId) ?? 0;
-    if (state.version && state.version !== saved) {
-      throw new StaleWriteError(state.runId, state.version, saved);
-    }
-    this.versions.set(state.runId, saved + 1);
-    await super.putRunState(state);
-    state.version = saved + 1;
-  }
-
-  override async initRun(state: RunState & { version?: number }): Promise<void> {
-    await super.initRun(state);
-    this.versions.set(state.runId, 1);
-    state.version = 1;
-  }
 }
 
 /** Counts the writes that reach the session, including those of the run store that lives in it. */

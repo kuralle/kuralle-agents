@@ -204,16 +204,10 @@ async function renewRunLease(
   // Write back what is saved, not `live`: the turn may be halfway through changing it.
   const saved = await store.getRunState(live.runId);
   if (!holdsRunLease(saved, holder)) return false;
-  const read: Record<string, unknown> = { ...saved };
+  const { version } = saved;
   saved.leaseExpiresAt = leaseExpiresAt;
   await store.putRunState(saved);
-
-  // A store with optimistic concurrency stamps its new version on the object it saved. The turn's
-  // next save needs that version too, unless `live` was already behind: that save must still fail.
-  const turn = live as unknown as Record<string, unknown>;
-  for (const [key, value] of Object.entries(saved)) {
-    if (key === 'leaseExpiresAt' || value === read[key]) continue;
-    if (turn[key] === read[key]) turn[key] = value;
-  }
+  // The turn's next save needs the new version, unless `live` was already behind: that must fail.
+  if (live.version === version) live.version = saved.version;
   return true;
 }

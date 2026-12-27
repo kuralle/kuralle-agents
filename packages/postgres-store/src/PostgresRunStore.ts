@@ -33,8 +33,6 @@ export type PostgresRunStoreOptions = {
 const defaultStateTable = 'kuralle_run_state';
 const defaultStepsTable = 'kuralle_run_steps';
 
-type VersionedRunState = RunState & { version?: number };
-
 function pgCode(error: unknown): string | undefined {
   if (!error || typeof error !== 'object') return undefined;
   const value = (error as { code?: unknown }).code;
@@ -80,22 +78,6 @@ function asOptionalNumber(value: unknown): number | undefined {
   return asNumber(value);
 }
 
-function attachedVersion(state: RunState): number {
-  const value = (state as VersionedRunState).version;
-  return typeof value === 'number' ? value : 0;
-}
-
-function stripVersion(state: RunState): RunState {
-  const clone = cloneJson(state) as VersionedRunState;
-  delete clone.version;
-  return clone;
-}
-
-function withVersion(state: RunState, version: number): RunState {
-  const clone = cloneJson(state) as VersionedRunState;
-  clone.version = version;
-  return clone;
-}
 
 export class PostgresRunStore implements RunStore {
   readonly guardsWrites = true;
@@ -206,14 +188,13 @@ export class PostgresRunStore implements RunStore {
     );
     const row = result.rows[0] as { state: unknown; version: number } | undefined;
     if (!row) return null;
-    return withVersion(parseJson<RunState>(row.state), asNumber(row.version));
+    return { ...parseJson<RunState>(row.state), version: asNumber(row.version) };
   }
 
   async putRunState(state: RunState, guard?: RunWriteGuard): Promise<void> {
     await this.ready;
-    const expected = attachedVersion(state);
-    const persisted = stripVersion(state);
-    persisted.updatedAt = Date.now();
+    const expected = state.version ?? 0;
+    const persisted: RunState = { ...state, version: undefined, updatedAt: Date.now() };
     // A guarded write only updates: an insert could bring back a run that was just deleted.
     const sql = guard
       ? `UPDATE ${this.stateTable} SET
@@ -253,7 +234,7 @@ export class PostgresRunStore implements RunStore {
       ],
     );
     if ((result.rowCount ?? 0) > 0) {
-      (state as VersionedRunState).version = asNumber(result.rows[0]?.version);
+      state.version = asNumber(result.rows[0]?.version);
       return;
     }
     await this.assertHeld(state.runId, guard);
@@ -267,32 +248,24 @@ export class PostgresRunStore implements RunStore {
 
   async initRun(state: RunState): Promise<void> {
     await this.ready;
-    const persisted = stripVersion(state);
-    await this.withTransaction(async (client) => {
-      await client.query(
-        `INSERT INTO ${this.stateTable} (run_id, session_id, kind, status, flow_name, state, version, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb, 1, to_timestamp($7 / 1000.0))
-         ON CONFLICT (run_id) DO UPDATE SET
-           session_id = EXCLUDED.session_id,
-           kind = EXCLUDED.kind,
-           status = EXCLUDED.status,
-           flow_name = EXCLUDED.flow_name,
-           state = EXCLUDED.state,
-           version = 1,
-           updated_at = EXCLUDED.updated_at`,
-        [
-          persisted.runId,
-          persisted.sessionId,
-          'conversation',
-          persisted.status,
-          null,
-          JSON.stringify(persisted),
-          persisted.updatedAt,
-        ],
-      );
-      await client.query(`DELETE FROM ${this.stepsTable} WHERE run_id = $1`, [state.runId]);
-    });
-    (state as VersionedRunState).version = 1;
+    const persisted: RunState = { ...state, version: undefined };
+    const created = await this.client.query(
+      `INSERT INTO ${this.stateTable} (run_id, session_id, kind, status, flow_name, state, version, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, 1, to_timestamp($7 / 1000.0))
+       ON CONFLICT (run_id) DO NOTHING
+       RETURNING version`,
+      [
+        persisted.runId,
+        persisted.sessionId,
+        'conversation',
+        persisted.status,
+        null,
+        JSON.stringify(persisted),
+        persisted.updatedAt,
+      ],
+    );
+    if (created.rows.length === 0) throw new StaleWriteError(state.runId, 0, 1);
+    state.version = 1;
   }
 
   async pruneStepsBeforeEpoch(runId: string, keepEpoch: number): Promise<void> {

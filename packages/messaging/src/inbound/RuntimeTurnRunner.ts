@@ -1,9 +1,9 @@
-import { settledTurnEvents, type RuntimeLike, type TurnHandle } from '@kuralle-agents/core';
+import { settledTurnEvents, type Runtime, type TurnHandle } from '@kuralle-agents/core';
 import { conversationKeyToString } from './ledger.js';
 import type { TurnResult, TurnRunner } from './types.js';
 
 export class RuntimeTurnRunner implements TurnRunner {
-  constructor(private readonly runtime: Pick<RuntimeLike, 'run'>) {}
+  constructor(private readonly runtime: Pick<Runtime, 'run'>) {}
 
   runTurn(args: Parameters<TurnRunner['runTurn']>[0]): Promise<TurnResult> {
     return collect(this.runtime.run({

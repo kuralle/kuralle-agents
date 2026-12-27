@@ -5,7 +5,7 @@
  * router config, and stream mapper options.
  */
 
-import type { RuntimeLike, StreamPart, ResolvedSelection, UserInputContent, InjectableTimer } from '@kuralle-agents/core';
+import type { Runtime, StreamPart, ResolvedSelection, UserInputContent, InjectableTimer } from '@kuralle-agents/core';
 import type { OutboundPipeline } from '../adapter/outbound-pipeline.js';
 import type { WindowStore } from '../adapter/window-store.js';
 import type { ConsentStore } from '../adapter/consent-store.js';
@@ -54,7 +54,7 @@ export interface ErrorContext {
  * platform clients with the Kuralle runtime.
  */
 export interface MessagingRouterConfig {
-  runtime: RuntimeLike;
+  runtime: Pick<Runtime, 'run' | 'getSessionStore'>;
   platforms: Record<string, PlatformClient>;
   sessionResolver?: SessionResolver;
   /** Custom inbound input resolvers; defaults to `[InteractiveResolver, TextResolver]`. */

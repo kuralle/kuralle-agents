@@ -9,6 +9,8 @@ export interface StreamPartBase<Channel extends StreamChannel = StreamChannel> {
 
 export interface TextStartPayload {
   id: string;
+  /** Set when this text is a tool's `interim` line, spoken while the tool runs, and not the reply. */
+  interim?: { toolName: string };
 }
 
 export interface TextDeltaPayload {
@@ -157,7 +159,6 @@ export interface CompactionSkippedPayload {
 }
 
 export interface ContextOverflowRecoveredPayload {
-  strippedCount: number;
   compacted: boolean;
 }
 

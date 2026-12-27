@@ -52,6 +52,8 @@ export interface ProcedureRuntimeState {
   stateHash: string;
   lastModifiedTurn: number;
   summaryShownForHash?: string;
+  /** The harness turn whose reply first showed those values. */
+  summaryShownAtTurn?: number;
   executedActions?: string[];
   completed?: boolean;
   /** The call that the user agreed to, and the values they agreed to. */
@@ -119,9 +121,24 @@ function repliedToSummary(rt: ProcedureRuntimeState, runState: Record<string, un
 export function stampProcedureSummariesShown(runState: Record<string, unknown>): void {
   const procs = readProceduresState(runState);
   for (const rt of Object.values(procs)) {
-    if (!rt.completed && rt.stateHash) {
+    if (!rt.completed && rt.stateHash && rt.summaryShownForHash !== rt.stateHash) {
       rt.summaryShownForHash = rt.stateHash;
+      rt.summaryShownAtTurn = readHarnessTurn(runState);
     }
+  }
+}
+
+/** Call when the user took back the message that confirmed an action, which may still wait to run. */
+export function withdrawConfirmations(runState: Record<string, unknown>): void {
+  for (const rt of Object.values(readProceduresState(runState))) delete rt.confirmed;
+}
+
+/** Call when the last reply did not reach the user in full. Values shown in an older one still count. */
+export function unstampProcedureSummaries(runState: Record<string, unknown>): void {
+  for (const rt of Object.values(readProceduresState(runState))) {
+    if (rt.summaryShownAtTurn !== readHarnessTurn(runState)) continue;
+    delete rt.summaryShownForHash;
+    delete rt.summaryShownAtTurn;
   }
 }
 

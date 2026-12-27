@@ -299,6 +299,53 @@ const sweepDriver = (): ChannelDriver => ({
   },
 });
 
+/** Answers with the conversation it was given, slowly enough for two turns to overlap if they could. */
+const recitingDriver = (): ChannelDriver => {
+  let running = 0;
+  return {
+    async runAgentTurn(_node, ctx) {
+      running += 1;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const heard = ctx.runState.messages.map(({ role, content }) => `${role}: ${String(content)}`);
+      const text = running > 1 ? 'two turns ran at once' : `[${heard.join(' | ')}]`;
+      running -= 1;
+      const id = crypto.randomUUID();
+      ctx.emit({ channel: 'client', type: 'text-start', payload: { id } });
+      ctx.emit({ channel: 'client', type: 'text-delta', payload: { id, delta: text } });
+      ctx.emit({ channel: 'client', type: 'text-end', payload: { id } });
+      return { text, toolResults: [] };
+    },
+    async awaitUser() {
+      return { type: 'message' as const, input: '' };
+    },
+  };
+};
+
+/** Fixture for a host that also takes calls: `/call` runs a turn outside the chat protocol. */
+export class TestCallAgent extends KuralleAgent {
+  protected getAgents(): HarnessConfig['agents'] {
+    return [{ id: 'desk', instructions: 'Help.', model: {} as LanguageModel }];
+  }
+
+  protected getDefaultAgentId(): string {
+    return 'desk';
+  }
+
+  protected getRuntimeConfig(): Partial<HarnessConfig> {
+    return { driver: recitingDriver() };
+  }
+
+  override async onRequest(request: Request): Promise<Response> {
+    if (new URL(request.url).pathname !== '/call') return super.onRequest(request);
+    const { said, heard } = (await request.json()) as { said: string; heard?: string };
+    const runtime = await this.getRuntime();
+    const sessionId = this.getDurableObjectId();
+    const { text } = await runtime.run({ sessionId, input: said, turnId: 'call' });
+    if (heard) await runtime.correctTurn(sessionId, 'call', { received: [heard], cutShort: true });
+    return Response.json({ response: text });
+  }
+}
+
 /** Fixture for the run sweeper: seeds a crashed run, then lets the real sweep job finish it. */
 export class TestSweepAgent extends KuralleAgent {
   private swept: string[] = [];

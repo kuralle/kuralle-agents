@@ -102,12 +102,14 @@ Write the reason as an instruction the model can act on. For a rule that needs a
 
 Only a message from the user counts. A [wake](/guides/tools#know-what-started-the-turn), a run without input, and a handoff to another agent do not unlock the action. A reply counts until the agent has answered it, so an old "yes" cannot start an action later. Any change to the details needs a new confirmation.
 
-The agent's `controlModel`, or its `model` when that is not set, decides whether the reply agrees. It works in any language and uses no word lists. It runs only when the model calls the action and the first two conditions are true. That adds one short model call, two to six seconds in our tests, depending on the model. An unclear reply does not count, and if the check fails with an error, the action does not run.
+The agent's `controlModel`, or its `model` when that is not set, decides whether the reply agrees. It works in any language and uses no word lists. It runs only when the model calls the action and the first two conditions are true. That adds one short model call, about two seconds in our tests, depending on the model. An unclear reply does not count, and if the check fails with an error, the action does not run.
+
+If your application can deliver only part of a reply, such as a voice call where the caller interrupts, report it with [`correctTurn`](/guides/sessions#when-the-user-got-less-than-the-agent-wrote). Details that the user did not hear do not count as shown.
 
 Keep "read the details back and ask" in your instructions, because the check compares the reply with what the agent asked.
 
 <Aside type="caution">
-A model makes this decision, so it can be wrong. In our test of 59 replies in nine languages, two larger models accepted no wrong reply and one small model accepted one. Use a capable `controlModel` for actions that move money, and add [`needsApproval`](/guides/durable-execution#pause-for-approval) when a person must decide.
+A model makes this decision, so it can be wrong. In our test of 59 replies in nine languages, `gpt-4.1`, `gpt-4.1-mini`, and `gpt-5.4-mini` accepted no wrong reply, and asked again for one to three clear ones. Use a capable `controlModel` for actions that move money, and add [`needsApproval`](/guides/durable-execution#pause-for-approval) when a person must decide.
 </Aside>
 
 To decide it yourself, for example from the id of a button, set `confirmationCheck` on the runtime:

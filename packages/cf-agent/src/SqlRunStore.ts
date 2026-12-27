@@ -19,8 +19,6 @@ import {
 } from '@kuralle-agents/core';
 import type { SqlExecutor } from './types.js';
 
-type VersionedRunState = RunState & { version?: number };
-
 type Clause = {
   sql: string;
   value?: unknown;
@@ -53,23 +51,6 @@ function asNumber(value: unknown): number {
 function asOptionalNumber(value: unknown): number | undefined {
   if (value == null) return undefined;
   return asNumber(value);
-}
-
-function attachedVersion(state: RunState): number {
-  const value = (state as VersionedRunState).version;
-  return typeof value === 'number' ? value : 0;
-}
-
-function stripVersion(state: RunState): RunState {
-  const clone = cloneJson(state) as VersionedRunState;
-  delete clone.version;
-  return clone;
-}
-
-function withVersion(state: RunState, version: number): RunState {
-  const clone = cloneJson(state) as VersionedRunState;
-  clone.version = version;
-  return clone;
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -202,15 +183,14 @@ export class SqlRunStore implements RunStore {
     `;
     const row = rows[0];
     if (!row) return null;
-    return withVersion(parseJson<RunState>(row.state), asNumber(row.version));
+    return { ...parseJson<RunState>(row.state), version: asNumber(row.version) };
   }
 
   async putRunState(state: RunState, guard?: RunWriteGuard): Promise<void> {
     this.ensureTables();
     this.assertHeld(state.runId, guard);
-    const expected = attachedVersion(state);
-    const persisted = stripVersion(state);
-    persisted.updatedAt = Date.now();
+    const expected = state.version ?? 0;
+    const persisted: RunState = { ...state, version: undefined, updatedAt: Date.now() };
     const result = this.sql<{ version: number }>`
       INSERT INTO kuralle_run_state (run_id, session_id, kind, status, flow_name, state, version, updated_at)
       VALUES (
@@ -230,7 +210,7 @@ export class SqlRunStore implements RunStore {
       RETURNING version
     `;
     if (result.length > 0) {
-      (state as VersionedRunState).version = asNumber(result[0]?.version);
+      state.version = asNumber(result[0]?.version);
       return;
     }
     const current = this.sql<{ version: number }>`
@@ -241,27 +221,19 @@ export class SqlRunStore implements RunStore {
 
   async initRun(state: RunState): Promise<void> {
     this.ensureTables();
-    const persisted = stripVersion(state);
-    await this.withTransaction(() => {
-      this.sql`
-        INSERT INTO kuralle_run_state (run_id, session_id, kind, status, flow_name, state, version, updated_at)
-        VALUES (
-          ${persisted.runId}, ${persisted.sessionId}, ${'conversation'},
-          ${persisted.status}, ${null}, ${JSON.stringify(persisted)},
-          ${1}, ${persisted.updatedAt}
-        )
-        ON CONFLICT (run_id) DO UPDATE SET
-          session_id = excluded.session_id,
-          kind = excluded.kind,
-          status = excluded.status,
-          flow_name = excluded.flow_name,
-          state = excluded.state,
-          version = 1,
-          updated_at = excluded.updated_at
-      `;
-      this.sql`DELETE FROM kuralle_run_steps WHERE run_id = ${state.runId}`;
-    });
-    (state as VersionedRunState).version = 1;
+    const persisted: RunState = { ...state, version: undefined };
+    const created = this.sql<{ version: number }>`
+      INSERT INTO kuralle_run_state (run_id, session_id, kind, status, flow_name, state, version, updated_at)
+      VALUES (
+        ${persisted.runId}, ${persisted.sessionId}, ${'conversation'},
+        ${persisted.status}, ${null}, ${JSON.stringify(persisted)},
+        ${1}, ${persisted.updatedAt}
+      )
+      ON CONFLICT (run_id) DO NOTHING
+      RETURNING version
+    `;
+    if (created.length === 0) throw new StaleWriteError(state.runId, 0, 1);
+    state.version = 1;
   }
 
   async pruneStepsBeforeEpoch(runId: string, keepEpoch: number): Promise<void> {
