@@ -37,7 +37,8 @@ export const aiSdkStep: ModelStep = async (request, emit) => {
   learnFromWarnings(model, step.warnings);
   return {
     finishReason: step.finishReason,
-    messages: step.response.messages,
+    // The SDK answers a call it finds invalid by itself. The conversation answers every call.
+    messages: step.response.messages.filter(({ role }) => role !== 'tool'),
     calls: step.toolCalls,
     usage: step.usage,
   };

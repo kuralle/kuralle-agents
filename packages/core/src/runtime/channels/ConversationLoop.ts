@@ -3,6 +3,8 @@ import type { TurnIncompletePayload } from '../../types/stream.js';
 import { isControlFlowSignal } from '../controlFlowSignal.js';
 import { aiSdkStep } from './aiSdkStep.js';
 import type { AnyTool } from '../../types/effectTool.js';
+import type { RunContext } from '../../types/run-context.js';
+import { toolErrorResult } from '../../tools/controlResults.js';
 import { createTextBlockJoiner, type TextBlockJoiner } from './textBlocks.js';
 import type { ModelDecision } from '../durable/types.js';
 import { dispatchModelToolCalls, toolResultMessage, type ModelToolCall } from './executeModelTool.js';
@@ -30,6 +32,18 @@ function decide(result: StepResult, finalAnswer: boolean, remaining: number): De
   if (finalAnswer || !result.calls.length) return 'error';
   if (!(result.calls.length <= remaining)) return 'tool-budget';
   return 'dispatch';
+}
+
+/** Answers a call from a batch that named a tool the model was not offered. None of the batch runs. */
+function refuse(ctx: RunContext, { toolCallId, toolName, input }: ModelToolCall, offered: string[]) {
+  const result = toolErrorResult(
+    offered.includes(toolName)
+      ? `Tool "${toolName}" was not run, because the same answer called a tool that is not available. Call it again if it is still needed.`
+      : `Tool "${toolName}" is not available. Available tools: ${offered.join(', ') || 'none'}.`,
+  );
+  ctx.emit({ channel: 'internal', type: 'tool-call', payload: { toolName, args: input, toolCallId } });
+  ctx.emit({ channel: 'internal', type: 'tool-result', payload: { toolName, result, toolCallId } });
+  return toolResultMessage({ toolCallId, toolName, input }, result);
 }
 
 /** Kuralle owns continuation, effects and approval checkpoints. Providers supply one step. */
@@ -132,12 +146,13 @@ export class ConversationLoop implements ModelTurnLoop {
       ctx.emit({ channel: 'internal', type: 'turn-incomplete', payload: { ...state.incomplete, hadText: written !== '' } });
       return;
     }
-    for (const call of result.calls) {
-      if (!tools || !Object.hasOwn(tools, call.toolName)) {
-        throw new Error(`Tool "${call.toolName}" is unavailable in this step`);
-      }
+    const offered = Object.keys(tools ?? {});
+    let { messages: answer, calls } = result;
+    if (!calls.every(({ toolName }) => offered.includes(toolName))) {
+      answer = [...answer, ...calls.map((call) => refuse(ctx, call, offered))];
+      calls = [];
     }
-    if (purpose !== 'speaking') return result;
-    return ctx.recordDecision(step, { ...result, text: written }, localTools);
+    if (purpose !== 'speaking') return { messages: answer, calls };
+    return ctx.recordDecision(step, { messages: answer, calls, text: written }, localTools);
   }
 }

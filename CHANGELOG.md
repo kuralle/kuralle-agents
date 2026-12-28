@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A tool that does not exist:** when the model called a tool that it was not offered, the turn failed and the user got no reply. The model now reads that the tool is not available and which tools are, and continues. Nothing from that answer runs, as before: its other calls are reported as not run, so the model can make them again.
+- **Two results for one call:** when the model sent arguments that a tool rejects, it was shown two results for the same call. It now sees one.
+
 ## 0.31.0 — No charge without a reply, no second refund after a crash
 
 Fixes faults that could move money when it should not, and lets a voice or messaging host record what the user really received. Most agents need no code changes. Check the notes below if you use `requiresConfirmation`, a custom run store, a custom tool executor, a custom model loop, or your own adapter. Upgrade every Kuralle package together.
