@@ -170,6 +170,16 @@ it('runs a `replay: false` tool again, and only that tool', async () => {
   expect(next.calls[0]?.prompt).toContain('"reading":2');
 });
 
+it('refunds once when the model also named a tool that does not exist', async () => {
+  const world = newWorld();
+  const disk = await crashAfter([call('no_such_tool'), REFUND], world);
+  const next = startProcess(disk, world, refundAgent('the parcel came late'));
+  expect((await next.runtime.run(ASK)).text).toBe(REFUNDED);
+  expect(world.refunds).toEqual(['late delivery']);
+  expect(next.calls).toHaveLength(1);
+  expect(next.calls[0]?.prompt).toContain('no_such_tool');
+});
+
 it('streams the text the model wrote beside a call, without asking for it again', async () => {
   const world = newWorld();
   const disk = await crashAfter([{ text: 'One moment.', ...REFUND }], world);

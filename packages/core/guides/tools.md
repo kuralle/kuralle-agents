@@ -208,6 +208,8 @@ The recovered value is validated against `output` and journaled as the success i
 
 `onError` is deliberately **not** called for a timeout, an abort, a schema violation, or an approval decision. Those are facts about the run, not results a tool may reinterpret.
 
+If the model calls a tool that does not exist, or one that is hidden at that moment, the turn continues. The model reads that the tool is not available and which tools are. No other call from the same answer runs, and the model is told so.
+
 ## Say something while a slow tool runs
 
 Set `interim` to a line that the user gets when the tool takes longer than `interimAfterMs`:
