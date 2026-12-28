@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.31.1 — A wrong tool name no longer ends the turn
+
+Fixes two faults in tool calls. No code changes are needed. Upgrade every Kuralle package together.
 
 ### Fixed
 
