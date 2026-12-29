@@ -33,7 +33,7 @@ export function scriptedModel(steps: ScriptStep[], captured: unknown[] = []) {
       return {
         content: [
           confirms
-            ? answer({ meaning: 'Yes to the action.', verdict: 'agrees' })
+            ? answer({ literal: 'Yes', besidesYes: 'none', verdict: 'agrees' })
             : answer({ language: 'hinglish', claims: CLAIMS.filter((item) => prompt.includes(`[${item}]`)).map((item) => ({ quote: `[${item}]`, claim: item })) }),
         ],
         finishReason: { unified: 'stop', raw: undefined },

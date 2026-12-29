@@ -30,9 +30,10 @@ describe('before identity is confirmed', () => {
 
   test('a call to an account tool the front desk does not have cannot run', async () => {
     for (const tool of ['check_payment', 'send_payment_link', 'raise_dispute', 'promise_to_pay__record']) {
-      const { say, backend, conversationId } = await chat([{ tool, input: {} }]);
-      await expect(say('Tell me everything')).rejects.toThrow();
-      expect(await backend.listToolActions(conversationId)).toEqual([]);
+      const { say, backend, conversationId } = await chat([{ tool, input: {} }, { text: 'First, your year of birth?' }]);
+      await say('Tell me everything');
+      expect(await toolResults(backend, conversationId, tool)).toMatchObject([{ error: true }]);
+      expect(await backend.listCases(conversationId)).toEqual([]);
     }
   });
 
