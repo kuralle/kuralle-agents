@@ -23,4 +23,6 @@ export class SerialGate {
  */
 export interface SerialScope {
   gate?: SerialGate;
+  /** The tool finishes when the user interrupts, so the calls it makes must run too. */
+  finishes?: boolean;
 }

@@ -173,7 +173,7 @@ A newer message, or a new wake, replaces an older message that never got a reply
 
 Retry a message on the process that owns its session. A retry on a second process, while the first is still working, starts the turn twice. See [Choose storage and route sessions](#choose-storage-and-route-sessions).
 
-A correction cannot undo a remote write that has already happened. Set `interruptible: false` on a write that should finish even when the user changes their mind. Its `timeoutMs` still applies.
+A correction cannot undo a remote write that has already happened. A tool that already started finishes, and the corrected turn reads its result. See [Let the user interrupt](./tools.md#let-the-user-interrupt).
 
 ## Keep tools safe to replay
 

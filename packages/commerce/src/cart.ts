@@ -73,6 +73,7 @@ export function createCartTools(options: CartToolsOptions): Record<string, AnyTo
     name: 'product_search',
     description: 'Search the product catalog. Returns matching products with ids and prices.',
     input: searchInput,
+    interruptible: true,
     execute: async (args) => {
       const products = await catalog.search(args.query);
       return { products, count: products.length };
