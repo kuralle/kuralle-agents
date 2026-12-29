@@ -723,14 +723,18 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
           payload: { toolName: name, args, toolCallId, imperative: true },
         });
       }
-      const serialScope: SerialScope = { gate: options?.callerScope?.gate };
+      const partOfRunningTool = options?.callerScope?.finishes === true;
+      const serialScope: SerialScope = {
+        gate: options?.callerScope?.gate,
+        finishes: partOfRunningTool || !def?.interruptible,
+      };
       const executeTool = () =>
         toolExecutorHolder.executor.execute({
           name,
           args,
           session: deps.session,
           toolCallId,
-          abortSignal: toolSignal,
+          abortSignal: partOfRunningTool ? undefined : toolSignal,
           def: options?.def,
           toolCtx: toolContext(effectKey, serialScope, options?.toolCtx),
           serialScope,
@@ -868,7 +872,7 @@ export function contextFromSnapshot(deps: CtxDeps): RunContext {
             ...(operation.source === 'action' ? { imperative: true } : {}),
           },
         });
-        const serialScope: SerialScope = {};
+        const serialScope: SerialScope = { finishes: !def?.interruptible };
         const execute = () =>
           toolExecutorHolder.executor.execute({
             name: operation.toolName,

@@ -67,7 +67,7 @@ defineTool({
   output?: …,
   execute: (args, ctx?) => Promise<R> | AsyncIterable<R>,   // required
   needsApproval?: boolean,               // sugar for a policy returning `ask`
-  interruptible?: boolean,
+  interruptible?: boolean,               // stop when the user interrupts; for tools that only read
   interim?: string,                      // text shown while the tool runs; marked `interim` on `text-start`
   interimAfterMs?: number,
   timeoutMs?: number,

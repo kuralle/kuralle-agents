@@ -117,6 +117,7 @@ export function buildKnowledgeTool(
         .min(1, 'Query must not be empty.')
         .describe("What to look up, in the user's language."),
     }),
+    interruptible: true,
     execute: async ({ query }, ctx) => {
       const { results, events } = await provider.retrieve(query, undefined, overrides, false);
 

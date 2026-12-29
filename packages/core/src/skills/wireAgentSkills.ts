@@ -66,6 +66,7 @@ export async function wireAgentSkills(
       name: decl.name,
       description: decl.description,
       input: decl.parameters as z.ZodTypeAny,
+      interruptible: true,
       execute: async (args) => decl.execute(args),
     });
   }

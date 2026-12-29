@@ -6,6 +6,7 @@ import type { ToolEnforcer } from '../../guards/ToolEnforcer.js';
 import {
   cancelledPlaceholder,
   inProgressPlaceholder,
+  interruptedPlaceholder,
   PairingTracker,
   type ToolCallPair,
 } from './pairing.js';
@@ -13,6 +14,9 @@ import { ToolTimeoutError } from './errors.js';
 import { SerialGate, type SerialScope } from './SerialGate.js';
 import { ToolValidationError, validateAndSanitize, validateOutput } from './schema.js';
 import { stopsTurn } from '../../runtime/controlFlowSignal.js';
+
+/** How long an interrupted turn waits for a running tool that has no `timeoutMs`. */
+const FINISH_AFTER_INTERRUPTION_MS = 30_000;
 
 export interface CoreToolExecutorConfig {
   tools: Record<string, AnyTool>;
@@ -165,11 +169,12 @@ export class CoreToolExecutor implements EffectToolExecutor {
     const requestId: string = toolCallId ?? globalThis.crypto.randomUUID();
     this.pairing.openRequest(name, args.args, requestId);
 
-    if (abortSignal?.aborted) {
+    const cancel = () => {
       const placeholder = cancelledPlaceholder(requestId, name);
       this.pairing.closePair(requestId, 'cancelled', placeholder);
       return placeholder;
-    }
+    };
+    if (abortSignal?.aborted) return cancel();
 
     let sanitizedArgs: unknown;
     try {
@@ -204,10 +209,19 @@ export class CoreToolExecutor implements EffectToolExecutor {
       }
     }
 
+    if (abortSignal?.aborted) return cancel();
+
     let interimTimer: ReturnType<typeof setTimeout> | undefined;
 
+    let stopWaitingTimer: ReturnType<typeof setTimeout> | undefined;
+    let stopWaiting!: () => void;
+    const interrupted = new Promise<never>((_, reject) => {
+      stopWaiting = () => reject(new DOMException('Aborted', 'AbortError'));
+    });
     const onAbort = (): void => {
       if (interimTimer) clearTimeout(interimTimer);
+      if (def.interruptible) stopWaiting();
+      else if (!def.timeoutMs) stopWaitingTimer = setTimeout(stopWaiting, FINISH_AFTER_INTERRUPTION_MS);
     };
     abortSignal?.addEventListener('abort', onAbort, { once: true });
 
@@ -231,7 +245,7 @@ export class CoreToolExecutor implements EffectToolExecutor {
       // we stop waiting for it. Racing alone abandoned the promise while the work continued.
       const timeoutSignal =
         timeoutMs != null && timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
-      const effectiveSignal = composeSignals(def.interruptible === false ? undefined : abortSignal, timeoutSignal);
+      const effectiveSignal = composeSignals(def.interruptible ? abortSignal : undefined, timeoutSignal);
 
       const executeCtx: ToolContext | undefined = toolCtx
         ? { ...toolCtx, abortSignal: effectiveSignal }
@@ -257,19 +271,13 @@ export class CoreToolExecutor implements EffectToolExecutor {
 
       // The signals above cancel a cooperative tool; these racers stop us waiting on one that
       // ignores them. Both are needed — neither alone bounds the call.
-      const abortPromise =
-        abortSignal && def.interruptible !== false
-          ? rejectOnAbort(abortSignal, () => new DOMException('Aborted', 'AbortError'))
-          : null;
       const timeoutPromise = timeoutSignal
         ? rejectOnAbort(timeoutSignal, () => new ToolTimeoutError(name, timeoutMs!))
         : null;
 
-      const racers: Promise<unknown>[] = [executePromise];
-      if (abortPromise) racers.push(abortPromise);
-      if (timeoutPromise) racers.push(timeoutPromise);
-      const rawResult =
-        racers.length > 1 ? await Promise.race(racers) : await executePromise;
+      const rawResult = await Promise.race(
+        timeoutPromise ? [executePromise, interrupted, timeoutPromise] : [executePromise, interrupted],
+      );
 
       if (interimTimer) clearTimeout(interimTimer);
 
@@ -285,12 +293,12 @@ export class CoreToolExecutor implements EffectToolExecutor {
       if (interimTimer) clearTimeout(interimTimer);
 
       if (error instanceof DOMException && error.name === 'AbortError') {
-        const placeholder = cancelledPlaceholder(requestId, name);
+        const placeholder = interruptedPlaceholder(requestId, name);
         callRecord.success = false;
         callRecord.error = error;
         callRecord.durationMs = Date.now() - callRecord.timestamp;
         this.callHistory.push(callRecord);
-        this.pairing.closePair(requestId, 'cancelled', placeholder);
+        this.pairing.closePair(requestId, 'interrupted', placeholder);
         return placeholder;
       }
 
@@ -333,6 +341,7 @@ export class CoreToolExecutor implements EffectToolExecutor {
       throw err;
     } finally {
       abortSignal?.removeEventListener('abort', onAbort);
+      if (stopWaitingTimer) clearTimeout(stopWaitingTimer);
     }
   }
 }

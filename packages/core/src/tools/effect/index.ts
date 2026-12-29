@@ -6,6 +6,7 @@ export {
   PairingTracker,
   cancelledPlaceholder,
   inProgressPlaceholder,
+  interruptedPlaceholder,
 } from './pairing.js';
 export type {
   ToolCallPair,
@@ -13,6 +14,7 @@ export type {
   ToolRequestRecord,
   ToolResponseRecord,
   CancelledToolResult,
+  InterruptedToolResult,
   InProgressToolResult,
 } from './pairing.js';
 export { validateAndSanitize, validateOutput, ToolValidationError } from './schema.js';

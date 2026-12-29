@@ -1,4 +1,9 @@
-export type ToolPairStatus = 'completed' | 'cancelled' | 'in_progress' | 'validation_failed';
+export type ToolPairStatus =
+  | 'completed'
+  | 'cancelled'
+  | 'interrupted'
+  | 'in_progress'
+  | 'validation_failed';
 
 export interface ToolRequestRecord {
   requestId: string;
@@ -20,10 +25,19 @@ export interface ToolCallPair {
   response: ToolResponseRecord;
 }
 
+/** The call never started. */
 export interface CancelledToolResult {
   __tool_status: 'CANCELLED';
   requestId: string;
   name: string;
+}
+
+/** The call started, and nobody waited for its end. */
+export interface InterruptedToolResult {
+  __tool_status: 'OUTCOME_UNKNOWN';
+  requestId: string;
+  name: string;
+  message: string;
 }
 
 export interface InProgressToolResult {
@@ -35,6 +49,17 @@ export interface InProgressToolResult {
 
 export function cancelledPlaceholder(requestId: string, name: string): CancelledToolResult {
   return { __tool_status: 'CANCELLED', requestId, name };
+}
+
+export function interruptedPlaceholder(requestId: string, name: string): InterruptedToolResult {
+  return {
+    __tool_status: 'OUTCOME_UNKNOWN',
+    requestId,
+    name,
+    message:
+      'Interrupted while it was running. It may or may not have taken effect. ' +
+      'Do not say that it was done or cancelled, and check before you do it again.',
+  };
 }
 
 export function inProgressPlaceholder(

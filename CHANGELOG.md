@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.32.0 — No second refund after an interruption
+
+A tool that has started now finishes when the user interrupts, and the model reads what really happened. Before, Kuralle stopped waiting and told the model `CANCELLED`, although the tool usually went on. In our test with a live model, a caller interrupted a 3-second refund and asked again: 13 of 20 calls were refunded twice. Now it is 0 of 20. Upgrade every Kuralle package together.
+
+### Upgrading
+
+- **Tools that only read:** set `interruptible: true`. Without it, a user who interrupts a slow lookup waits for it to finish.
+- **Tools with no `timeoutMs`:** after an interruption, the next turn waits up to 30 seconds for them. Set `timeoutMs` on tools that call another service.
+- **`interruptible: false`:** you can remove it. It is the default now.
+- **`ctx.abortSignal`:** a tool gets the user's interruption only with `interruptible: true`. The tool's timeout still aborts it.
+- **`CANCELLED`:** now means that the call never started. A call that was stopped while it ran returns `OUTCOME_UNKNOWN`, and its pair status is `interrupted`.
+- **Custom tool executor:** treat a missing `interruptible` as `false`. `ctx.tool` passes no abort signal for a call that is part of a running tool.
+
+### Fixed
+
+- **Second refund after an interruption:** see above. This includes the calls that a tool makes with `ctx.tool`, and procedure actions that write.
+- **Interruption while arguments are checked:** the tool no longer starts.
+
+
 ## 0.31.1 — A wrong tool name no longer ends the turn
 
 Fixes two faults in tool calls. No code changes are needed. Upgrade every Kuralle package together.

@@ -19,6 +19,10 @@ export function defineTool<
   input?: S;
   output?: Tool<InferToolInput<S>, R>['output'];
   needsApproval?: boolean;
+  /**
+   * Stop this tool when the user interrupts, and do not wait for it. For tools that only read.
+   * By default a tool that started finishes, and the next turn knows its result.
+   */
   interruptible?: boolean;
   interim?: string;
   interimAfterMs?: number;

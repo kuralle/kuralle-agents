@@ -71,7 +71,7 @@ Before 0.27, a tool that was running when its process stopped ran again on resum
 4. For the remaining tools, catch `UncertainEffectError` and follow [Recover an uncertain tool call](/guides/durable-execution#recover-an-uncertain-tool-call).
 5. Test it. Stop a worker after the remote service accepts a write and before Kuralle saves the result.
 
-For a write that should finish after a correction, set `interruptible: false`. The tool timeout still applies.
+For a write that should finish after a correction, set `interruptible: false`. The tool timeout still applies. Since 0.32, this is the default.
 
 ## Choose the host
 

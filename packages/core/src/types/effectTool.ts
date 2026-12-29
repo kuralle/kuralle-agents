@@ -21,6 +21,10 @@ export interface Tool<TInput = unknown, TOutput = unknown> {
   input?: StandardSchemaV1<TInput>;
   output?: StandardSchemaV1<TOutput>;
   needsApproval?: boolean;
+  /**
+   * Stop this tool when the user interrupts, and do not wait for it. For tools that only read.
+   * By default a tool that started finishes, and the next turn knows its result.
+   */
   interruptible?: boolean;
   interim?: string;
   interimAfterMs?: number;

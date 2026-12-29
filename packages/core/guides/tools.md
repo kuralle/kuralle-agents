@@ -85,7 +85,7 @@ If the process stops after the remote service accepts a write but before Kuralle
 
 See [Recover an uncertain tool call](./durable-execution.md#recover-an-uncertain-tool-call) for the full procedure.
 
-Set `interruptible: false` on a write that should finish even if the user sends a correction. `timeoutMs` still applies. A timed-out request can also leave a remote write uncertain, so check the service before repeating it.
+A tool that started also finishes when the user interrupts. See [Let the user interrupt](#let-the-user-interrupt). A timed-out request can leave a remote write uncertain, so check the service before repeating it.
 
 ## Limit tool calls
 
@@ -188,7 +188,31 @@ const fetch_report = defineTool({
 
 The call rejects with `ToolTimeoutError` either way. Passing the signal through is what stops the work; without it the request keeps running to completion after its result has been discarded.
 
-Set `interruptible: false` to opt a tool out of caller-driven aborts (barge-in). It does not opt out of `timeoutMs`.
+## Let the user interrupt
+
+A caller speaks over the agent, or a user sends a correction. By default, a tool that is already running finishes. The next turn waits for it and the model reads its real result, so a refund is not made twice or reported as cancelled. Calls that did not start yet do not run.
+
+For a tool that only reads, set `interruptible: true`. It gets the abort in `ctx.abortSignal`, and the next turn does not wait for it:
+
+```typescript
+const find_order = defineTool({
+  name: 'find_order',
+  description: 'Look up an order',
+  input: z.object({ id: z.string() }),
+  interruptible: true,
+  execute: async ({ id }, ctx) => orders.get(id, { signal: ctx?.abortSignal }),
+});
+```
+
+| The tool | What the model reads in the next turn |
+|---|---|
+| Finished | Its result |
+| Did not start | That it was not run |
+| Was stopped while it ran | `OUTCOME_UNKNOWN`: it may or may not have taken effect |
+
+A tool that hangs must not block the conversation. After an interruption, the next turn waits until the tool's `timeoutMs`, or 30 seconds if it has none. Set `timeoutMs` on every tool that calls another service.
+
+`knowledge_search`, the skill tools, and procedure actions with `effect: 'read'` are interruptible. The tools of an MCP server are not, because the server's own hints are not trusted.
 
 ## Recovering from tool errors
 

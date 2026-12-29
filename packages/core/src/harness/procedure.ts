@@ -268,6 +268,7 @@ export function buildProcedureTools(
         needsApproval: action.needsApproval,
         retryPending: effect === 'read' || effect === 'idempotent_write',
         replay: effect !== 'read',
+        interruptible: effect === 'read',
         execute: async (rawArgs, toolCtx) => {
           // Checked again: the values may have changed while the call waited for an approval.
           const checked = checkAction(proc, action, getRunState(), rawArgs);

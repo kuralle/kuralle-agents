@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, jest } from 'bun:test';
 import { z } from 'zod';
 import { defineTool, CoreToolExecutor, ToolValidationError } from '../../src/tools/effect/index.js';
 import { createMockSession } from '../../src/testing/mocks.js';
@@ -23,7 +23,7 @@ describe('core-v2 tools pairing', () => {
     expect(pairs[0]?.response.result).toEqual({ msg: 'hi' });
   });
 
-  it('cancelled tool yields CANCELLED placeholder with no dangling request', async () => {
+  it('an interrupted tool reports an unknown outcome with no dangling request', async () => {
     const slow = defineTool({
       name: 'slow',
       description: 'Slow tool',
@@ -48,15 +48,60 @@ describe('core-v2 tools pairing', () => {
 
     const result = await pending;
     expect(result).toEqual({
-      __tool_status: 'CANCELLED',
+      __tool_status: 'OUTCOME_UNKNOWN',
       requestId: expect.any(String),
       name: 'slow',
+      message: expect.any(String),
     });
 
     const pairs = executor.getPairs();
     expect(pairs).toHaveLength(1);
-    expect(pairs[0]?.response.status).toBe('cancelled');
-    expect(pairs[0]?.response.result).toMatchObject({ __tool_status: 'CANCELLED' });
+    expect(pairs[0]?.response.status).toBe('interrupted');
+    expect(pairs[0]?.response.result).toMatchObject({ __tool_status: 'OUTCOME_UNKNOWN' });
+  });
+
+  it('an interrupted turn does not wait forever for a tool that hangs', async () => {
+    jest.useFakeTimers();
+    try {
+      const hangs = defineTool({ name: 'hangs', description: 'Hangs', execute: () => new Promise(() => {}) });
+      const executor = new CoreToolExecutor({ tools: { hangs } });
+      const controller = new AbortController();
+      const pending = executor.execute({
+        name: 'hangs',
+        args: {},
+        session: createMockSession({ id: 's1' }),
+        abortSignal: controller.signal,
+      });
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      controller.abort();
+      jest.advanceTimersByTime(30_000);
+
+      expect(await pending).toMatchObject({ __tool_status: 'OUTCOME_UNKNOWN' });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a call interrupted while its arguments are checked does not start', async () => {
+    let executed = false;
+    const controller = new AbortController();
+    const pay = defineTool({
+      name: 'pay',
+      description: 'Pay',
+      input: z.object({}).refine(async () => { controller.abort(); return true; }),
+      execute: async () => { executed = true; },
+    });
+    const executor = new CoreToolExecutor({ tools: { pay } });
+
+    const result = await executor.execute({
+      name: 'pay',
+      args: {},
+      session: createMockSession({ id: 's1' }),
+      abortSignal: controller.signal,
+    });
+
+    expect(result).toMatchObject({ __tool_status: 'CANCELLED' });
+    expect(executed).toBe(false);
   });
 
   it('pre-aborted signal returns CANCELLED without calling execute', async () => {
