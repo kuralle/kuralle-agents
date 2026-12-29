@@ -19,7 +19,7 @@ function scripted(steps: Step[]) {
   return new MockLanguageModelV4({
     // Kuralle asks the model whether the customer's reply agrees to the booking. Here it always does.
     doGenerate: async () => ({
-      content: [{ type: 'text', text: JSON.stringify({ meaning: 'Yes to the booking.', verdict: 'agrees' }) }],
+      content: [{ type: 'text', text: JSON.stringify({ literal: 'Yes', besidesYes: 'none', verdict: 'agrees' }) }],
       finishReason: { unified: 'stop', raw: undefined },
       usage,
       warnings: [],
